@@ -1,0 +1,540 @@
+"""Catalogs of names the tools accept, and validation of processor chains against them.
+
+Everything comes from the loaded libraries at first use (libsonare's capability catalog,
+preset and scene lists, GM names; libcantus constants and its op registry), so a name
+added in a library shows up without a change here. libcantus is imported lazily so a
+missing libcantus shared library only fails the calls that need it.
+
+Processor parameters are validated against the catalog's ``min`` / ``max``; a ``None``
+bound is not checked, and ``uiMin`` / ``uiMax`` are suggestions only (``typical``).
+Pair processors (``match.*``) need a reference signal and are refused in chains.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import functools
+import json
+import math
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from types import ModuleType
+from typing import Any, Literal, TypedDict, get_args
+
+import libsonare
+from pydantic import Field
+
+from .errors import ToolError, unknown_name_message
+from .schema import StrictModel
+
+CatalogKind = Literal[
+    "processors",
+    "processor",
+    "mastering_presets",
+    "mastering_platforms",
+    "mixing_scenes",
+    "synth_presets",
+    "synth_engine",
+    "voice_presets",
+    "gm_programs",
+    "gm_drums",
+    "progression_styles",
+    "drum_styles",
+    "bass_styles",
+    "instruments",
+    "scales",
+    "chord_qualities",
+    "theory_ops",
+]
+CATALOG_KINDS: tuple[str, ...] = get_args(CatalogKind)
+
+# libcantus generateDrums styles (its GROOVE_STYLES table, which it does not export).
+DRUM_STYLES: tuple[str, ...] = (
+    "standard",
+    "funk",
+    "shuffle",
+    "bossa",
+    "trap",
+    "halftime",
+    "breakbeat",
+    "house",
+    "synthpop",
+)
+
+# Instrument names theory_check accepts, mapped to libcantus profile constants.
+PLAYABILITY_PROFILES: dict[str, str] = {
+    "bass4": "BASS_4_STRING",
+    "bass5": "BASS_5_STRING",
+    "guitar": "GUITAR_STANDARD",
+    "guitar_drop_d": "GUITAR_DROP_D",
+    "drums": "DRUM_KIT",
+}
+
+
+def _unknown(kind: str, name: str, valid: Iterable[str]) -> str:
+    """``unknown_name_message`` as a finished sentence."""
+    text = unknown_name_message(kind, name, valid)
+    return text if text.endswith("?") else text + "."
+
+
+# --- library access -----------------------------------------------------------------------
+
+
+@functools.cache
+def _cantus_module() -> ModuleType:
+    import libcantus
+
+    libcantus.version()
+    return libcantus
+
+
+def cantus() -> ModuleType:
+    """The libcantus module, loaded on first use; ``ToolError`` if it cannot load."""
+    try:
+        return _cantus_module()
+    except Exception as exc:
+        raise ToolError(
+            f"libcantus is not available ({type(exc).__name__}: {exc}). Build its shared "
+            "library (make build-shared in ../libcantus) and restart the server."
+        ) from exc
+
+
+@functools.cache
+def _sonare_catalog() -> dict[str, Any]:
+    return dict(libsonare.capability_catalog())
+
+
+@functools.cache
+def _processors() -> dict[str, dict[str, Any]]:
+    return {p["id"]: p for p in _sonare_catalog()["processors"]}
+
+
+@functools.cache
+def _synth_engine_modes() -> tuple[str, ...]:
+    try:
+        from libsonare._project_synth import SYNTH_ENUM_TABLES
+
+        return tuple(str(m) for m in SYNTH_ENUM_TABLES["engine_modes"])
+    except Exception:
+        modes = {str(libsonare.synth_preset_patch(n).engine_mode) for n in synth_preset_names()}
+        return tuple(sorted(modes))
+
+
+def processor_ids() -> list[str]:
+    """Every processor id in the capability catalog."""
+    return list(_processors())
+
+
+def mastering_preset_names() -> list[str]:
+    """Mastering and restoration preset names (``master_audio_stereo`` ``preset_name``)."""
+    return list(_sonare_catalog()["presets"]["mastering"])
+
+
+def mastering_platform_names() -> list[str]:
+    """Delivery targets the mastering assistant accepts."""
+    return list(libsonare.mastering_platform_names())
+
+
+def mixing_scene_names() -> list[str]:
+    """Mixing scene preset names."""
+    return list(libsonare.mixing_scene_preset_names())
+
+
+def synth_preset_names() -> list[str]:
+    """Synth preset names usable as ``midi_render`` instruments."""
+    return list(libsonare.synth_preset_names())
+
+
+def voice_preset_names() -> list[str]:
+    """Voice changer preset names."""
+    return list(libsonare.realtime_voice_changer_preset_names())
+
+
+def require_name(tool: str, kind: str, name: str, valid: Sequence[str]) -> str:
+    """Return ``name`` if it is in ``valid``; otherwise a ``ToolError`` with suggestions."""
+    if name in valid:
+        return name
+    raise ToolError(
+        f"{tool}: {_unknown(kind, name, valid)} List the valid names with music_catalog."
+    )
+
+
+def instrument_profile(tool: str, name: str) -> dict[str, Any]:
+    """The libcantus instrument profile for a theory_check instrument name."""
+    require_name(tool, "instrument", name, list(PLAYABILITY_PROFILES))
+    return dict(getattr(cantus(), PLAYABILITY_PROFILES[name]))
+
+
+@functools.cache
+def _theory_ops() -> dict[str, dict[str, Any]]:
+    ops = cantus().list_ops()
+    return {o["name"]: dict(o) for o in ops if not str(o["name"]).startswith("$")}
+
+
+def theory_op(tool: str, op: str) -> dict[str, Any]:
+    """``{name, callbacks, handles}`` of a libcantus op; ``ToolError`` if unknown."""
+    ops = _theory_ops()
+    require_name(tool, "libcantus op", op, list(ops))
+    return dict(ops[op])
+
+
+# --- processor chains ---------------------------------------------------------------------
+
+ParamValue = bool | int | float | str
+
+
+class ChainStep(StrictModel):
+    """One processor in a chain."""
+
+    processor: str = Field(
+        description="Processor id from music_catalog kind 'processors', e.g. 'eq.parametric'."
+    )
+    params: dict[str, ParamValue] = Field(
+        default_factory=dict,
+        description=(
+            "Parameter values by name (music_catalog kind 'processor' with this id lists "
+            "them). Enum parameters take a choice name or its number; omitted ones keep "
+            "their defaults."
+        ),
+    )
+
+
+class ChainEntry(TypedDict):
+    """A validated chain step, ready for ``mastering_process(_stereo)``."""
+
+    processor: str
+    params: dict[str, Any]
+    kind: str
+    stereo_only: bool
+    channel_policy: str
+
+
+def _bounds(desc: Mapping[str, Any], sample_rate: int | None) -> tuple[Any, Any]:
+    low, high = desc.get("min"), desc.get("max")
+    if desc.get("maxRelativeTo") == "nyquist":
+        high = sample_rate / 2 if sample_rate else None
+    return low, high
+
+
+def range_text(desc: Mapping[str, Any], sample_rate: int | None = None) -> str:
+    """Human-readable validation range of a parameter descriptor."""
+    low, high = _bounds(desc, sample_rate)
+    if low is None and high is None:
+        return "any finite number"
+    left = "-inf" if low is None else f"{low:g}"
+    right = "+inf" if high is None else f"{high:g}"
+    lb = "(" if low is None or desc.get("minExclusive") else "["
+    rb = ")" if high is None or desc.get("maxExclusive") else "]"
+    return f"{lb}{left}, {right}{rb}"
+
+
+def _check_param(
+    where: str, desc: Mapping[str, Any], value: Any, sample_rate: int | None
+) -> float | int | bool:
+    kind = desc.get("type")
+    name = desc["name"]
+    if kind in ("string", "array"):
+        raise ToolError(
+            f"{where}: parameter '{name}' ({kind}) cannot be set in a processor chain. "
+            "Leave it out."
+        )
+    if kind == "boolean":
+        if not isinstance(value, bool):
+            raise ToolError(f"{where}: '{name}' takes true or false (received {value!r}).")
+        return value
+    if kind == "enum":
+        choices = desc.get("choices") or []
+        by_name = {c["name"]: c["value"] for c in choices}
+        if isinstance(value, str):
+            if value not in by_name:
+                raise ToolError(f"{where}: {_unknown(f'{name} choice', value, by_name)}")
+            return int(by_name[value])
+        if isinstance(value, int) and not isinstance(value, bool) and value in by_name.values():
+            return int(value)
+        raise ToolError(
+            f"{where}: '{name}' takes one of {', '.join(by_name)} (received {value!r})."
+        )
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ToolError(f"{where}: '{name}' takes a number (received {value!r}).")
+    if not math.isfinite(value):
+        raise ToolError(f"{where}: '{name}' must be finite (received {value!r}).")
+    low, high = _bounds(desc, sample_rate)
+    below = low is not None and (value <= low if desc.get("minExclusive") else value < low)
+    above = high is not None and (value >= high if desc.get("maxExclusive") else value > high)
+    if below or above:
+        raise ToolError(
+            f"{where}: '{name}' = {value:g} is out of range (allowed: "
+            f"{range_text(desc, sample_rate)}). Pass a value inside the range."
+        )
+    return value
+
+
+def validate_chain(
+    tool: str,
+    chain: Sequence[ChainStep | Mapping[str, Any]],
+    *,
+    sample_rate: int | None = None,
+) -> list[ChainEntry]:
+    """Check processor names and parameters; return normalized entries in chain order.
+
+    Unknown processors and parameter names are rejected with close names; numbers are
+    checked against the catalog ``min`` / ``max`` (a ``nyquist``-relative maximum only when
+    ``sample_rate`` is given); enum names become their numbers. An empty chain is valid.
+    """
+    processors = _processors()
+    out: list[ChainEntry] = []
+    for index, raw in enumerate(chain):
+        step = raw if isinstance(raw, ChainStep) else ChainStep.model_validate(raw)
+        where = f"{tool}: chain[{index}]"
+        info = processors.get(step.processor)
+        if info is None:
+            raise ToolError(
+                f"{where}: {_unknown('processor', step.processor, processors)} "
+                "List processors with music_catalog kind 'processors'."
+            )
+        if info["kind"] == "pair":
+            raise ToolError(
+                f"{where}: '{step.processor}' compares against a reference recording and cannot "
+                "run in a chain. Use audio_master with 'reference' to match another track."
+            )
+        descs = {d["name"]: d for d in info["params"]}
+        params: dict[str, float | int | bool] = {}
+        for key, value in step.params.items():
+            if key not in descs:
+                what = f"parameter of {step.processor}"
+                raise ToolError(
+                    f"{where}: {_unknown(what, key, descs)} "
+                    f"List them with music_catalog kind 'processor' id '{step.processor}'."
+                )
+            params[key] = _check_param(
+                f"{where} ({step.processor})", descs[key], value, sample_rate
+            )
+        out.append(
+            ChainEntry(
+                processor=step.processor,
+                params=params,
+                kind=info["kind"],
+                stereo_only=bool(info["stereoOnly"]),
+                channel_policy=str(info["channelPolicy"]),
+            )
+        )
+    return out
+
+
+# --- catalog listing ----------------------------------------------------------------------
+
+
+def _compact_param(desc: Mapping[str, Any]) -> dict[str, Any]:
+    entry: dict[str, Any] = {"name": desc["name"], "type": desc["type"]}
+    for key, out in (("default", "default"), ("unit", "unit"), ("min", "min"), ("max", "max")):
+        if desc.get(key) is not None:
+            entry[out] = desc[key]
+    if desc.get("minExclusive"):
+        entry["min_exclusive"] = True
+    if desc.get("maxExclusive"):
+        entry["max_exclusive"] = True
+    if desc.get("maxRelativeTo"):
+        entry.pop("max", None)
+        entry["max"] = f"{desc['maxRelativeTo']} (half the sample rate)"
+    if desc.get("choices"):
+        entry["choices"] = [c["name"] for c in desc["choices"]]
+    if desc.get("uiMin") is not None and desc.get("uiMax") is not None:
+        entry["typical"] = [desc["uiMin"], desc["uiMax"]]
+    if desc["type"] in ("string", "array"):
+        entry["settable"] = False
+    return entry
+
+
+def _processor_summary(p: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": p["id"],
+        "category": p["category"],
+        "kind": p["kind"],
+        "stereo_only": p["stereoOnly"],
+        "params": len(p["params"]),
+    }
+
+
+def _processor_detail(pid: str) -> dict[str, Any]:
+    p = _processors()[pid]
+    return {
+        **_processor_summary(p),
+        "channel_policy": p["channelPolicy"],
+        "latency_samples": p["latencySamples"],
+        "tail_samples": p["tailSamples"],
+        "usable_in_chain": p["kind"] != "pair",
+        "params": [_compact_param(d) for d in p["params"]],
+    }
+
+
+def _mask_offsets(mask: int) -> list[int]:
+    return [i for i in range(12) if mask >> i & 1]
+
+
+def _scales() -> list[dict[str, Any]]:
+    lc = cantus()
+    aliases: dict[str, list[str]] = {}
+    for alias, target in dict(lc.SCALE_ALIASES).items():
+        aliases.setdefault(target, []).append(alias)
+    items = []
+    for family, table in (("named", lc.NAMED_SCALES), ("world", lc.WORLD_SCALES)):
+        for name, mask in dict(table).items():
+            entry = {"name": name, "family": family, "intervals": _mask_offsets(int(mask))}
+            if name in aliases:
+                entry["aliases"] = sorted(aliases[name])
+            items.append(entry)
+    return items
+
+
+def _instruments() -> list[dict[str, Any]]:
+    lc = cantus()
+    items: list[dict[str, Any]] = []
+    for name, const in PLAYABILITY_PROFILES.items():
+        profile = dict(getattr(lc, const))
+        entry: dict[str, Any] = {
+            "name": name,
+            "kind": "playability",
+            "profile": profile.get("name"),
+            "range": dict(lc.instrument_range(profile)),
+        }
+        if "tuning" in profile:
+            entry["tuning"] = list(profile["tuning"])
+        items.append(entry)
+    for name, interval in dict(lc.TRANSPOSING_INSTRUMENTS).items():
+        items.append({"name": name, "kind": "transposing", "written_to_sounding": interval})
+    return items
+
+
+def _progression_styles() -> list[dict[str, Any]]:
+    by_style: dict[str, list[str]] = {}
+    for prog in cantus().progressions():
+        for style in prog["styles"]:
+            by_style.setdefault(style, []).append(prog["id"])
+    return [{"name": s, "progressions": ids} for s, ids in sorted(by_style.items())]
+
+
+def _voice_presets() -> list[dict[str, Any]]:
+    items = []
+    for name in voice_preset_names():
+        doc = json.loads(libsonare.realtime_voice_changer_preset_json(name))
+        items.append({"name": name, "title": doc.get("name"), "category": doc.get("category")})
+    return items
+
+
+def _gm_programs() -> list[dict[str, Any]]:
+    return [{"program": n, "name": libsonare.Project.gm_instrument_name(n)} for n in range(128)]
+
+
+def _gm_drums() -> list[dict[str, Any]]:
+    names = ((n, libsonare.Project.gm_drum_name(n)) for n in range(128))
+    return [{"note": n, "name": name} for n, name in names if name]
+
+
+_LISTERS: dict[str, Callable[[], list[dict[str, Any]]]] = {
+    "processors": lambda: [_processor_summary(p) for p in _processors().values()],
+    "mastering_presets": lambda: [dict(p) for p in _sonare_catalog()["masteringPresets"]],
+    "mastering_platforms": lambda: [{"name": n} for n in mastering_platform_names()],
+    "mixing_scenes": lambda: [{"name": n} for n in mixing_scene_names()],
+    "synth_presets": lambda: [
+        {"name": n, "engine_mode": libsonare.synth_preset_patch(n).engine_mode}
+        for n in synth_preset_names()
+    ],
+    "synth_engine": lambda: [{"name": m} for m in _synth_engine_modes()],
+    "voice_presets": _voice_presets,
+    "gm_programs": _gm_programs,
+    "gm_drums": _gm_drums,
+    "progression_styles": _progression_styles,
+    "drum_styles": lambda: [{"name": s} for s in DRUM_STYLES],
+    "bass_styles": lambda: [{"name": s} for s in cantus().BASS_STYLES],
+    "instruments": _instruments,
+    "scales": _scales,
+    "chord_qualities": lambda: [
+        {"name": q, "intervals": list(cantus().make_chord(0, q)["intervals"])}
+        for q in cantus().chord_qualities()
+    ],
+    "theory_ops": lambda: list(_theory_ops().values()),
+}
+
+_ID_FIELDS = {"processors": "id", "processor": "id", "gm_programs": "program", "gm_drums": "note"}
+
+
+def list_entries(kind: str) -> list[dict[str, Any]]:
+    """Every summary entry of a catalog kind (``processor`` lists like ``processors``)."""
+    lister = _LISTERS.get("processors" if kind == "processor" else kind)
+    if lister is None:
+        raise ToolError(f"music_catalog: {_unknown('catalog kind', kind, CATALOG_KINDS)}")
+    return lister()
+
+
+def _detail(kind: str, entry: dict[str, Any]) -> dict[str, Any]:
+    name = str(entry.get("name", ""))
+    if kind in ("processors", "processor"):
+        return _processor_detail(entry["id"])
+    if kind == "mastering_presets":
+        return {**entry, "params": dict(libsonare.mastering_preset_params(name))}
+    if kind == "mixing_scenes":
+        return {**entry, "scene": json.loads(libsonare.mixing_scene_preset_json(name))}
+    if kind == "synth_presets":
+        patch = dataclasses.asdict(libsonare.synth_preset_patch(name))
+        return {**entry, "patch": json.loads(json.dumps(patch, default=str))}
+    if kind == "synth_engine":
+        return {**entry, "params": [dict(p) for p in libsonare.synth_engine_param_info(name)]}
+    if kind == "voice_presets":
+        return {**entry, "preset": json.loads(libsonare.realtime_voice_changer_preset_json(name))}
+    if kind == "progression_styles":
+        return {**entry, "progressions": list(cantus().progressions_by_style(name))}
+    return entry
+
+
+def lookup(tool: str, kind: str, ident: str) -> dict[str, Any]:
+    """The detailed entry for ``ident`` within ``kind``; ``ToolError`` with suggestions."""
+    field = _ID_FIELDS.get(kind, "name")
+    entries = list_entries(kind)
+    by_id = {str(e[field]): e for e in entries}
+    if ident not in by_id:
+        by_name = {str(e.get("name")): e for e in entries if e.get("name")}
+        if ident in by_name:
+            return _detail(kind, by_name[ident])
+        raise ToolError(
+            f"{tool}: {_unknown(f'{kind} id', ident, by_id)} "
+            f"Call music_catalog with kind '{kind}' and no id to list them."
+        )
+    return _detail(kind, by_id[ident])
+
+
+def _matches(entry: Mapping[str, Any], needle: str) -> bool:
+    return any(isinstance(v, str) and needle in v.lower() for v in entry.values()) or any(
+        needle == str(v) for v in entry.values() if isinstance(v, int)
+    )
+
+
+def catalog_list(
+    tool: str,
+    kind: str,
+    *,
+    ident: str | None = None,
+    query: str | None = None,
+    offset: int = 0,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """The ``music_catalog`` payload: a filtered, paged listing, or one entry by ``ident``.
+
+    ``query`` is a case-insensitive substring over an entry's text fields. With ``ident``,
+    a processor's ``params`` are filtered by ``query`` and paged by ``offset`` / ``limit``.
+    """
+    needle = (query or "").strip().lower()
+    if kind == "processor" and ident is None:
+        raise ToolError(
+            f"{tool}: kind 'processor' needs 'id' (a processor id such as 'eq.parametric'). "
+            "Use kind 'processors' to list them."
+        )
+    if ident is not None:
+        entry = lookup(tool, kind, ident)
+        if kind in ("processor", "processors"):
+            params = [p for p in entry["params"] if not needle or _matches(p, needle)]
+            entry = {**entry, "params": params[offset : offset + limit]}
+            entry["params_total"] = len(params)
+            entry["params_offset"] = offset
+        return {"kind": kind, "id": ident, "entry": entry}
+    items = [e for e in list_entries(kind) if not needle or _matches(e, needle)]
+    page = items[offset : offset + limit]
+    return {"kind": kind, "total": len(items), "offset": offset, "items": page}
