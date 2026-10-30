@@ -50,7 +50,7 @@ class OneOf:
 
 
 Detail = Literal["concise", "full"]
-DETAIL_FIELD = Field(
+DETAIL_FIELD: Any = Field(
     default="concise",
     description="'concise' returns the summary and the most useful fields; 'full' returns all.",
 )
