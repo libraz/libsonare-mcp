@@ -15,13 +15,38 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 import anyio.from_thread
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, GetJsonSchemaHandler
+from pydantic_core import core_schema
 
 
 class StrictModel(BaseModel):
     """Base of every tool input model: unknown keys are errors and nothing is coerced."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class OneOf:
+    """``Annotated[int, OneOf(16, 24)]``: an integer restricted to the listed values.
+
+    Use this instead of ``Literal[16, 24]``: pydantic accepts ``16.0`` for an integer
+    ``Literal`` even in strict mode, while a strict ``int`` refuses it.
+    """
+
+    def __init__(self, *values: int) -> None:
+        self.values = tuple(sorted(set(values)))
+
+    def __get_pydantic_core_schema__(self, source: Any, handler: GetCoreSchemaHandler) -> Any:
+        def check(value: int) -> int:
+            if value not in self.values:
+                raise ValueError(f"must be one of {list(self.values)}")
+            return value
+
+        return core_schema.no_info_after_validator_function(check, handler(source))
+
+    def __get_pydantic_json_schema__(self, schema: Any, handler: GetJsonSchemaHandler) -> Any:
+        result = handler(schema)
+        result["enum"] = list(self.values)
+        return result
 
 
 Detail = Literal["concise", "full"]
