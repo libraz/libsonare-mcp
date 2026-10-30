@@ -1,10 +1,301 @@
-"""Tool module stub; replaced by its implementation."""
+"""music_capabilities and music_catalog.
+
+``music_capabilities`` reports versions, readable and writable formats, the output
+directory, the limits with their environment variables, and the tool family guide; a
+libcantus that cannot load is reported with its cause instead of failing the call.
+``music_catalog`` is a thin surface over ``core.catalog`` (listing, paging, lookup by id).
+"""
 
 from __future__ import annotations
 
-from ..core.schema import ToolDef
+from importlib.metadata import PackageNotFoundError, version
+from typing import Any
+
+import libsonare
+import soundfile
+from pydantic import Field
+
+from .. import __version__
+from ..core import audio_io, cache, catalog, jobs, paths, response
+from ..core.errors import ToolError
+from ..core.schema import Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
+
+MAX_OFFSET = 2**31 - 1
+MAX_LIMIT = 1000
+
+FAMILY_GUIDE: dict[str, str] = {
+    "music_*": "capabilities, and catalogs of processor, preset, scale and style names",
+    "audio_*": (
+        "audio files: audio_info / audio_analyze / audio_loudness / audio_pitch / "
+        "audio_features to measure, audio_edit / audio_split / audio_process / audio_master / "
+        "audio_repair / audio_mix / audio_separate / audio_vocal to change, audio_generate "
+        "to make, audio_transcribe to turn audio into notes, audio_visualize / audio_play "
+        "to look and listen"
+    ),
+    "midi_*": (
+        "MIDI files and score JSON: midi_read, midi_write, midi_edit, midi_render, midi_compose"
+    ),
+    "theory_*": "music theory: theory_lookup, theory_analyze, theory_check, theory_call",
+}
+
+
+def _version(package: str) -> str | None:
+    try:
+        return version(package)
+    except PackageNotFoundError:
+        return None
+
+
+def _cantus_status() -> dict[str, Any]:
+    try:
+        module = catalog.cantus()
+    except ToolError as exc:
+        return {"available": False, "version": _version("libcantus"), "error": str(exc)}
+    return {"available": True, "version": _version("libcantus"), "library": module.version()}
+
+
+def _formats() -> dict[str, Any]:
+    ffmpeg = audio_io.ffmpeg_path()
+    containers = soundfile.available_formats()
+    readable = sorted({"wav", "mp3"} | {k.lower() for k in containers})
+    ogg_subtypes = soundfile.available_subtypes("OGG") if "OGG" in containers else {}
+    available = {
+        "wav": True,
+        "mp3": True,
+        "flac": "FLAC" in containers,
+        "aiff": "AIFF" in containers,
+        "ogg": "VORBIS" in ogg_subtypes,
+        "opus": "OPUS" in ogg_subtypes,
+        "m4a": ffmpeg is not None,
+    }
+    writable = [fmt for fmt in audio_io.WRITE_FORMATS if available.get(fmt)]
+    return {
+        "ffmpeg": ffmpeg,
+        "readable": readable,
+        "readable_via_ffmpeg": "any format ffmpeg decodes" if ffmpeg else None,
+        "writable": writable,
+        "write_notes": {
+            "pcm_formats": sorted(audio_io.PCM_FORMATS),
+            "quality_formats": sorted(audio_io.QUALITY_FORMATS),
+            "m4a": "AAC through ffmpeg" if ffmpeg else "unavailable: ffmpeg is not on PATH",
+        },
+    }
+
+
+def _limits() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": "max_seconds",
+            "value": audio_io.max_seconds(),
+            "env": audio_io.MAX_SECONDS_ENV,
+            "meaning": "longest input accepted, in seconds",
+        },
+        {
+            "name": "max_heavy_seconds",
+            "value": audio_io.max_heavy_seconds(),
+            "env": audio_io.MAX_HEAVY_SECONDS_ENV,
+            "meaning": "longest input heavy analyses accept, in seconds",
+        },
+        {
+            "name": "max_file_bytes",
+            "value": audio_io.MAX_FILE_BYTES,
+            "env": None,
+            "meaning": "largest input file, in bytes (fixed)",
+        },
+        {
+            "name": "max_response_chars",
+            "value": response.max_chars(),
+            "env": response.MAX_CHARS_ENV,
+            "meaning": "response size before long lists are cut with a cursor",
+        },
+        {
+            "name": "cache_mb",
+            "value": cache.cache_budget_bytes() / (1024 * 1024),
+            "env": cache.CACHE_MB_ENV,
+            "meaning": "decoded-audio cache size, in MB",
+        },
+        {
+            "name": "max_concurrency",
+            "value": jobs.max_concurrency(),
+            "env": jobs.MAX_CONCURRENCY_ENV,
+            "meaning": "heavy calls running at once",
+        },
+        {
+            "name": "ffmpeg_timeout",
+            "value": audio_io.ffmpeg_timeout(),
+            "env": audio_io.FFMPEG_TIMEOUT_ENV,
+            "meaning": "seconds an ffmpeg conversion may take",
+        },
+        {
+            "name": "output_dir",
+            "value": str(paths.output_dir()),
+            "env": paths.OUTPUT_DIR_ENV,
+            "meaning": "where auto-named outputs are written",
+        },
+    ]
+
+
+# --- music_capabilities -------------------------------------------------------------------
+
+
+class CapabilitiesInput(StrictModel):
+    """music_capabilities takes no arguments."""
+
+
+async def _capabilities(args: CapabilitiesInput, ctx: ToolContext) -> ToolResult:
+    caps = libsonare.capabilities()
+    cantus = _cantus_status()
+    abandoned = jobs.abandoned_threads()
+    formats = _formats()
+    warnings: list[str] = []
+    if not cantus["available"]:
+        warnings.append(
+            f"libcantus is unavailable; theory_* and midi_compose will fail. {cantus['error']}"
+        )
+    if abandoned:
+        warnings.append(
+            f"{abandoned} cancelled worker thread(s) are still running and hold a slot."
+        )
+    data: dict[str, Any] = {
+        "summary": (
+            f"libsonare-mcp {__version__} with libsonare {caps['version']} and libcantus "
+            f"{cantus['version'] or 'unknown'} "
+            f"({'ready' if cantus['available'] else 'libcantus not loaded'}); "
+            f"ffmpeg {'found' if formats['ffmpeg'] else 'not found'}; "
+            f"outputs go to {paths.output_dir()}."
+        ),
+        "server": {"version": __version__},
+        "libsonare": {
+            "version": _version("libsonare"),
+            "library": caps["version"],
+            "abi": caps["abi"],
+            "platform": caps["platform"],
+            "simd": caps.get("simd"),
+            "features": caps["features"],
+            "decode": caps["decode"],
+        },
+        "libcantus": cantus,
+        "formats": formats,
+        "output_dir": str(paths.output_dir()),
+        "limits": _limits(),
+        "abandoned_threads": abandoned,
+        "family_guide": FAMILY_GUIDE,
+    }
+    if warnings:
+        data["warnings"] = warnings
+    return ToolResult(data)
+
+
+# --- music_catalog ------------------------------------------------------------------------
+
+
+class CatalogInput(StrictModel):
+    """Arguments of music_catalog."""
+
+    kind: catalog.CatalogKind = Field(
+        description=(
+            "What to list: processors (audio_process / audio_master chain steps), processor "
+            "(one processor's parameters; needs id), mastering_presets, mastering_platforms, "
+            "mixing_scenes, synth_presets, synth_engine, voice_presets, gm_programs, gm_drums, "
+            "progression_styles, drum_styles, bass_styles, instruments, scales, "
+            "chord_qualities or theory_ops."
+        )
+    )
+    id: str | None = Field(
+        default=None,
+        description=(
+            "Return the full entry with this id or name (for processor: every parameter "
+            "with range, unit, default and choices); an unknown id gets close suggestions."
+        ),
+    )
+    query: str | None = Field(
+        default=None,
+        description=(
+            "Case-insensitive substring filter over the entries' text (or a processor's "
+            "parameters)."
+        ),
+    )
+    offset: int = Field(
+        default=0, ge=0, le=MAX_OFFSET, description="Entries to skip (paging; default 0)."
+    )
+    limit: int = Field(
+        default=50,
+        ge=1,
+        le=MAX_LIMIT,
+        description="Maximum entries to return (1-1000, default 50).",
+    )
+
+
+async def _catalog(args: CatalogInput, ctx: ToolContext) -> ToolResult:
+    payload = catalog.catalog_list(
+        "music_catalog",
+        args.kind,
+        ident=args.id,
+        query=args.query,
+        offset=args.offset,
+        limit=args.limit,
+    )
+    if args.id is not None:
+        entry = payload["entry"]
+        what = f"{args.kind} '{args.id}'"
+        if "params_total" in entry:
+            what += f" with {entry['params_total']} matching parameter(s)"
+        summary = f"Entry for {what}."
+    else:
+        total, shown = payload["total"], len(payload["items"])
+        summary = f"{shown} of {total} {args.kind} entries (offset {args.offset})."
+        if args.offset + shown < total:
+            summary += f" Call again with offset {args.offset + shown} for more."
+    return ToolResult({"summary": summary, **payload})
+
+
+def _catalog_probe(fx: Fixtures) -> dict[str, Any]:
+    # The processor with the most parameters is the largest single entry the catalog has.
+    largest = max(catalog.list_entries("processors"), key=lambda p: p["params"])
+    return {"kind": "processor", "id": largest["id"], "limit": MAX_LIMIT}
 
 
 def tools() -> list[ToolDef]:
     """Tools defined by this module."""
-    return []
+    return [
+        ToolDef(
+            name="music_capabilities",
+            title="Server capabilities and limits",
+            description=(
+                "Reports what this server can do right now: the versions of the server, "
+                "libsonare and libcantus, which audio formats can be read and written "
+                "(and whether ffmpeg is present), the output directory, the size and time "
+                "limits with the environment variables that change them, cancelled jobs "
+                "still running, and a short guide to which tool family does what. Use it "
+                "first when a file will not open, an output format is refused, a result "
+                "looks cut off, or you need to know where files are written. Not for "
+                "names of processors, presets or scales (use music_catalog). Example: {}."
+            ),
+            input_model=CapabilitiesInput,
+            handler=_capabilities,
+            read_only=True,
+            truncatable=(),
+            budget_probe=lambda fx: {},
+        ),
+        ToolDef(
+            name="music_catalog",
+            title="Catalog of processors, presets, scales and styles",
+            description=(
+                "Lists the names other tools accept: audio processors and their parameters, "
+                "mastering presets and delivery platforms, mixing scenes, synth and voice "
+                "presets, General MIDI programs and drums, progression, drum and bass "
+                "styles, instruments, scales, chord qualities and theory operations, with "
+                "paging and a text filter. Use it to find the exact processor id or preset "
+                "name before audio_process, audio_master, audio_repair, audio_mix or "
+                "midi_render, or kind 'processor' with an id to get every parameter's "
+                "range, unit and default for building a chain. Not for looking up one "
+                "chord or scale's notes (use theory_lookup). Example: "
+                '{"kind": "processor", "id": "eq.parametric"}.'
+            ),
+            input_model=CatalogInput,
+            handler=_catalog,
+            read_only=True,
+            truncatable=("items", "entry.params"),
+            budget_probe=_catalog_probe,
+        ),
+    ]
