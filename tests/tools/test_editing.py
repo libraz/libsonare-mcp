@@ -1,0 +1,654 @@
+"""audio_edit, audio_split and audio_generate over an in-memory MCP client.
+
+Write-argument combinations of audio_edit (pairwise, strength 2), generated with coverwise:
+  factors:
+    format           = wav, flac, ogg, opus, mp3, aiff
+    depth_or_quality = 16, 24, 32f, q0.3, q0.8
+    channels         = keep, mono, stereo   (a "channels" op; keep = no op)
+    sample_rate      = keep, 44100, 48000
+  constraints:
+    IF format IN {ogg, opus, mp3} THEN depth_or_quality LIKE "q*"
+    IF format IN {wav, aiff} THEN depth_or_quality IN {16, 24, 32f}
+    IF format = flac THEN depth_or_quality IN {16, 24}
+    IF format = opus THEN sample_rate IN {keep, 48000}   (the input is 48 kHz, so keep is valid)
+The 23 generated rows cover every valid pair of values (coverage 1.0).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from libsonare_mcp.core import response
+from libsonare_mcp.tools import editing
+
+pytestmark = pytest.mark.anyio
+
+# (format, depth_or_quality, channels, sample_rate)
+PAIRWISE_ROWS = [
+    ("flac", "16", "mono", "44100"),
+    ("mp3", "q0.8", "stereo", "44100"),
+    ("ogg", "q0.3", "mono", "keep"),
+    ("aiff", "32f", "stereo", "keep"),
+    ("wav", "32f", "keep", "44100"),
+    ("ogg", "q0.8", "keep", "48000"),
+    ("flac", "24", "keep", "keep"),
+    ("aiff", "32f", "mono", "48000"),
+    ("mp3", "q0.3", "keep", "44100"),
+    ("opus", "q0.8", "mono", "keep"),
+    ("opus", "q0.3", "keep", "48000"),
+    ("wav", "24", "mono", "keep"),
+    ("wav", "16", "stereo", "48000"),
+    ("aiff", "16", "keep", "44100"),
+    ("ogg", "q0.8", "keep", "44100"),
+    ("mp3", "q0.3", "mono", "48000"),
+    ("ogg", "q0.8", "stereo", "keep"),
+    ("aiff", "24", "stereo", "44100"),
+    ("ogg", "q0.3", "stereo", "44100"),
+    ("opus", "q0.3", "stereo", "48000"),
+    ("flac", "24", "stereo", "48000"),
+    ("aiff", "16", "keep", "keep"),
+    ("mp3", "q0.3", "stereo", "keep"),
+]
+SUBTYPES = {
+    ("wav", "16"): "PCM_16",
+    ("wav", "24"): "PCM_24",
+    ("wav", "32f"): "FLOAT",
+    ("aiff", "16"): "PCM_16",
+    ("aiff", "24"): "PCM_24",
+    ("aiff", "32f"): "FLOAT",
+    ("flac", "16"): "PCM_16",
+    ("flac", "24"): "PCM_24",
+}
+LOSSY_SUBTYPES = {"ogg": "VORBIS", "opus": "OPUS", "mp3": "MPEG_LAYER_III"}
+CONTAINERS = {
+    "wav": "WAV",
+    "flac": "FLAC",
+    "ogg": "OGG",
+    "opus": "OGG",
+    "mp3": "MP3",
+    "aiff": "AIFF",
+}
+
+
+def read(path: str) -> tuple[np.ndarray, int]:
+    data, sr = sf.read(path, dtype="float32", always_2d=True)
+    return np.ascontiguousarray(data.T), sr
+
+
+def ok(result: Any) -> None:
+    assert result.is_error is False, result.content[0].text
+
+
+def error_text(result: Any) -> str:
+    assert result.is_error is True
+    return result.content[0].text
+
+
+def peak_frequency(data: np.ndarray, sr: int) -> float:
+    spectrum = np.abs(np.fft.rfft(data * np.hanning(len(data))))
+    return float(np.fft.rfftfreq(len(data), 1 / sr)[int(np.argmax(spectrum))])
+
+
+def write_wav(path: Path, data: np.ndarray, sr: int = 48000) -> str:
+    sf.write(path, np.asarray(data, np.float32).T, sr, subtype="FLOAT")
+    return str(path)
+
+
+# --- audio_edit: write arguments -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("fmt", "dq", "channels", "rate"), PAIRWISE_ROWS)
+async def test_edit_conversion_pairwise(fx, call_tool, fmt, dq, channels, rate) -> None:
+    args: dict[str, Any] = {"path": str(fx.sine_440), "format": fmt, "ops": []}
+    if dq.startswith("q"):
+        args["quality"] = float(dq[1:])
+    else:
+        args["bit_depth"] = int(dq) if dq != "32f" else "32f"
+    if channels != "keep":
+        args["ops"] = [{"op": "channels", "to": channels}]
+    if rate != "keep":
+        args["sample_rate"] = int(rate)
+    data, result = await call_tool("audio_edit", args)
+    ok(result)
+    path = data["files"][0]["path"]
+    info = sf.info(path)
+    assert info.format == CONTAINERS[fmt]
+    assert info.subtype == SUBTYPES.get((fmt, dq), LOSSY_SUBTYPES.get(fmt))
+    assert info.channels == (2 if channels == "stereo" else 1)
+    assert info.samplerate == (48000 if rate == "keep" else int(rate))
+    assert abs(info.duration - 3.0) < 0.1
+    assert Path(path).name.startswith("sine_440.edit")
+
+
+async def test_edit_conversion_defaults_to_input_format(fx, call_tool) -> None:
+    data, result = await call_tool("audio_edit", {"path": str(fx.sine_440)})
+    ok(result)
+    assert data["files"][0]["path"].endswith("sine_440.edit.wav")
+    assert data["applied"] == []
+    assert sf.info(data["files"][0]["path"]).subtype == "FLOAT"
+
+
+async def test_edit_auto_name_carries_op_summary(fx, call_tool) -> None:
+    ops = [
+        {"op": "trim", "start": 0.5, "end": 2.5},
+        {"op": "fade_in", "seconds": 0.2},
+        {"op": "fade_out", "seconds": 0.2},
+    ]
+    data, result = await call_tool(
+        "audio_edit", {"path": str(fx.sine_440), "ops": ops, "format": "mp3"}
+    )
+    ok(result)
+    assert Path(data["files"][0]["path"]).name == "sine_440.edit.trim-fade.mp3"
+
+
+async def test_edit_dry_run_writes_nothing(fx, call_tool, output_dir) -> None:
+    data, result = await call_tool(
+        "audio_edit",
+        {
+            "path": str(fx.sine_440),
+            "ops": [{"op": "gain", "db": -6}],
+            "format": "flac",
+            "dry_run": True,
+        },
+    )
+    ok(result)
+    assert data["files"][0]["path"].endswith("sine_440.edit.gain.flac")
+    assert not output_dir.exists() or not list(output_dir.iterdir())
+    assert data["ops"] == [{"op": "gain", "db": -6}]
+
+
+async def test_edit_carries_tags_over(tmp_path, call_tool) -> None:
+    source = tmp_path / "tagged.flac"
+    with sf.SoundFile(str(source), "w", samplerate=48000, channels=1, format="FLAC") as handle:
+        handle.title = "Etude"
+        handle.artist = "Test"
+        handle.write(np.zeros(4800, np.float32))
+    data, result = await call_tool("audio_edit", {"path": str(source), "format": "ogg"})
+    ok(result)
+    with sf.SoundFile(data["files"][0]["path"]) as handle:
+        assert handle.title == "Etude"
+        assert handle.artist == "Test"
+
+
+# --- audio_edit: ops -------------------------------------------------------------------------
+
+
+async def run_ops(call_tool, path: Path, ops: list[dict[str, Any]], **extra: Any):
+    data, result = await call_tool("audio_edit", {"path": str(path), "ops": ops, **extra})
+    ok(result)
+    out, sr = read(data["files"][0]["path"])
+    return data, out, sr
+
+
+async def test_trim_and_cut(fx, call_tool) -> None:
+    _, out, sr = await run_ops(
+        call_tool, fx.sine_440, [{"op": "trim", "start": "0:00.5", "end": 2.0}]
+    )
+    assert out.shape[1] / sr == pytest.approx(1.5, abs=1e-3)
+    _, out, sr = await run_ops(call_tool, fx.sine_440, [{"op": "cut", "start": 1.0, "end": 1.5}])
+    assert out.shape[1] / sr == pytest.approx(2.5, abs=1e-3)
+
+
+async def test_times_refer_to_the_audio_at_that_point(fx, call_tool) -> None:
+    ops = [{"op": "trim", "start": 0, "end": 2.0}, {"op": "trim", "start": 1.0, "end": 1.5}]
+    _, out, sr = await run_ops(call_tool, fx.sine_440, ops)
+    assert out.shape[1] / sr == pytest.approx(0.5, abs=1e-3)
+    ops = [{"op": "trim", "start": 0, "end": 2.0}, {"op": "cut", "start": 1.0, "end": 2.5}]
+    _, result = await call_tool("audio_edit", {"path": str(fx.sine_440), "ops": ops})
+    assert "past the end" in error_text(result)
+
+
+async def test_fades_shape_the_edges(tmp_path, call_tool) -> None:
+    ones = write_wav(tmp_path / "ones.wav", np.full((1, 48000), 0.5))
+    ops = [
+        {"op": "fade_in", "seconds": 0.25, "curve": "linear"},
+        {"op": "fade_out", "seconds": 0.25, "curve": "equal_power"},
+    ]
+    _, out, _ = await run_ops(call_tool, Path(ones), ops, bit_depth="32f")
+    assert out[0, 0] == pytest.approx(0.0, abs=1e-6)
+    assert out[0, 6000] == pytest.approx(0.25, abs=1e-3)
+    assert out[0, 24000] == pytest.approx(0.5, abs=1e-6)
+    assert out[0, 36000 + 6000] == pytest.approx(0.5 * np.cos(0.5 * np.pi / 2), abs=2e-3)
+    assert abs(out[0, -1]) < 1e-3
+
+
+async def test_gain_and_normalize(fx, call_tool) -> None:
+    _, out, _ = await run_ops(
+        call_tool, fx.sine_440, [{"op": "gain", "db": -6.0206}], bit_depth="32f"
+    )
+    assert np.max(np.abs(out)) == pytest.approx(0.25, abs=1e-3)
+    _, out, _ = await run_ops(
+        call_tool,
+        fx.sine_440,
+        [{"op": "normalize", "mode": "peak", "target": -6.0}],
+        bit_depth="32f",
+    )
+    assert 20 * np.log10(np.max(np.abs(out))) == pytest.approx(-6.0, abs=0.01)
+    _, out, _ = await run_ops(
+        call_tool,
+        fx.sine_440,
+        [{"op": "normalize", "mode": "rms", "target": -20.0}],
+        bit_depth="32f",
+    )
+    assert 20 * np.log10(np.sqrt(np.mean(out**2))) == pytest.approx(-20.0, abs=0.01)
+
+
+async def test_normalize_lufs_measures_back(fx, call_tool) -> None:
+    import libsonare
+
+    _, out, sr = await run_ops(
+        call_tool,
+        fx.sine_440,
+        [{"op": "normalize", "mode": "lufs", "target": -23}],
+        bit_depth="32f",
+    )
+    lufs = libsonare.lufs_interleaved(
+        np.ascontiguousarray(out.T).reshape(-1), 1, sr
+    ).integrated_lufs
+    assert lufs == pytest.approx(-23.0, abs=0.5)
+
+
+async def test_resample_and_channel_ops(fx, call_tool) -> None:
+    _, out, sr = await run_ops(call_tool, fx.sine_440, [{"op": "resample", "rate": 24000}])
+    assert sr == 24000
+    assert out.shape[1] == pytest.approx(72000, abs=8)
+    _, stereo, _ = await run_ops(call_tool, fx.sine_440, [{"op": "channels", "to": "stereo"}])
+    assert stereo.shape[0] == 2 and np.allclose(stereo[0], stereo[1])
+
+
+async def test_channel_routing(tmp_path, call_tool) -> None:
+    left, right = np.full(4800, 0.2, np.float32), np.full(4800, -0.4, np.float32)
+    source = Path(write_wav(tmp_path / "lr.wav", np.stack([left, right])))
+    _, out, _ = await run_ops(
+        call_tool, source, [{"op": "channels", "to": "swap"}], bit_depth="32f"
+    )
+    assert out[0, 0] == pytest.approx(-0.4) and out[1, 0] == pytest.approx(0.2)
+    _, out, _ = await run_ops(
+        call_tool, source, [{"op": "channels", "to": "right"}], bit_depth="32f"
+    )
+    assert out.shape[0] == 1 and out[0, 0] == pytest.approx(-0.4)
+    _, out, _ = await run_ops(
+        call_tool, source, [{"op": "channels", "to": "mono"}], bit_depth="32f"
+    )
+    assert out.shape[0] == 1 and out[0, 0] == pytest.approx(-0.1)
+
+
+async def test_reverse_pad_repeat(tmp_path, call_tool) -> None:
+    ramp = np.linspace(0, 1, 4800, dtype=np.float32).reshape(1, -1)
+    source = Path(write_wav(tmp_path / "ramp.wav", ramp))
+    _, out, _ = await run_ops(call_tool, source, [{"op": "reverse"}], bit_depth="32f")
+    assert np.allclose(out[0], ramp[0, ::-1])
+    _, out, _ = await run_ops(
+        call_tool,
+        source,
+        [{"op": "pad", "start_seconds": 0.1, "end_seconds": 0.2}],
+        bit_depth="32f",
+    )
+    assert out.shape[1] == 4800 + 4800 + 9600
+    assert np.all(out[0, :4800] == 0) and np.all(out[0, -9600:] == 0)
+    _, out, _ = await run_ops(call_tool, source, [{"op": "repeat", "times": 3}], bit_depth="32f")
+    assert out.shape[1] == 3 * 4800 and np.allclose(out[0, 4800:9600], ramp[0])
+
+
+async def test_trim_silence_and_dc_remove(tmp_path, call_tool) -> None:
+    tone = 0.5 * np.sin(2 * np.pi * 440 * np.arange(24000) / 48000)
+    padded = np.concatenate([np.zeros(24000), tone, np.zeros(24000)]).reshape(1, -1)
+    source = Path(write_wav(tmp_path / "padded.wav", padded))
+    _, out, _ = await run_ops(call_tool, source, [{"op": "trim_silence"}])
+    assert abs(out.shape[1] - 24000) < 4096
+    biased = Path(write_wav(tmp_path / "biased.wav", (tone + 0.2).reshape(1, -1)))
+    data, out, _ = await run_ops(call_tool, biased, [{"op": "dc_remove"}], bit_depth="32f")
+    assert abs(float(out.mean())) < 1e-4
+    assert data["applied"][0]["offsets"][0] == pytest.approx(0.2, abs=0.01)
+
+
+async def test_pitch_shift_semitones(fx, call_tool) -> None:
+    data, out, sr = await run_ops(call_tool, fx.sine_440, [{"op": "pitch_shift", "semitones": 12}])
+    assert out.shape[1] == pytest.approx(144000, abs=2048)
+    assert peak_frequency(out[0, 24000:120000], sr) == pytest.approx(880, rel=0.02)
+    assert data["applied"][0]["semitones"] == 12
+
+
+async def test_pitch_shift_to_key_takes_the_shortest_move(fx, call_tool) -> None:
+    data, _, _ = await run_ops(call_tool, fx.progression_c, [{"op": "pitch_shift", "to_key": "G"}])
+    step = data["applied"][0]
+    assert step["detected_key"] == "C major"
+    assert step["semitones"] == -5
+    data, _, _ = await run_ops(
+        call_tool, fx.progression_c, [{"op": "pitch_shift", "to_key": "D major"}]
+    )
+    assert data["applied"][0]["semitones"] == 2
+
+
+async def test_stereo_pitch_shift_warns_about_phase(fx, call_tool) -> None:
+    data, _, _ = await run_ops(
+        call_tool,
+        fx.progression_c,
+        [{"op": "trim", "start": 0, "end": 3}, {"op": "pitch_shift", "semitones": 1}],
+    )
+    assert any("phase" in w for w in data["warnings"])
+    data, _, _ = await run_ops(call_tool, fx.sine_440, [{"op": "pitch_shift", "semitones": 1}])
+    assert not any("phase" in w for w in data["warnings"])
+
+
+async def test_time_stretch_targets(fx, call_tool) -> None:
+    _, out, sr = await run_ops(call_tool, fx.sine_440, [{"op": "time_stretch", "rate": 2.0}])
+    assert out.shape[1] / sr == pytest.approx(1.5, abs=0.1)
+    _, out, sr = await run_ops(
+        call_tool, fx.sine_440, [{"op": "time_stretch", "target_duration": 6.0}]
+    )
+    assert out.shape[1] / sr == pytest.approx(6.0, abs=0.1)
+    data, out, sr = await run_ops(
+        call_tool, fx.clicks_120, [{"op": "time_stretch", "target_bpm": 60}]
+    )
+    assert data["applied"][0]["detected_bpm"] == pytest.approx(120, abs=1.5)
+    assert out.shape[1] / sr == pytest.approx(32.0, rel=0.03)
+
+
+# --- audio_edit: rejections ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("ops", "needle"),
+    [
+        ([{"op": "trim", "start": 1.0, "end": 9.0}], "past the end"),
+        ([{"op": "trim", "start": 2.0, "end": 1.0}], "greater than start"),
+        ([{"op": "cut", "start": 0, "end": 3.0}], "whole audio"),
+        ([{"op": "fade_in", "seconds": 4.0}], "longer than the audio"),
+        ([{"op": "pitch_shift"}], "exactly one of"),
+        ([{"op": "pitch_shift", "semitones": 1, "to_key": "C"}], "exactly one of"),
+        ([{"op": "pitch_shift", "to_key": "H major"}], "not a key"),
+        ([{"op": "time_stretch", "rate": 2, "target_bpm": 90}], "exactly one of"),
+        ([{"op": "time_stretch", "target_duration": 100}], "outside"),
+        ([{"op": "channels", "to": "swap"}], "needs a stereo file"),
+        ([{"op": "gain", "db": 100}], "gain"),
+        ([{"op": "sepia"}], "sepia"),
+        ([{"op": "trim", "start": 0, "end": 1, "extra": 1}], "extra"),
+        ([{"op": "pad"}], "start_seconds"),
+    ],
+)
+async def test_edit_rejects(fx, call_tool, ops, needle) -> None:
+    _, result = await call_tool("audio_edit", {"path": str(fx.sine_440), "ops": ops})
+    assert needle in error_text(result)
+
+
+async def test_edit_rejects_write_argument_conflicts(fx, call_tool) -> None:
+    for extra in ({"bit_depth": 16, "quality": 0.5}, {"format": "mp3", "bit_depth": 16}):
+        _, result = await call_tool("audio_edit", {"path": str(fx.sine_440), **extra})
+        assert result.is_error is True
+    _, result = await call_tool("audio_edit", {"path": str(fx.sine_440), "bit_depth": 16.0})
+    assert result.is_error is True
+    _, result = await call_tool(
+        "audio_edit", {"path": str(fx.sine_440), "format": "opus", "sample_rate": 44100}
+    )
+    assert result.is_error is True
+
+
+async def test_edit_refuses_to_overwrite(fx, call_tool, tmp_path) -> None:
+    target = tmp_path / "out.wav"
+    args = {"path": str(fx.sine_440), "output": str(target)}
+    _, first = await call_tool("audio_edit", args)
+    ok(first)
+    _, second = await call_tool("audio_edit", args)
+    assert "overwrite" in error_text(second)
+    _, third = await call_tool("audio_edit", {**args, "overwrite": True})
+    ok(third)
+
+
+async def test_edit_missing_file(call_tool) -> None:
+    _, result = await call_tool("audio_edit", {"path": "/nonexistent/none.wav"})
+    assert result.is_error is True
+
+
+# --- audio_split -----------------------------------------------------------------------------
+
+
+def part_frames(data: dict[str, Any]) -> list[int]:
+    return [sf.info(f["path"]).frames for f in data["files"]]
+
+
+async def test_split_by_times(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_split", {"path": str(fx.sine_440), "by": "times", "times": [1.0, "0:02"]}
+    )
+    ok(result)
+    names = [Path(f["path"]).name for f in data["files"]]
+    assert names == [f"sine_440.split.00{i}.wav" for i in (1, 2, 3)]
+    assert part_frames(data) == [48000, 48000, 48000]
+    assert [p["start"] for p in data["parts"]] == [0.0, 1.0, 2.0]
+
+
+async def test_split_by_silence(tmp_path, call_tool) -> None:
+    tone = 0.5 * np.sin(2 * np.pi * 440 * np.arange(24000) / 48000)
+    gap = np.zeros(48000)
+    source = write_wav(
+        tmp_path / "takes.wav", np.concatenate([tone, gap, tone, gap, tone]).reshape(1, -1)
+    )
+    data, result = await call_tool("audio_split", {"path": source, "by": "silence", "top_db": 40})
+    ok(result)
+    assert len(data["files"]) == 3
+    assert all(abs(n - 24000) < 4096 for n in part_frames(data))
+
+
+async def test_split_by_sections_keeps_all_audio(fx, call_tool) -> None:
+    data, result = await call_tool("audio_split", {"path": str(fx.progression_c), "by": "sections"})
+    ok(result)
+    assert len(data["files"]) >= 2
+    assert sum(part_frames(data)) == sf.info(str(fx.progression_c)).frames
+
+
+async def test_split_by_bars_and_beats(fx, call_tool) -> None:
+    total = sf.info(str(fx.clicks_120)).frames
+    # 120 BPM: a beat is 0.5 s. The detector may miss the first click, so the beat count is
+    # not asserted; the grid spacing and the trailing-remainder rule are.
+    for every in (8, 12):
+        data, result = await call_tool(
+            "audio_split",
+            {"path": str(fx.clicks_120), "by": "beats", "every": every, "prefix": f"b{every}"},
+        )
+        ok(result)
+        durations = [p["duration"] for p in data["parts"]]
+        assert len(durations) >= 2
+        assert sum(part_frames(data)) == total
+        # The first file ends on the grid; none but the first may be shorter than `every` beats.
+        assert all(d >= every * 0.5 - 0.15 for d in durations[1:])
+        assert all(d == pytest.approx(every * 0.5, abs=0.15) for d in durations[1:-1])
+    data, result = await call_tool(
+        "audio_split", {"path": str(fx.clicks_120), "by": "bars", "every": 2, "prefix": "bars"}
+    )
+    ok(result)
+    assert len(data["files"]) >= 2
+    assert sum(part_frames(data)) == total
+
+
+async def test_split_warns_on_low_meter_confidence(fx, call_tool, monkeypatch) -> None:
+    import libsonare
+
+    real = libsonare.analyze
+
+    def weak(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        result.time_signature.confidence = 0.2
+        return result
+
+    monkeypatch.setattr(libsonare, "analyze", weak)
+    data, result = await call_tool(
+        "audio_split", {"path": str(fx.clicks_120), "by": "beats", "every": 8, "dry_run": True}
+    )
+    ok(result)
+    assert any("meter confidence" in w for w in data["warnings"])
+
+
+async def test_split_is_all_or_nothing(fx, call_tool, output_dir) -> None:
+    args = {"path": str(fx.sine_440), "by": "times", "times": [1.0, 2.0]}
+    _, first = await call_tool("audio_split", args)
+    ok(first)
+    before = sorted(p.name for p in output_dir.iterdir())
+    _, second = await call_tool("audio_split", args)
+    assert "overwrite" in error_text(second).lower() or "exist" in error_text(second).lower()
+    assert sorted(p.name for p in output_dir.iterdir()) == before
+
+
+async def test_split_dry_run_and_prefix(fx, call_tool, output_dir, tmp_path) -> None:
+    out = tmp_path / "parts"
+    data, result = await call_tool(
+        "audio_split",
+        {
+            "path": str(fx.sine_440),
+            "by": "times",
+            "times": [1.5],
+            "output_dir": str(out),
+            "prefix": "take",
+            "dry_run": True,
+        },
+    )
+    ok(result)
+    assert [Path(f["path"]).name for f in data["files"]] == [
+        "take.split.001.wav",
+        "take.split.002.wav",
+    ]
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    ("extra", "needle"),
+    [
+        ({"by": "times"}, "needs 'times'"),
+        ({"by": "times", "times": [9.0]}, "not inside"),
+        ({"by": "times", "times": [2.0, 1.0]}, "increasing"),
+        ({"by": "times", "times": [0]}, "greater than 0"),
+        ({"by": "silence", "times": [1.0]}, "applies only"),
+        ({"by": "bars", "top_db": 30}, "applies only"),
+        ({"by": "beats", "from_bar": 2}, "applies only"),
+        ({"by": "bars", "from_bar": 999}, "past the last"),
+        ({"by": "beats", "every": 500}, "not enough"),
+        ({"by": "silence", "top_db": 0}, "top_db"),
+    ],
+)
+async def test_split_rejects(fx, call_tool, extra, needle) -> None:
+    path = fx.clicks_120 if extra["by"] in ("bars", "beats") else fx.sine_440
+    _, result = await call_tool("audio_split", {"path": str(path), **extra})
+    assert needle in error_text(result)
+
+
+# --- audio_generate --------------------------------------------------------------------------
+
+
+async def generate(call_tool, **args: Any):
+    data, result = await call_tool("audio_generate", args)
+    ok(result)
+    return data, *read(data["files"][0]["path"])
+
+
+async def test_generate_tone(call_tool) -> None:
+    data, out, sr = await generate(
+        call_tool, kind="tone", duration=1.0, frequency=1000, amplitude=0.4, bit_depth="32f"
+    )
+    assert sr == 48000 and out.shape == (1, 48000)
+    assert peak_frequency(out[0], sr) == pytest.approx(1000, abs=2)
+    assert np.max(np.abs(out)) == pytest.approx(0.4, abs=0.01)
+    assert Path(data["files"][0]["path"]).name == "tone.generate.wav"
+
+
+async def test_generate_chirp_sweeps_up(call_tool) -> None:
+    _, out, sr = await generate(
+        call_tool, kind="chirp", duration=2.0, fmin=200, fmax=4000, linear=True
+    )
+    first = peak_frequency(out[0, : sr // 4], sr)
+    last = peak_frequency(out[0, -sr // 4 :], sr)
+    assert first < 1500 < last
+
+
+async def test_generate_noise_is_seeded_and_colored(call_tool) -> None:
+    _, a, sr = await generate(call_tool, kind="noise", duration=1.0, seed=7, bit_depth="32f")
+    _, b, _ = await generate(call_tool, kind="noise", duration=1.0, seed=7, bit_depth="32f")
+    _, c, _ = await generate(call_tool, kind="noise", duration=1.0, seed=8, bit_depth="32f")
+    assert np.array_equal(a, b) and not np.array_equal(a, c)
+    _, pink, _ = await generate(
+        call_tool, kind="noise", duration=2.0, color="pink", seed=1, bit_depth="32f"
+    )
+    spectrum = np.abs(np.fft.rfft(pink[0])) ** 2
+    freqs = np.fft.rfftfreq(pink.shape[1], 1 / sr)
+    low = spectrum[(freqs > 100) & (freqs < 200)].mean()
+    high = spectrum[(freqs > 3200) & (freqs < 6400)].mean()
+    # Pink noise falls 3 dB per octave: 5 octaves between the bands.
+    assert 10 * np.log10(low / high) == pytest.approx(15, abs=3)
+
+
+async def test_generate_click_accents_downbeats(call_tool) -> None:
+    data, out, sr = await generate(
+        call_tool, kind="click", bpm=120, numerator=4, bars=2, accent_db=6, bit_depth="32f"
+    )
+    assert out.shape[1] / sr == pytest.approx(4.0, abs=1e-3)
+    beat = sr // 2
+    peaks = [float(np.max(np.abs(out[0, i * beat : i * beat + 2400]))) for i in range(8)]
+    assert peaks[0] / peaks[1] == pytest.approx(2.0, rel=0.05)
+    assert peaks[4] / peaks[5] == pytest.approx(2.0, rel=0.05)
+    assert peaks[1] == pytest.approx(peaks[2], rel=0.05)
+    assert data["signal"]["beats"] == 8
+
+
+async def test_generate_silence_and_room_ir(call_tool) -> None:
+    _, out, _ = await generate(
+        call_tool, kind="silence", duration=0.5, sample_rate=44100, bit_depth="32f"
+    )
+    assert out.shape == (1, 22050) and not out.any()
+    data, ir, sr = await generate(
+        call_tool,
+        kind="room_ir",
+        length_m=6,
+        width_m=4,
+        height_m=3,
+        absorption=0.3,
+        seed=2,
+        bit_depth="32f",
+    )
+    assert ir.shape[1] > 1000 and sr == 48000
+    assert data["signal"]["room_m"] == [6.0, 4.0, 3.0]
+    _, trimmed, _ = await generate(
+        call_tool, kind="room_ir", duration=0.1, output=None, bit_depth="32f"
+    )
+    assert trimmed.shape[1] == 4800
+
+
+@pytest.mark.parametrize(
+    ("args", "needle"),
+    [
+        ({"kind": "tone"}, "needs 'duration'"),
+        ({"kind": "click"}, "needs 'bars' or 'duration'"),
+        ({"kind": "tone", "duration": 1, "frequency": 30000}, "Nyquist"),
+        ({"kind": "chirp", "duration": 1, "fmin": 5000, "fmax": 100}, "below fmax"),
+        ({"kind": "tone", "duration": 1, "bpm": 100}, "applies only to kind click"),
+        ({"kind": "noise", "duration": 1, "seed": 2**32}, "seed"),
+        ({"kind": "room_ir", "length_m": 5, "source": [9, 1, 1]}, "inside the room"),
+        ({"kind": "room_ir", "absorption": 1.0}, "absorption"),
+        ({"kind": "tone", "duration": 1, "format": "opus", "sample_rate": 44100}, "opus"),
+        ({"kind": "tone", "duration": 10000}, "duration"),
+    ],
+)
+async def test_generate_rejects(call_tool, args, needle) -> None:
+    _, result = await call_tool("audio_generate", args)
+    assert needle in error_text(result)
+
+
+# --- response budget -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("tool", editing.tools(), ids=lambda t: t.name)
+async def test_budget_probe_fits(fx, call_tool, tool) -> None:
+    _, result = await call_tool(tool.name, tool.budget_probe(fx))
+    ok(result)
+    text = result.content[0].text
+    assert len(text) <= response.max_chars()
+    assert len(text) <= 20000
+
+
+def test_tool_names_and_metadata() -> None:
+    assert [t.name for t in editing.tools()] == ["audio_edit", "audio_split", "audio_generate"]
+    assert editing.tools()[0].title == "Convert or edit audio"
+    assert all(t.read_only is False for t in editing.tools())
