@@ -333,7 +333,7 @@ async def test_stereo_pitch_shift_warns_about_phase(fx, call_tool) -> None:
     )
     assert any("phase" in w for w in data["warnings"])
     data, _, _ = await run_ops(call_tool, fx.sine_440, [{"op": "pitch_shift", "semitones": 1}])
-    assert not any("phase" in w for w in data["warnings"])
+    assert not any("phase" in w for w in data.get("warnings", []))
 
 
 async def test_time_stretch_targets(fx, call_tool) -> None:

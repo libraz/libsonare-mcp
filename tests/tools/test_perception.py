@@ -92,7 +92,7 @@ async def test_every_kind_returns_png_and_meta(kind, fx, call_tool) -> None:
     assert view["image"]["bytes"] == len(_image(result))
     assert view["seconds_per_pixel"] > 0
     assert "audio_" in data["summary"] and "picture" in data["summary"]
-    assert data["warnings"] == []
+    assert "warnings" not in data
 
 
 async def test_spectrogram_meta_axes_and_db_range(fx, call_tool) -> None:

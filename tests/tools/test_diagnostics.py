@@ -232,7 +232,7 @@ async def test_acoustics_ir_matches_the_designed_reverberation(tmp_path, call_to
     assert [b["center_hz"] for b in data["bands"]] == [125, 250, 500, 1000, 2000, 4000]
     assert data["bands"][0]["c50_db"] is not None
     assert data["blind"] is False
-    assert data["warnings"] == []
+    assert "warnings" not in data
 
 
 async def test_acoustics_ir_band_count_follows_the_argument(tmp_path, call_tool) -> None:

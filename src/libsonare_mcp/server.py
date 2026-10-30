@@ -234,8 +234,11 @@ async def run_tool(
             ctx.cancel_event.set()
         warnings = list(result.data.get("warnings", []))
         data = response.sanitize(result.data, warnings)
-        if warnings:
-            data["warnings"] = warnings
+        data["warnings"] = warnings
+        # files / warnings / truncated appear only when they have entries.
+        for key in ("files", "warnings", "truncated"):
+            if not data.get(key, True):
+                del data[key]
         offsets = {name: getattr(parsed, "offset", 0) or 0 for name in tool.truncatable}
         data = response.fit_budget(
             data, tool.truncatable, offsets=offsets, spill=_spill_writer(tool, ctx)
