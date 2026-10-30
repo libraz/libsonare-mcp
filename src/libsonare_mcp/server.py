@@ -187,11 +187,39 @@ def _spill_writer(tool: ToolDef, ctx: ToolContext):
     return spill
 
 
+def _surrogate_at(value: Any, where: str) -> str | None:
+    """Path of the first string (key or value) holding an unpaired surrogate, if any."""
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            return where
+        return None
+    if isinstance(value, dict):
+        for key, item in value.items():
+            here = f"{where}.{key}" if where else str(key)
+            found = _surrogate_at(str(key), here) or _surrogate_at(item, here)
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            found = _surrogate_at(item, f"{where}.{index}" if where else str(index))
+            if found is not None:
+                return found
+    return None
+
+
 async def run_tool(
     tool: ToolDef, arguments: dict[str, Any], ctx: ToolContext
 ) -> types.CallToolResult:
     """Validate, run and budget one call; fold every failure into an ``isError`` result."""
     try:
+        bad = _surrogate_at(arguments, "")
+        if bad is not None:
+            return _error(
+                f"{tool.name}: invalid arguments: {bad or '(arguments)'} contains an unpaired "
+                "surrogate character, which is not valid text. Pass valid UTF-8 text."
+            )
         try:
             # JSON-mode strict validation: ints are accepted for floats and lists for
             # tuples, but bools, numeric strings and fractional ints are refused.
