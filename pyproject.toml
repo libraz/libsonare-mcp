@@ -3,7 +3,7 @@ name = "libsonare-mcp"
 version = "0.1.0"
 description = "MCP server for audio analysis, DSP, mastering, MIDI and music theory, built on libsonare and libcantus."
 readme = "README.md"
-license = "Apache-2.0"
+license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=2.3,<3",
@@ -13,7 +13,7 @@ dependencies = [
     "pillow>=11",
     "pydantic>=2.12",
     "anyio>=4.9",
-    "libcantus @ file:../libcantus/bindings/python",
+    "libcantus>=1.3,<2",
 ]
 
 [project.scripts]
@@ -28,6 +28,9 @@ packages = ["src/libsonare_mcp"]
 
 [tool.hatch.metadata]
 allow-direct-references = true
+
+[tool.uv.sources]
+libcantus = { path = "../libcantus/bindings/python" }
 
 [tool.rye]
 managed = true
