@@ -1,0 +1,78 @@
+"""Shared test setup: generated inputs, an isolated output directory, and an MCP client helper."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mcp import Client, types
+
+from libsonare_mcp.server import build_server
+
+
+class FixtureSet:
+    """Generated input files, each created on first access (satisfies ``core.schema.Fixtures``)."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self._cache: dict[str, Path] = {}
+
+    def generators(self) -> dict[str, Callable[[Path], Path]]:
+        import fixtures
+        import fixtures_score
+
+        return {**fixtures.GENERATORS, **fixtures_score.GENERATORS}
+
+    def __getattr__(self, name: str) -> Path:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        if name not in self._cache:
+            generators = self.generators()
+            if name not in generators:
+                raise AttributeError(f"no fixture generator named {name!r}")
+            self._cache[name] = generators[name](self.directory)
+        return self._cache[name]
+
+
+@pytest.fixture(scope="session")
+def fx(tmp_path_factory: pytest.TempPathFactory) -> FixtureSet:
+    """The generated input files, shared across the session."""
+    return FixtureSet(tmp_path_factory.mktemp("fixtures"))
+
+
+@pytest.fixture(autouse=True)
+def output_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Every test writes into its own output directory."""
+    out = tmp_path / "out"
+    monkeypatch.setenv("SONARE_MCP_OUTPUT_DIR", str(out))
+    return out
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+ToolCall = Callable[..., Awaitable[tuple[Any, types.CallToolResult]]]
+
+
+@pytest.fixture
+def call_tool() -> ToolCall:
+    """Call a tool over an in-memory MCP connection; returns (parsed JSON or text, result)."""
+
+    async def call(
+        name: str, arguments: dict[str, Any] | None = None, *, server: Any = None
+    ) -> tuple[Any, types.CallToolResult]:
+        async with Client(server or build_server()) as client:
+            result = await client.call_tool(name, arguments or {})
+        text = next(b.text for b in result.content if isinstance(b, types.TextContent))
+        try:
+            parsed: Any = json.loads(text)
+        except json.JSONDecodeError:
+            parsed = text
+        return parsed, result
+
+    return call

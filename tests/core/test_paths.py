@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from libsonare_mcp.core import paths
+from libsonare_mcp.core.errors import ToolError
+
+
+def test_expand_forms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert paths.expand("t", "a.wav") == tmp_path / "a.wav"
+    assert paths.expand("t", "~/b.wav") == tmp_path / "b.wav"
+    assert paths.expand("t", f"file://{tmp_path}/c%20d.wav") == tmp_path / "c d.wav"
+    assert paths.expand("t", "x/../ü.wav") == tmp_path / "ü.wav"
+
+
+def test_expand_rejects_surrogates_and_empty() -> None:
+    with pytest.raises(ToolError, match="surrogate"):
+        paths.expand("t", "bad\udc80.wav")
+    with pytest.raises(ToolError, match="empty"):
+        paths.expand("t", "  ")
+
+
+def test_resolve_input(tmp_path: Path) -> None:
+    f = tmp_path / "in.wav"
+    f.write_bytes(b"x")
+    assert paths.resolve_input("t", str(f)) == f
+    with pytest.raises(ToolError, match="no such file"):
+        paths.resolve_input("t", str(tmp_path / "missing.wav"))
+    with pytest.raises(ToolError, match="not a regular file"):
+        paths.resolve_input("t", str(tmp_path))
+
+
+def test_output_dir_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output_dir: Path
+) -> None:
+    assert paths.output_dir() == output_dir
+    assert output_dir.is_dir()
+    monkeypatch.delenv(paths.OUTPUT_DIR_ENV)
+    monkeypatch.chdir(tmp_path)
+    assert paths.output_dir() == tmp_path / "sonare-out"
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir("/")
+    assert paths.output_dir() == tmp_path / "home" / "Music" / "libsonare-mcp"
+
+
+def test_reserve_name_collisions(output_dir: Path) -> None:
+    first = paths.reserve_name("song", "master", "wav")
+    second = paths.reserve_name("song", "master", "wav")
+    assert first.name == "song.master.wav"
+    assert second.name == "song.master-2.wav"
+    assert paths.suggest_name("song", "master", "wav").name == "song.master-3.wav"
+
+
+def test_reserve_name_is_exclusive_under_concurrency(output_dir: Path) -> None:
+    with ThreadPoolExecutor(8) as pool:
+        names = list(pool.map(lambda _: paths.reserve_name("s", "edit", "wav"), range(32)))
+    assert len(set(names)) == 32
+
+
+def test_explicit_output_refuses_existing(tmp_path: Path, output_dir: Path) -> None:
+    target = tmp_path / "out.wav"
+    target.write_bytes(b"old")
+    with pytest.raises(ToolError, match="overwrite: true"):
+        paths.resolve_output("t", str(target), stem="s", tag="edit", ext="wav", overwrite=False)
+    out = paths.resolve_output("t", str(target), stem="s", tag="edit", ext="wav", overwrite=True)
+    assert out.path == target and not out.reserved
+    nested = paths.resolve_output(
+        "t", str(tmp_path / "a" / "b.wav"), stem="s", tag="e", ext="wav", overwrite=False
+    )
+    assert nested.path.parent.is_dir()
+
+
+def test_atomic_write_replaces_and_cleans_up(output_dir: Path) -> None:
+    target = paths.resolve_output("t", None, stem="s", tag="edit", ext="wav", overwrite=False)
+    assert target.reserved and target.path.exists()
+
+    def write(p: Path) -> None:
+        p.write_bytes(b"data")
+
+    paths.atomic_write("t", target, write)
+    assert target.path.read_bytes() == b"data"
+
+    failing = paths.resolve_output("t", None, stem="s", tag="edit", ext="wav", overwrite=False)
+
+    def boom(p: Path) -> None:
+        p.write_bytes(b"partial")
+        raise OSError("disk full")
+
+    with pytest.raises(OSError):
+        paths.atomic_write("t", failing, boom)
+    assert not failing.path.exists()
+    assert sorted(os.listdir(output_dir)) == ["s.edit.wav"]
+
+
+def test_atomic_write_many_all_or_nothing(tmp_path: Path) -> None:
+    d = tmp_path / "split"
+
+    def ok(p: Path) -> None:
+        p.write_bytes(b"1")
+
+    def bad(p: Path) -> None:
+        raise OSError("nope")
+
+    with pytest.raises(OSError):
+        paths.atomic_write_many("t", d, {"a.wav": ok, "b.wav": bad}, overwrite=False)
+    assert os.listdir(d) == []
+    written = paths.atomic_write_many("t", d, {"a.wav": ok, "b.wav": ok}, overwrite=False)
+    assert [p.name for p in written] == ["a.wav", "b.wav"]
+    with pytest.raises(ToolError, match="already exist"):
+        paths.atomic_write_many("t", d, {"a.wav": ok}, overwrite=False)
+    paths.atomic_write_many("t", d, {"a.wav": ok}, overwrite=True)

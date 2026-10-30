@@ -1,0 +1,139 @@
+"""The server boots, lists annotated tools, delivers images, and folds bad input into isError."""
+
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+
+import pytest
+from mcp import Client, types
+from pydantic import Field
+
+from libsonare_mcp import server as srv
+from libsonare_mcp.core.errors import ToolError
+from libsonare_mcp.core.schema import StrictModel, ToolContext, ToolDef, ToolResult
+from libsonare_mcp.core.timefmt import TimeRange
+
+pytestmark = pytest.mark.anyio
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+class DummyArgs(StrictModel):
+    level: int = Field(default=1, ge=0, le=10, description="A small integer.")
+    window: TimeRange | None = Field(default=None, description="An optional time window.")
+    fail: bool = Field(default=False, description="Raise a ToolError instead of answering.")
+    crash: bool = Field(default=False, description="Raise an unexpected exception.")
+
+
+async def dummy_handler(args: DummyArgs, ctx: ToolContext) -> ToolResult:
+    if args.fail:
+        raise ToolError("audio_info: the dummy failed on purpose. Pass fail: false.")
+    if args.crash:
+        raise RuntimeError("kaboom")
+    await ctx.progress(0.5, "halfway")
+    return ToolResult({"summary": "ok", "level": args.level, "nan": float("nan")}, image=PNG)
+
+
+DUMMY = ToolDef(
+    name="audio_info",
+    title="Dummy",
+    description="A dummy tool. It exists for the boot test. Do not use it. Example: {}.",
+    input_model=DummyArgs,
+    handler=dummy_handler,
+    read_only=True,
+    truncatable=(),
+    budget_probe=lambda fx: {},
+)
+
+
+def test_tool_order_has_32_unique_names() -> None:
+    assert len(srv.TOOL_ORDER) == 32
+    assert len(set(srv.TOOL_ORDER)) == 32
+
+
+def test_collect_rejects_unknown_tool_name() -> None:
+    class Module:
+        __name__ = "bogus"
+
+        @staticmethod
+        def tools() -> list[ToolDef]:
+            return [ToolDef(**{**DUMMY.__dict__, "name": "audio_bogus"})]
+
+    with pytest.raises(RuntimeError, match="not in TOOL_ORDER"):
+        srv.collect_tools([Module])
+
+
+def test_real_registry_builds() -> None:
+    srv.build_server()
+
+
+async def test_instructions_listing_and_image() -> None:
+    async with Client(srv.build_server([DUMMY])) as client:
+        assert client.instructions is not None
+        assert "audio_play" in client.instructions
+        listing = await client.list_tools()
+        tool = listing.tools[0]
+        assert tool.name == "audio_info"
+        assert tool.title == "Dummy"
+        assert tool.output_schema is None
+        assert tool.annotations is not None
+        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.open_world_hint is False
+        assert tool.input_schema.get("additionalProperties") is False
+
+        seen: list[tuple[float, float | None, str | None]] = []
+
+        async def on_progress(progress: float, total: float | None, message: str | None) -> None:
+            seen.append((progress, total, message))
+
+        result = await client.call_tool("audio_info", {"level": 3}, progress_callback=on_progress)
+        assert result.is_error is False
+        kinds = [block.type for block in result.content]
+        assert kinds == ["text", "image"]
+        image = result.content[1]
+        assert isinstance(image, types.ImageContent)
+        assert base64.b64decode(image.data) == PNG
+        text = result.content[0]
+        assert isinstance(text, types.TextContent)
+        assert '"level":3' in text.text
+        assert '"nan":null' in text.text
+        assert "not finite" in text.text
+        assert seen == [(0.5, 1.0, "halfway")]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "fragment"),
+    [
+        ({"levle": 2}, "did you mean 'level'"),
+        ({"level": 2.5}, "level"),
+        ({"level": True}, "level"),
+        ({"level": 11}, "less than or equal to 10"),
+        ({"window": {"start": 2, "end": 1}}, "must be greater than"),
+        ({"window": {"start": "nan", "end": 1}}, "not a time"),
+        ({"window": {"end": 1, "strt": 0}}, "did you mean 'start'"),
+        ({"fail": True}, "failed on purpose"),
+        ({"crash": True}, "internal error (RuntimeError: kaboom)"),
+    ],
+)
+async def test_bad_calls_fold_into_is_error(arguments: dict, fragment: str, call_tool) -> None:
+    parsed, result = await call_tool("audio_info", arguments, server=srv.build_server([DUMMY]))
+    assert result.is_error is True
+    assert fragment in parsed
+
+
+async def test_unknown_tool_suggests_a_name(call_tool) -> None:
+    parsed, result = await call_tool("audio_infoo", {}, server=srv.build_server([DUMMY]))
+    assert result.is_error is True
+    assert "audio_info" in parsed
+
+
+def test_every_fixture_generator_runs(fx) -> None:
+    import fixtures
+
+    for name in fixtures.GENERATORS:
+        path = getattr(fx, name)
+        assert isinstance(path, Path)
+        assert path.stat().st_size > 1000

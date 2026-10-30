@@ -1,0 +1,16 @@
+# Planning notes and research
+backup/
+
+# Default output directory when the server runs from this tree
+sonare-out/
+
+# Build and tool caches
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.pyright/
+
+# Claude Code configuration
+.claude/
+CLAUDE.md

@@ -1,0 +1,203 @@
+"""Input path resolution, the output directory, auto-naming and atomic writes.
+
+Paths are the identifiers tools exchange. Inputs may live anywhere readable; outputs
+never replace an existing file unless the caller passes ``overwrite``. Auto-named
+outputs are reserved with ``O_CREAT | O_EXCL`` so concurrent calls cannot pick the
+same name, and every write goes to a temporary file first and lands with ``os.replace``.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from .errors import ToolError
+
+OUTPUT_DIR_ENV = "SONARE_MCP_OUTPUT_DIR"
+
+
+def _check_text(tool: str, raw: str) -> None:
+    try:
+        raw.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ToolError(
+            f"{tool}: the path contains an unpaired surrogate character; pass valid UTF-8 text."
+        ) from exc
+
+
+def expand(tool: str, raw: str) -> Path:
+    """Expand ``~``, ``file://`` URIs and cwd-relative paths into an absolute path."""
+    _check_text(tool, raw)
+    text = raw.strip()
+    if not text:
+        raise ToolError(f"{tool}: the path is empty; pass a file path.")
+    if text.startswith("file://"):
+        text = unquote(urlparse(text).path)
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    return Path(os.path.normpath(path))
+
+
+def resolve_input(tool: str, raw: str) -> Path:
+    """Resolve an input path that must name an existing readable file."""
+    path = expand(tool, raw)
+    if not path.exists():
+        raise ToolError(
+            f"{tool}: no such file: {path}. Check the path (relative paths resolve "
+            f"against {Path.cwd()})."
+        )
+    if not path.is_file():
+        raise ToolError(f"{tool}: not a regular file: {path}. Pass a file, not a directory.")
+    if not os.access(path, os.R_OK):
+        raise ToolError(f"{tool}: the file is not readable: {path}. Check its permissions.")
+    return path
+
+
+def output_dir() -> Path:
+    """Directory auto-named outputs go to, created on first use.
+
+    ``SONARE_MCP_OUTPUT_DIR``, else ``<cwd>/sonare-out`` when the cwd is writable and not
+    the filesystem root, else ``~/Music/libsonare-mcp``.
+    """
+    env = os.environ.get(OUTPUT_DIR_ENV)
+    if env:
+        directory = Path(env).expanduser()
+    else:
+        cwd = Path.cwd()
+        if cwd != Path(cwd.anchor) and os.access(cwd, os.W_OK):
+            directory = cwd / "sonare-out"
+        else:
+            directory = Path.home() / "Music" / "libsonare-mcp"
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ToolError(
+            f"cannot create the output directory {directory} ({exc.strerror}). "
+            f"Set {OUTPUT_DIR_ENV} or pass an explicit 'output' path."
+        ) from exc
+    return directory
+
+
+def _candidate(directory: Path, stem: str, tag: str, ext: str, n: int) -> Path:
+    suffix = "" if n == 1 else f"-{n}"
+    return directory / f"{stem}.{tag}{suffix}.{ext.lstrip('.')}"
+
+
+def suggest_name(stem: str, tag: str, ext: str, directory: Path | None = None) -> Path:
+    """The first free auto-name, without reserving it (for error messages)."""
+    directory = directory or output_dir()
+    n = 1
+    while _candidate(directory, stem, tag, ext, n).exists():
+        n += 1
+    return _candidate(directory, stem, tag, ext, n)
+
+
+def reserve_name(stem: str, tag: str, ext: str, directory: Path | None = None) -> Path:
+    """Reserve ``<stem>.<tag>[-N].<ext>`` by creating it empty with ``O_EXCL``."""
+    directory = directory or output_dir()
+    n = 1
+    while True:
+        path = _candidate(directory, stem, tag, ext, n)
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            n += 1
+            continue
+        os.close(fd)
+        return path
+
+
+class OutputPath:
+    """A resolved output destination; ``reserved`` means it was auto-named and is empty."""
+
+    def __init__(self, path: Path, reserved: bool) -> None:
+        self.path = path
+        self.reserved = reserved
+
+    def release(self) -> None:
+        """Drop an unused reservation (dry runs and failed writes)."""
+        if self.reserved and self.path.exists() and self.path.stat().st_size == 0:
+            self.path.unlink()
+
+
+def resolve_output(
+    tool: str,
+    output: str | None,
+    *,
+    stem: str,
+    tag: str,
+    ext: str,
+    overwrite: bool,
+    reserve: bool = True,
+) -> OutputPath:
+    """Resolve an explicit ``output`` or reserve an auto-name in the output directory."""
+    if output is None:
+        if not reserve:
+            return OutputPath(suggest_name(stem, tag, ext), reserved=False)
+        return OutputPath(reserve_name(stem, tag, ext), reserved=True)
+    path = expand(tool, output)
+    if path.is_dir():
+        raise ToolError(f"{tool}: output {path} is a directory; pass a file path.")
+    if path.exists() and not overwrite:
+        free = suggest_name(stem, tag, ext)
+        raise ToolError(
+            f"{tool}: output {path} already exists. Pass overwrite: true to replace it, "
+            f"or omit 'output' to write to {free}."
+        )
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ToolError(f"{tool}: cannot create {path.parent} ({exc.strerror}).") from exc
+    return OutputPath(path, reserved=False)
+
+
+def atomic_write(tool: str, target: OutputPath, writer: Callable[[Path], None]) -> Path:
+    """Write via a sibling temporary file with the same extension, then ``os.replace``."""
+    path = target.path
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=path.suffix, dir=path.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        writer(tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        target.release()
+        raise
+    return path
+
+
+def atomic_write_many(
+    tool: str,
+    directory: Path,
+    writers: Mapping[str, Callable[[Path], None]],
+    *,
+    overwrite: bool,
+) -> list[Path]:
+    """Write several files into ``directory`` all-or-nothing.
+
+    Every file is written into a temporary directory first; only when all succeed are
+    they renamed into place. Existing targets are refused unless ``overwrite``.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    targets = [directory / name for name in writers]
+    clashes = [str(t) for t in targets if t.exists()]
+    if clashes and not overwrite:
+        raise ToolError(
+            f"{tool}: {len(clashes)} output file(s) already exist ({', '.join(clashes[:3])}). "
+            "Pass overwrite: true, or choose another 'prefix' or 'output_dir'."
+        )
+    staging = Path(tempfile.mkdtemp(prefix=".staging.", dir=directory))
+    try:
+        for name, writer in writers.items():
+            writer(staging / name)
+        for name in writers:
+            os.replace(staging / name, directory / name)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return targets

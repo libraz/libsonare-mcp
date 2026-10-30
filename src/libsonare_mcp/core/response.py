@@ -1,0 +1,152 @@
+"""Response shaping: JSON sanitizing and the character budget.
+
+A tool returns one JSON text block. Non-finite numbers become ``null`` with a warning,
+numpy scalars and arrays become plain Python values, and a payload over the budget is
+cut down field by field in the tool's declared ``truncatable`` order, each array to the
+longest prefix that fits (binary search). When the non-array part alone is over budget,
+the full payload is spilled to a JSON file and the response carries the summary and
+the file path only.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+MAX_CHARS_ENV = "SONARE_MCP_MAX_RESPONSE_CHARS"
+DEFAULT_MAX_CHARS = 20000
+
+
+def max_chars() -> int:
+    """The response budget in characters."""
+    return int(os.environ.get(MAX_CHARS_ENV, DEFAULT_MAX_CHARS))
+
+
+def sanitize(value: Any, warnings: list[str], where: str = "") -> Any:
+    """Convert to JSON-native values; NaN/Inf become ``None`` with one warning per field."""
+    if isinstance(value, Mapping):
+        return {
+            str(k): sanitize(v, warnings, f"{where}.{k}" if where else str(k))
+            for k, v in value.items()
+        }
+    if isinstance(value, np.ndarray):
+        return sanitize(value.tolist(), warnings, where)
+    if isinstance(value, list | tuple):
+        return [sanitize(v, warnings, where) for v in value]
+    if isinstance(value, np.generic):
+        return sanitize(value.item(), warnings, where)
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        note = f"{where or 'a value'} was not finite ({value}) and is returned as null"
+        if note not in warnings:
+            warnings.append(note)
+        return None
+    return value
+
+
+def dumps(data: Mapping[str, Any]) -> str:
+    """Serialize a sanitized payload compactly."""
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def _get(data: Mapping[str, Any], dotted: str) -> Any:
+    node: Any = data
+    for part in dotted.split("."):
+        if not isinstance(node, Mapping) or part not in node:
+            return None
+        node = node[part]
+    return node
+
+
+def _set(data: dict[str, Any], dotted: str, value: Any) -> None:
+    parts = dotted.split(".")
+    node = data
+    for part in parts[:-1]:
+        node = node[part]
+    node[parts[-1]] = value
+
+
+def _copy_path(data: dict[str, Any], dotted: str) -> dict[str, Any]:
+    """Shallow-copy the dicts along ``dotted`` so the original payload is untouched."""
+    root = dict(data)
+    node = root
+    for part in dotted.split(".")[:-1]:
+        node[part] = dict(node[part])
+        node = node[part]
+    return root
+
+
+def _cursor(items: Sequence[Any], returned: int, offset: int) -> dict[str, Any]:
+    entry: dict[str, Any] = {"next_offset": offset + returned}
+    nxt = items[returned] if returned < len(items) else None
+    if isinstance(nxt, Mapping):
+        for key in ("t", "start", "time"):
+            if key in nxt:
+                entry["next_start"] = nxt[key]
+                break
+    return entry
+
+
+def _with_prefix(
+    data: dict[str, Any], field: str, items: list[Any], n: int, offset: int
+) -> dict[str, Any]:
+    """``data`` with ``field`` cut to its first ``n`` items and a ``truncated`` record."""
+    candidate = _copy_path(data, field)
+    _set(candidate, field, items[:n])
+    record: dict[str, Any] = {"field": field, "returned": n, "total": len(items)}
+    record.update(_cursor(items, n, offset))
+    candidate["truncated"] = [*data.get("truncated", []), record]
+    return candidate
+
+
+def fit_budget(
+    data: dict[str, Any],
+    truncatable: Sequence[str],
+    *,
+    limit: int | None = None,
+    offsets: Mapping[str, int] | None = None,
+    spill: Callable[[str], Path] | None = None,
+) -> dict[str, Any]:
+    """Return ``data`` cut down to fit ``limit`` characters (see module docstring).
+
+    ``offsets`` gives the request offset per field so ``next_offset`` continues paging.
+    ``spill`` receives the full serialized payload and returns the file it wrote.
+    """
+    limit = max_chars() if limit is None else limit
+    if len(dumps(data)) <= limit:
+        return data
+    current = data
+    for field in truncatable:
+        items = _get(current, field)
+        if not isinstance(items, list) or not items:
+            continue
+        offset = (offsets or {}).get(field, 0)
+        lo, hi = 0, len(items)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if len(dumps(_with_prefix(current, field, items, mid, offset))) <= limit:
+                lo = mid
+            else:
+                hi = mid - 1
+        current = _with_prefix(current, field, items, lo, offset)
+        if len(dumps(current)) <= limit:
+            return current
+    if spill is None:
+        return current
+    path = spill(dumps(data))
+    reduced: dict[str, Any] = {
+        "summary": data.get("summary", ""),
+        "files": [*data.get("files", []), {"path": str(path), "kind": "json"}],
+        "warnings": [
+            *data.get("warnings", []),
+            f"the full result exceeded the {limit}-character response budget; it is in {path}",
+        ],
+    }
+    return reduced

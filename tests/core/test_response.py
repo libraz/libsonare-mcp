@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+from libsonare_mcp.core import response
+
+
+def test_sanitize_numpy_and_non_finite() -> None:
+    warnings: list[str] = []
+    data = response.sanitize(
+        {"a": np.float32(1.5), "b": np.arange(3), "c": {"d": float("inf")}, "p": Path("/x")},
+        warnings,
+    )
+    assert data == {"a": 1.5, "b": [0, 1, 2], "c": {"d": None}, "p": "/x"}
+    assert warnings == ["c.d was not finite (inf) and is returned as null"]
+
+
+def test_under_budget_is_untouched() -> None:
+    data = {"summary": "s", "rows": [1, 2, 3]}
+    assert response.fit_budget(data, ("rows",), limit=1000) is data
+
+
+def test_truncates_in_declared_order_to_longest_prefix() -> None:
+    data = {
+        "summary": "s",
+        "first": [{"t": i, "value": i} for i in range(20)],
+        "second": list(range(1000)),
+    }
+    out = response.fit_budget(data, ("second", "first"), limit=1200, offsets={"first": 50})
+    text = response.dumps(out)
+    assert len(text) <= 1200
+    assert out["first"] == data["first"]  # the first declared field was enough
+    second = out["truncated"][0]
+    assert second["field"] == "second" and second["total"] == 1000
+    assert out["second"] == list(range(second["returned"]))
+    # one more element would not fit
+    bigger = dict(out, second=list(range(second["returned"] + 1)))
+    assert len(response.dumps(bigger)) > 1200
+
+
+def test_cursor_carries_next_offset_and_start() -> None:
+    data = {"summary": "s", "series": [{"t": i * 0.5, "value": i} for i in range(400)]}
+    out = response.fit_budget(data, ("series",), limit=2000, offsets={"series": 10})
+    record = out["truncated"][0]
+    n = record["returned"]
+    assert record["next_offset"] == 10 + n
+    assert record["next_start"] == n * 0.5
+
+
+def test_dotted_field_and_original_unchanged() -> None:
+    data = {"summary": "s", "tempo": {"curve": list(range(2000)), "bpm": 120}}
+    out = response.fit_budget(data, ("tempo.curve",), limit=800)
+    assert len(out["tempo"]["curve"]) < 2000
+    assert out["tempo"]["bpm"] == 120
+    assert len(data["tempo"]["curve"]) == 2000
+
+
+def test_spills_when_the_rest_is_too_big(tmp_path: Path) -> None:
+    data = {"summary": "big", "blob": "x" * 5000, "rows": list(range(10))}
+    written: list[str] = []
+
+    def spill(text: str) -> Path:
+        written.append(text)
+        path = tmp_path / "spill.json"
+        path.write_text(text)
+        return path
+
+    out = response.fit_budget(data, ("rows",), limit=1000, spill=spill)
+    assert out["summary"] == "big"
+    assert out["files"] == [{"path": str(tmp_path / "spill.json"), "kind": "json"}]
+    assert json.loads(written[0]) == data
+    assert len(response.dumps(out)) <= 1000

@@ -1,0 +1,215 @@
+"""Register or remove this server in MCP client configuration files.
+
+Each file keeps every other key; one backup generation ``<file>.libsonare-mcp.bak`` is
+written before a change. The launch command is this interpreter's absolute path with
+``-m libsonare_mcp``, so the server runs from the environment it was installed into.
+Codex's TOML is edited as text (the standard library only reads TOML) and re-parsed
+afterwards to prove the result is still valid.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sys
+import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+SERVER_KEY = "libsonare-mcp"
+BACKUP_SUFFIX = ".libsonare-mcp.bak"
+CLIENTS = ("claude-code", "claude-desktop", "codex")
+
+
+class InstallError(Exception):
+    """A configuration file could not be read or written."""
+
+
+def launch_command() -> tuple[str, list[str]]:
+    """The command and arguments a client runs to start this server."""
+    return sys.executable, ["-m", "libsonare_mcp"]
+
+
+def _home() -> Path:
+    return Path(os.environ.get("HOME", str(Path.home())))
+
+
+@dataclass(frozen=True)
+class Client:
+    name: str
+    path: Callable[[], Path]
+    present: Callable[[], bool]
+
+
+def _desktop_path() -> Path:
+    if sys.platform == "darwin":
+        return _home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+    return _home() / ".config" / "Claude" / "claude_desktop_config.json"
+
+
+_CLIENTS = {
+    "claude-code": Client(
+        "claude-code", lambda: _home() / ".claude.json", lambda: (_home() / ".claude.json").exists()
+    ),
+    "claude-desktop": Client(
+        "claude-desktop", _desktop_path, lambda: _desktop_path().parent.exists()
+    ),
+    "codex": Client(
+        "codex", lambda: _home() / ".codex" / "config.toml", lambda: (_home() / ".codex").exists()
+    ),
+}
+
+
+def _select(names: list[str] | None) -> list[Client]:
+    if names:
+        return [_CLIENTS[n] for n in dict.fromkeys(names)]
+    found = [c for c in _CLIENTS.values() if c.present()]
+    if not found:
+        raise InstallError(
+            "no MCP client configuration found (looked for Claude Code, Claude Desktop, Codex); "
+            "pass --client to create one."
+        )
+    return found
+
+
+def _backup(path: Path) -> None:
+    if path.exists():
+        shutil.copy2(path, path.with_name(path.name + BACKUP_SUFFIX))
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+    except json.JSONDecodeError as exc:
+        raise InstallError(
+            f"{path} is not valid JSON ({exc}); fix it before running again."
+        ) from exc
+    if not isinstance(data, dict):
+        raise InstallError(f"{path} does not hold a JSON object.")
+    return data
+
+
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _backup(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    json.loads(tmp.read_text(encoding="utf-8"))
+    os.replace(tmp, path)
+
+
+def _json_entry(client: str) -> dict[str, Any]:
+    command, args = launch_command()
+    entry: dict[str, Any] = {"command": command, "args": args}
+    if client == "claude-code":
+        entry = {"type": "stdio", **entry}
+    return entry
+
+
+_SECTION = re.compile(r"^\s*\[(.+?)\]\s*$")
+_HEADER = f"[mcp_servers.{SERVER_KEY}]"
+
+
+def _strip_section(text: str) -> str:
+    """Remove the ``[mcp_servers.libsonare-mcp]`` table (and its sub-tables) from TOML text."""
+    out: list[str] = []
+    skipping = False
+    for line in text.splitlines(keepends=True):
+        match = _SECTION.match(line)
+        if match:
+            name = match.group(1).strip().strip("[]").replace('"', "").strip()
+            skipping = name == f"mcp_servers.{SERVER_KEY}" or name.startswith(
+                f"mcp_servers.{SERVER_KEY}."
+            )
+        if not skipping:
+            out.append(line)
+    return "".join(out)
+
+
+def _toml_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _write_toml(path: Path, text: str) -> None:
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise InstallError(
+            f"refusing to write {path}: the result would not be valid TOML ({exc}). "
+            f"The file is unchanged."
+        ) from exc
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _backup(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _read_toml_text(path: Path) -> str:
+    if not path.exists():
+        return ""
+    text = path.read_text(encoding="utf-8")
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise InstallError(
+            f"{path} is not valid TOML ({exc}); fix it before running again."
+        ) from exc
+    return text
+
+
+def init(names: list[str] | None = None) -> list[str]:
+    """Register the server in each selected client; return one report line per client."""
+    lines = []
+    for client in _select(names):
+        path = client.path()
+        if client.name == "codex":
+            command, args = launch_command()
+            body = _strip_section(_read_toml_text(path)).rstrip("\n")
+            block = (
+                f"{_HEADER}\ncommand = {_toml_string(command)}\n"
+                f"args = [{', '.join(_toml_string(a) for a in args)}]\n"
+            )
+            _write_toml(path, (body + "\n\n" if body else "") + block)
+        else:
+            data = _read_json(path)
+            servers = data.setdefault("mcpServers", {})
+            if not isinstance(servers, dict):
+                raise InstallError(f"{path}: 'mcpServers' is not an object.")
+            servers[SERVER_KEY] = _json_entry(client.name)
+            _write_json(path, data)
+        lines.append(f"{client.name}: registered in {path}")
+    return lines
+
+
+def uninstall(names: list[str] | None = None) -> list[str]:
+    """Remove the server from each selected client; return one report line per client."""
+    lines = []
+    for client in _select(names):
+        path = client.path()
+        if not path.exists():
+            lines.append(f"{client.name}: {path} does not exist; nothing to remove")
+            continue
+        if client.name == "codex":
+            text = _read_toml_text(path)
+            stripped = _strip_section(text)
+            if stripped == text:
+                lines.append(f"{client.name}: not registered in {path}")
+                continue
+            _write_toml(path, stripped.rstrip("\n") + "\n" if stripped.strip() else "")
+        else:
+            data = _read_json(path)
+            servers = data.get("mcpServers")
+            if not isinstance(servers, dict) or SERVER_KEY not in servers:
+                lines.append(f"{client.name}: not registered in {path}")
+                continue
+            del servers[SERVER_KEY]
+            _write_json(path, data)
+        lines.append(f"{client.name}: removed from {path}")
+    return lines

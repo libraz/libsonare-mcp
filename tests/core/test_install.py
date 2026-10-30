@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import json
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from libsonare_mcp import install
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return tmp_path
+
+
+def _desktop(home: Path) -> Path:
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+    return home / ".config" / "Claude" / "claude_desktop_config.json"
+
+
+def test_no_client_found_is_an_error(home: Path) -> None:
+    with pytest.raises(install.InstallError, match="--client"):
+        install.init()
+
+
+def test_claude_code_keeps_other_keys_and_backs_up(home: Path) -> None:
+    cfg = home / ".claude.json"
+    cfg.write_text(json.dumps({"theme": "dark", "mcpServers": {"other": {"command": "x"}}}))
+    install.init()
+    data = json.loads(cfg.read_text())
+    assert data["theme"] == "dark"
+    assert data["mcpServers"]["other"] == {"command": "x"}
+    assert data["mcpServers"]["libsonare-mcp"] == {
+        "type": "stdio",
+        "command": sys.executable,
+        "args": ["-m", "libsonare_mcp"],
+    }
+    backup = home / ".claude.json.libsonare-mcp.bak"
+    assert "libsonare-mcp" not in json.loads(backup.read_text())["mcpServers"]
+
+    install.uninstall()
+    data = json.loads(cfg.read_text())
+    assert data == {"theme": "dark", "mcpServers": {"other": {"command": "x"}}}
+    assert install.uninstall() == [f"claude-code: not registered in {cfg}"]
+
+
+def test_desktop_created_on_request(home: Path) -> None:
+    install.init(["claude-desktop"])
+    data = json.loads(_desktop(home).read_text())
+    assert data["mcpServers"]["libsonare-mcp"] == {
+        "command": sys.executable,
+        "args": ["-m", "libsonare_mcp"],
+    }
+
+
+def test_codex_toml_section(home: Path) -> None:
+    cfg = home / ".codex" / "config.toml"
+    cfg.parent.mkdir()
+    cfg.write_text('model = "o3"\n\n[mcp_servers.other]\ncommand = "x"\n')
+    install.init()
+    install.init()  # idempotent: the section is replaced, not duplicated
+    parsed = tomllib.loads(cfg.read_text())
+    assert parsed["model"] == "o3"
+    assert parsed["mcp_servers"]["other"] == {"command": "x"}
+    assert parsed["mcp_servers"]["libsonare-mcp"] == {
+        "command": sys.executable,
+        "args": ["-m", "libsonare_mcp"],
+    }
+    assert cfg.read_text().count("[mcp_servers.libsonare-mcp]") == 1
+
+    install.uninstall(["codex"])
+    parsed = tomllib.loads(cfg.read_text())
+    assert "libsonare-mcp" not in parsed["mcp_servers"]
+    assert parsed["mcp_servers"]["other"] == {"command": "x"}
+
+
+def test_invalid_existing_file_is_left_alone(home: Path) -> None:
+    cfg = home / ".claude.json"
+    cfg.write_text("{not json")
+    with pytest.raises(install.InstallError, match="not valid JSON"):
+        install.init()
+    assert cfg.read_text() == "{not json"
