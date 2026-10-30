@@ -1,10 +1,889 @@
-"""Tool module stub; replaced by its implementation."""
+"""Voice and melody tools: component separation, vocal correction and transcription (#20-#22).
+
+audio_separate splits audio into HPSS (harmonic / percussive, optionally residual) or NMF
+components; it is not learned stem separation. audio_vocal runs auto-tune, tune-to-MIDI
+(pYIN -> notes -> targets from a reference melody -> resynthesis) or a voice changer, and
+reports the measured pitch change in cents from a pYIN track before and after.
+audio_transcribe turns monophonic or polyphonic audio into a score (.mid + .score.json).
+
+Pitch tools work on the mono downmix. Heavy calls run in worker threads; none of the
+libsonare calls used here takes a progress callback, so progress is reported per stage.
+"""
 
 from __future__ import annotations
 
-from ..core.schema import ToolDef
+import re
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, Literal, cast
+
+import libsonare
+import numpy as np
+from pydantic import Field, field_validator, model_validator
+
+from ..core import audio_io, catalog, jobs, score
+from ..core.audio_io import AudioBuffer, AudioWriteArgs, MultiAudioWriteArgs
+from ..core.errors import ToolError
+from ..core.schema import (
+    DETAIL_FIELD,
+    Detail,
+    Fixtures,
+    StrictModel,
+    ToolContext,
+    ToolDef,
+    ToolResult,
+)
+from ..core.score import SymbolicWriteArgs
+from ..core.timefmt import TIME_HELP, TimeRange
+
+SEPARATE = "audio_separate"
+VOCAL = "audio_vocal"
+TRANSCRIBE = "audio_transcribe"
+
+MAX_COMPONENTS = 16
+FORMANT_RANGE = (0.55, 1.65)
+MAX_SHIFT_SEMITONES = 24.0
+MAX_RETUNE_MS = 1000.0
+MAX_TEMPO_BPM = 1000.0
+# pYIN geometry (the library's analysis rate, frame and hop) used for the pitch statistics.
+PYIN_FRAME_22K = 2048
+PYIN_RATE = 22050
+PYIN_HOP = 512
+# Pitch changes smaller than this many cents do not count as a corrected frame.
+CORRECTED_MIN_CENTS = 5.0
+CONCISE_ROWS = 20
+FULL_ROWS = 200
+NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+KEY_MODES = ("major", "minor", "dorian", "phrygian", "lydian", "mixolydian", "locrian")
+_KEY = re.compile(r"^([A-Ga-g])([#b]?)\s+(" + "|".join(KEY_MODES) + ")$", re.IGNORECASE)
+_ROOT_PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+RANGE_FIELD: Any = Field(
+    default=None,
+    description=(
+        "Only process this window {start, end}; the output contains just the window. "
+        f"Times are {TIME_HELP}. Default: the whole file."
+    ),
+)
+
+
+# --- shared helpers -------------------------------------------------------------------------
+
+
+def _r(value: float | None, digits: int = 2) -> float | None:
+    return None if value is None else round(float(value), digits)
+
+
+def _stem(buffer: AudioBuffer, fallback: str) -> str:
+    return buffer.info.path.stem if buffer.info.path is not None else Path(fallback).stem
+
+
+def _input_json(buffer: AudioBuffer) -> dict[str, Any]:
+    return {
+        "format": buffer.info.format,
+        "duration": _r(buffer.duration, 3),
+        "sample_rate": buffer.sample_rate,
+        "channels": buffer.n_channels,
+    }
+
+
+def _note_name(pitch: int) -> str:
+    return f"{NOTE_NAMES[pitch % 12]}{pitch // 12 - 1}"
+
+
+def _rms_db(data: np.ndarray) -> float | None:
+    power = float(np.mean(np.square(data, dtype=np.float64))) if data.size else 0.0
+    return _r(10 * np.log10(power)) if power > 0 else None
+
+
+def _mono_warning(tool: str, buffer: AudioBuffer, warnings: list[str]) -> None:
+    if buffer.n_channels > 1:
+        warnings.append(f"{tool} works on the mono downmix of the {buffer.n_channels} channels")
+
+
+# --- audio_separate -------------------------------------------------------------------------
+
+
+class SeparateArgs(MultiAudioWriteArgs):
+    """Arguments of audio_separate."""
+
+    path: str = Field(description="Input audio file path.")
+    method: Literal["hpss", "nmf"] = Field(
+        default="hpss",
+        description=(
+            "'hpss' splits into a harmonic (sustained) and a percussive (transient) part; "
+            "'nmf' factorizes the spectrogram into 'components' parts, each with the "
+            "original phase, that add back up to the input."
+        ),
+    )
+    with_residual: bool = Field(
+        default=False,
+        description=(
+            "hpss only: also write the residual (what neither part claimed). This switches "
+            "to binary masks, because with the default soft masks the residual is silent."
+        ),
+    )
+    components: int = Field(
+        default=4,
+        ge=2,
+        le=MAX_COMPONENTS,
+        description=f"nmf only: number of components, 2-{MAX_COMPONENTS} (default 4).",
+    )
+    range: TimeRange | None = RANGE_FIELD
+
+    @model_validator(mode="after")
+    def _check_method(self) -> SeparateArgs:
+        if self.method == "nmf" and self.with_residual:
+            raise ValueError("with_residual applies to method 'hpss' only; drop it or use hpss")
+        return self
+
+
+def _part_labels(args: SeparateArgs) -> list[str]:
+    if args.method == "nmf":
+        return [f"component-{i + 1}" for i in range(args.components)]
+    return ["harmonic", "percussive", *(["residual"] if args.with_residual else [])]
+
+
+def _separate_blocking(
+    args: SeparateArgs, buffer: AudioBuffer, ctx: ToolContext
+) -> list[tuple[str, np.ndarray]]:
+    sr = buffer.sample_rate
+    if args.method == "nmf":
+        ctx.progress_from_thread(0.1, "nmf")
+        result = libsonare.decompose_stems(
+            cast(Any, buffer.mono()), sr, n_components=args.components, init="nndsvd"
+        )
+        comps = cast("list[np.ndarray]", result["components"])
+        return [
+            (label, np.asarray(c, dtype=np.float32)[None, :])
+            for label, c in zip(_part_labels(args), comps, strict=True)
+        ]
+    names = _part_labels(args)
+    rows: dict[str, list[np.ndarray]] = {name: [] for name in names}
+    for index, channel in enumerate(buffer.channels):
+        if ctx.cancelled():
+            break
+        ctx.progress_from_thread(0.1 + 0.6 * index / buffer.n_channels, "hpss")
+        data = cast(Any, np.ascontiguousarray(channel))
+        if args.with_residual:
+            out = libsonare.hpss_with_residual(data, sr, hard_mask=True)
+            for name in names:
+                rows[name].append(np.asarray(out[name], dtype=np.float32))
+        else:
+            out = libsonare.hpss(data, sr)
+            rows["harmonic"].append(np.asarray(out.harmonic, dtype=np.float32))
+            rows["percussive"].append(np.asarray(out.percussive, dtype=np.float32))
+    return [(name, np.stack(rows[name])) for name in names]
+
+
+async def _separate(args: SeparateArgs, ctx: ToolContext) -> ToolResult:
+    buffer = await jobs.run_blocking(audio_io.load_range, SEPARATE, args.path, args.range, ctx=ctx)
+    stem = _stem(buffer, args.path)
+    ctx.stem = stem
+    audio_io.require_channels(SEPARATE, buffer)
+    audio_io.check_heavy(SEPARATE, buffer)
+    warnings: list[str] = []
+    if args.method == "nmf":
+        _mono_warning("method nmf", buffer, warnings)
+    labels = _part_labels(args)
+    if args.dry_run:
+        mono = args.method == "nmf"
+        shape = buffer.channels[:1] if mono else buffer.channels
+        files = audio_io.write_audio_outputs(
+            SEPARATE,
+            args,
+            [(label, shape) for label in labels],
+            buffer.sample_rate,
+            source=buffer.info,
+            stem=stem,
+            warnings=warnings,
+        )
+        return ToolResult(
+            {
+                "summary": f"Would split {stem} by {args.method} into {len(files)} files.",
+                "input": _input_json(buffer),
+                "method": args.method,
+                "files": files,
+                "warnings": warnings,
+            }
+        )
+    await ctx.progress(0.05, "separate")
+    parts = await jobs.run_blocking(_separate_blocking, args, buffer, ctx, ctx=ctx)
+    await ctx.progress(0.8, "encode")
+    total_power = float(sum(np.sum(np.square(p, dtype=np.float64)) for _, p in parts)) or 1.0
+
+    def write() -> list[dict[str, Any]]:
+        return audio_io.write_audio_outputs(
+            SEPARATE,
+            args,
+            parts,
+            buffer.sample_rate,
+            source=buffer.info,
+            stem=stem,
+            warnings=warnings,
+        )
+
+    files = await jobs.run_blocking(write, ctx=ctx)
+    table = [
+        {
+            "part": label,
+            "rms_db": _rms_db(data),
+            "energy_share": _r(float(np.sum(np.square(data, dtype=np.float64))) / total_power, 4),
+            "path": f["path"],
+        }
+        for (label, data), f in zip(parts, files, strict=True)
+    ]
+    warnings.append(
+        "these are signal-processing components (HPSS / NMF), not vocal, drum or bass stems"
+    )
+    return ToolResult(
+        {
+            "summary": f"Split {stem} by {args.method} into {len(files)} files.",
+            "input": _input_json(buffer),
+            "method": args.method,
+            "parts": table,
+            "files": files,
+            "warnings": warnings,
+        }
+    )
+
+
+def _separate_probe(fx: Fixtures) -> dict[str, Any]:
+    return {
+        "path": str(fx.song_3min),
+        "method": "nmf",
+        "components": MAX_COMPONENTS,
+        "dry_run": True,
+    }
+
+
+# --- audio_vocal ----------------------------------------------------------------------------
+
+
+def _parse_key(text: str) -> tuple[int, int]:
+    """``'F# minor'`` -> (pitch class, mode ordinal)."""
+    match = _KEY.match(text.strip())
+    if match is None:
+        raise ValueError(
+            f"key '{text}' is not 'detect' or '<root> <mode>' such as 'C major' or 'F# minor' "
+            f"(modes: {', '.join(KEY_MODES)})"
+        )
+    letter, accidental, mode = match.groups()
+    pitch_class = _ROOT_PC[letter.upper()] + {"": 0, "#": 1, "b": -1}[accidental]
+    return pitch_class % 12, KEY_MODES.index(mode.lower())
+
+
+class AutotuneOptions(StrictModel):
+    """Options of mode 'autotune'."""
+
+    key: str = Field(
+        default="detect",
+        description=(
+            "'detect' to find the key from the audio, or a key such as 'C major' or "
+            "'F# minor' (modes: major, minor, dorian, phrygian, lydian, mixolydian, locrian)."
+        ),
+    )
+    strength: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=1.0,
+        description="How far each note is pulled to the scale, 0 (untouched) to 1 (full).",
+    )
+    retune_speed_ms: float = Field(
+        default=20.0,
+        ge=0.0,
+        le=MAX_RETUNE_MS,
+        description="Retune time constant in ms: 0 snaps instantly (robotic), larger glides.",
+    )
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, value: str) -> str:
+        if value != "detect":
+            _parse_key(value)
+        return value
+
+
+UnmatchedPolicy = Literal["leave", "mute", "nearest"]
+
+
+class TuneToMidiOptions(StrictModel):
+    """Options of mode 'tune_to_midi'."""
+
+    reference: str = Field(
+        description=(
+            "The melody to follow: a .mid/.midi file or a score .json file path. Its times "
+            "are measured from the start of the processed audio (the start of 'range')."
+        )
+    )
+    track: int = Field(
+        default=0,
+        ge=0,
+        description="0-based index of the reference track that carries the melody (default 0).",
+    )
+    unmatched_policy: UnmatchedPolicy = Field(
+        default="leave",
+        description=(
+            "What happens to a sung note that overlaps no reference note: 'leave' keeps it "
+            "as sung, 'mute' silences it, 'nearest' follows the closest reference note."
+        ),
+    )
+    max_correction_semitones: float = Field(
+        default=2.0,
+        ge=0.0,
+        le=12.0,
+        description="Largest correction applied to one note, in semitones (0-12, default 2).",
+    )
+
+
+class VoiceChangeOptions(StrictModel):
+    """Options of mode 'voice_change'."""
+
+    preset: str | None = Field(
+        default=None,
+        description=(
+            "A voice changer preset name (see music_catalog kind 'voice_presets'). Excludes "
+            "pitch_semitones and formant_factor."
+        ),
+    )
+    pitch_semitones: float | None = Field(
+        default=None,
+        ge=-MAX_SHIFT_SEMITONES,
+        le=MAX_SHIFT_SEMITONES,
+        description=f"Pitch shift in semitones, +-{MAX_SHIFT_SEMITONES:g} (default 0).",
+    )
+    formant_factor: float | None = Field(
+        default=None,
+        ge=FORMANT_RANGE[0],
+        le=FORMANT_RANGE[1],
+        description=(
+            f"Formant warp {FORMANT_RANGE[0]}-{FORMANT_RANGE[1]} applied after the pitch "
+            "shift, relative to it (1 = formants follow the pitch; default 1)."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> VoiceChangeOptions:
+        manual = self.pitch_semitones is not None or self.formant_factor is not None
+        if self.preset is not None and manual:
+            raise ValueError("preset excludes pitch_semitones and formant_factor; pass one kind")
+        if self.preset is None and not manual:
+            raise ValueError("pass a preset, or pitch_semitones and/or formant_factor")
+        return self
+
+
+VocalMode = Literal["autotune", "tune_to_midi", "voice_change"]
+
+
+class VocalArgs(AudioWriteArgs):
+    """Arguments of audio_vocal."""
+
+    path: str = Field(description="Input audio file path (a vocal or other monophonic line).")
+    mode: VocalMode = Field(
+        description=(
+            "'autotune' snaps pitch to a scale, 'tune_to_midi' follows a reference melody, "
+            "'voice_change' shifts pitch and formants or applies a voice preset."
+        )
+    )
+    autotune: AutotuneOptions | None = Field(
+        default=None, description="Options for mode 'autotune' (all optional)."
+    )
+    tune_to_midi: TuneToMidiOptions | None = Field(
+        default=None, description="Options for mode 'tune_to_midi'; 'reference' is required."
+    )
+    voice_change: VoiceChangeOptions | None = Field(
+        default=None,
+        description="Options for mode 'voice_change'; a preset or a shift is required.",
+    )
+    range: TimeRange | None = RANGE_FIELD
+
+    @model_validator(mode="after")
+    def _check_mode(self) -> VocalArgs:
+        groups = {
+            "autotune": self.autotune,
+            "tune_to_midi": self.tune_to_midi,
+            "voice_change": self.voice_change,
+        }
+        for name, value in groups.items():
+            if value is not None and name != self.mode:
+                raise ValueError(f"'{name}' options apply to mode '{name}' only, not '{self.mode}'")
+        if self.mode != "autotune" and groups[self.mode] is None:
+            raise ValueError(f"mode '{self.mode}' needs its '{self.mode}' options")
+        return self
+
+
+def _pyin(data: np.ndarray, sr: int) -> Any:
+    frame = max(2, int(PYIN_FRAME_22K * sr / PYIN_RATE + 0.5))
+    return libsonare.pitch_pyin(cast(Any, data), sr, frame_length=frame, hop_length=PYIN_HOP)
+
+
+def _pitch_change_stats(before: Any, after: Any) -> dict[str, Any]:
+    """Cents moved between two pYIN tracks, over frames voiced in both."""
+    n = min(before.n_frames, after.n_frames)
+    f0_b = np.asarray(before.f0[:n], dtype=np.float64)
+    f0_a = np.asarray(after.f0[:n], dtype=np.float64)
+    voiced = (
+        np.asarray(before.voiced_flag[:n], dtype=bool)
+        & np.asarray(after.voiced_flag[:n], dtype=bool)
+        & (f0_b > 0)
+        & (f0_a > 0)
+    )
+    if not voiced.any():
+        return {"voiced_frames": 0}
+    cents = 1200.0 * np.log2(f0_a[voiced] / f0_b[voiced])
+    return {
+        "voiced_frames": int(voiced.sum()),
+        "corrected_frames": int((np.abs(cents) >= CORRECTED_MIN_CENTS).sum()),
+        "median_cents": _r(np.median(cents)),
+        "mean_abs_cents": _r(np.mean(np.abs(cents))),
+        "p95_abs_cents": _r(np.percentile(np.abs(cents), 95)),
+        "max_abs_cents": _r(np.max(np.abs(cents))),
+    }
+
+
+def _reference_targets(tool: str, opts: TuneToMidiOptions) -> list[libsonare.NoteTarget]:
+    """The target notes of one reference track, read through a one-track SMF."""
+    ref = score.load_source(tool, opts.reference)
+    if opts.track >= len(ref.tracks):
+        raise ToolError(
+            f"{tool}: reference track {opts.track} does not exist (the reference has "
+            f"{len(ref.tracks)} track(s), 0-{len(ref.tracks) - 1}). Pass a valid 'track'."
+        )
+    track = ref.tracks[opts.track]
+    if not track.notes:
+        raise ToolError(
+            f"{tool}: reference track {opts.track} ('{track.name}') has no notes. Pass the "
+            "'track' index of the melody."
+        )
+    single = ref.model_copy(update={"tracks": [track], "chords": None})
+    return libsonare.note_targets_from_smf(score.write_smf(single), track_index=0)
+
+
+def _vocal_blocking(
+    args: VocalArgs,
+    buffer: AudioBuffer,
+    targets: Sequence[libsonare.NoteTarget],
+    ctx: ToolContext,
+) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
+    """Returns the processed mono audio, the applied parameters and mode-specific facts."""
+    sr = buffer.sample_rate
+    data = buffer.mono()
+    ctx.progress_from_thread(0.1, "analyse")
+    before = _pyin(data, sr)
+    if args.mode == "autotune":
+        opts = args.autotune or AutotuneOptions()
+        key: Any = "detect" if opts.key == "detect" else _autotune_key(opts.key)
+        ctx.progress_from_thread(0.4, "autotune")
+        tuned = libsonare.auto_tune(
+            cast(Any, data),
+            sr,
+            key,
+            strength=opts.strength,
+            retune_speed_ms=opts.retune_speed_ms,
+        )
+        out = np.asarray(tuned.samples, dtype=np.float32)
+        used = f"{tuned.key.root} {tuned.key.mode}"
+        applied = {**opts.model_dump(), "key_used": used}
+        facts: dict[str, Any] = {"key_used": used}
+        if opts.key == "detect":
+            facts["key_confidence"] = _r(tuned.key.confidence, 3)
+    elif args.mode == "tune_to_midi":
+        opts_t = cast(TuneToMidiOptions, args.tune_to_midi)
+        ctx.progress_from_thread(0.4, "notes")
+        notes = libsonare.extract_notes(
+            cast(Any, data),
+            sr,
+            before.f0,
+            sr / PYIN_HOP,
+            voiced=[int(v) for v in before.voiced_flag],
+        )
+        assigned_notes, assigned = libsonare.assign_note_targets(
+            notes,
+            sr,
+            targets,
+            unmatched_policy=opts_t.unmatched_policy,
+            max_correction_semitones=opts_t.max_correction_semitones,
+        )
+        ctx.progress_from_thread(0.6, "render")
+        out = np.asarray(libsonare.render_notes(cast(Any, data), sr, assigned_notes), np.float32)
+        applied = opts_t.model_dump()
+        facts = {
+            "notes_found": len(notes),
+            "notes_assigned": assigned,
+            "reference_notes": len(targets),
+        }
+    else:
+        opts_v = cast(VoiceChangeOptions, args.voice_change)
+        ctx.progress_from_thread(0.4, "voice change")
+        if opts_v.preset is not None:
+            out = np.asarray(
+                libsonare.voice_change_realtime(cast(Any, data), sr, opts_v.preset), np.float32
+            )
+        else:
+            out = np.asarray(
+                libsonare.voice_change(
+                    cast(Any, data),
+                    sr,
+                    opts_v.pitch_semitones or 0.0,
+                    1.0 if opts_v.formant_factor is None else opts_v.formant_factor,
+                ),
+                dtype=np.float32,
+            )
+        applied = opts_v.model_dump(exclude_none=True)
+        facts = {}
+    ctx.progress_from_thread(0.7, "measure")
+    facts["pitch_change_cents"] = _pitch_change_stats(before, _pyin(out, sr))
+    return out, applied, facts
+
+
+def _autotune_key(text: str) -> tuple[libsonare.PitchClass, libsonare.Mode]:
+    pitch_class, mode = _parse_key(text)
+    return libsonare.PitchClass(pitch_class), libsonare.Mode(mode)
+
+
+def _vocal_tag(args: VocalArgs) -> str:
+    return audio_io.output_tag(VOCAL, args.mode.replace("_", "-"))
+
+
+async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
+    buffer = await jobs.run_blocking(audio_io.load_range, VOCAL, args.path, args.range, ctx=ctx)
+    stem = _stem(buffer, args.path)
+    ctx.stem = stem
+    audio_io.require_channels(VOCAL, buffer)
+    audio_io.check_heavy(VOCAL, buffer)
+    if args.mode == "voice_change" and (opts := args.voice_change) and opts.preset is not None:
+        names = catalog.voice_preset_names()
+        catalog.require_name(VOCAL, "voice preset", opts.preset, names)
+    targets: list[libsonare.NoteTarget] = []
+    if args.mode == "tune_to_midi":
+        targets = await jobs.run_blocking(
+            _reference_targets, VOCAL, cast(TuneToMidiOptions, args.tune_to_midi), ctx=ctx
+        )
+    warnings: list[str] = []
+    _mono_warning(VOCAL, buffer, warnings)
+    mono = buffer.channels[:1] if buffer.n_channels > 1 else buffer.channels
+    if args.dry_run:
+        entry = audio_io.write_audio_output(
+            VOCAL,
+            args,
+            mono,
+            buffer.sample_rate,
+            source=buffer.info,
+            stem=stem,
+            tag=_vocal_tag(args),
+            warnings=warnings,
+        )
+        return ToolResult(
+            {
+                "summary": f"Would apply {args.mode} to {stem} and write {entry['path']}.",
+                "input": _input_json(buffer),
+                "mode": args.mode,
+                "files": [entry],
+                "warnings": warnings,
+            }
+        )
+    await ctx.progress(0.05, "process")
+    out, applied, facts = await jobs.run_blocking(
+        _vocal_blocking, args, buffer, targets, ctx, ctx=ctx
+    )
+    await ctx.progress(0.85, "encode")
+
+    def write() -> dict[str, Any]:
+        return audio_io.write_audio_output(
+            VOCAL,
+            args,
+            out[None, :],
+            buffer.sample_rate,
+            source=buffer.info,
+            stem=stem,
+            tag=_vocal_tag(args),
+            warnings=warnings,
+        )
+
+    entry = await jobs.run_blocking(write, ctx=ctx)
+    stats = facts["pitch_change_cents"]
+    if stats.get("voiced_frames", 0) == 0:
+        warnings.append("no voiced pitch was found in the audio, so no pitch change is reported")
+        change = "no voiced pitch found"
+    else:
+        change = (
+            f"median pitch change {stats['median_cents']} cents, mean {stats['mean_abs_cents']} "
+            f"cents, max {stats['max_abs_cents']} cents"
+        )
+    if args.mode == "tune_to_midi":
+        if facts["notes_found"] == 0:
+            warnings.append("no notes were found in the audio, so the output equals the input")
+        elif facts["notes_assigned"] == 0:
+            warnings.append(
+                "no sung note overlapped a reference note; check that the reference lines up "
+                "with the audio's start"
+            )
+    return ToolResult(
+        {
+            "summary": f"Applied {args.mode} to {stem}: {change}; wrote {entry['path']}.",
+            "input": _input_json(buffer),
+            "mode": args.mode,
+            "applied": applied,
+            **facts,
+            "files": [entry],
+            "warnings": warnings,
+        }
+    )
+
+
+def _vocal_probe(fx: Fixtures) -> dict[str, Any]:
+    return {"path": str(fx.sine_440), "mode": "autotune", "autotune": {"key": "A minor"}}
+
+
+# --- audio_transcribe -----------------------------------------------------------------------
+
+
+class TranscribeArgs(SymbolicWriteArgs):
+    """Arguments of audio_transcribe."""
+
+    path: str = Field(description="Input audio file path.")
+    polyphonic: bool = Field(
+        default=False,
+        description=(
+            "Track several simultaneous notes (slower; for chords and piano). The default "
+            "follows a single melodic line."
+        ),
+    )
+    tempo_bpm: float | None = Field(
+        default=None,
+        gt=0,
+        le=MAX_TEMPO_BPM,
+        description=(
+            "Tempo of the beat grid the notes are placed on (quarter notes per minute). "
+            "Default: detected from the audio."
+        ),
+    )
+    quantize: str | None = Field(
+        default=None,
+        description=(
+            f"Snap onsets and ends to a grid after transcription: a {score.GRID_HELP}. "
+            "Default: no quantization."
+        ),
+    )
+    range: TimeRange | None = RANGE_FIELD
+    detail: Detail = DETAIL_FIELD
+
+    @field_validator("quantize")
+    @classmethod
+    def _grid(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                score.parse_grid(TRANSCRIBE, value)
+            except ToolError as err:
+                raise ValueError(str(err).removeprefix(f"{TRANSCRIBE}: ")) from err
+        return value
+
+
+def _notes_from_events(events: Sequence[tuple[float, int, int]]) -> list[score.Note]:
+    """Pair note-on / note-off UMP words (MIDI 1.0 channel voice) into notes."""
+    open_notes: dict[int, list[tuple[float, int]]] = {}
+    notes: list[score.Note] = []
+    for ppq, data0, _ in events:
+        status, pitch, velocity = (data0 >> 16) & 0xF0, (data0 >> 8) & 0x7F, data0 & 0x7F
+        if status == 0x90 and velocity > 0:
+            open_notes.setdefault(pitch, []).append((float(ppq), velocity))
+        elif status in (0x80, 0x90) and open_notes.get(pitch):
+            start, vel = open_notes[pitch].pop(0)
+            if ppq - start > 1e-9:
+                notes.append(
+                    score.Note(
+                        pitch=pitch,
+                        start_beat=start,
+                        duration_beat=float(ppq) - start,
+                        velocity=vel,
+                    )
+                )
+    return sorted(notes, key=lambda n: (n.start_beat, n.pitch))
+
+
+def _transcribe_blocking(args: TranscribeArgs, buffer: AudioBuffer, ctx: ToolContext) -> Any:
+    ctx.progress_from_thread(0.1, "transcribe")
+    return libsonare.transcribe(
+        cast(Any, buffer.mono()),
+        buffer.sample_rate,
+        tempo_bpm=args.tempo_bpm,
+        polyphonic=args.polyphonic,
+    )
+
+
+def _note_rows(
+    notes: Sequence[score.Note], tempo: Sequence[score.TempoPoint], limit: int
+) -> list[dict[str, Any]]:
+    rows = []
+    for i, n in enumerate(notes[:limit]):
+        rows.append(
+            {
+                "index": i,
+                "pitch": n.pitch,
+                "name": _note_name(n.pitch),
+                "start_beat": round(n.start_beat, 4),
+                "duration_beat": round(n.duration_beat, 4),
+                "start": _r(score.beats_to_seconds(tempo, n.start_beat), 3),
+                "end": _r(score.beats_to_seconds(tempo, n.end_beat), 3),
+                "velocity": n.velocity,
+            }
+        )
+    return rows
+
+
+async def _transcribe(args: TranscribeArgs, ctx: ToolContext) -> ToolResult:
+    buffer = await jobs.run_blocking(
+        audio_io.load_range, TRANSCRIBE, args.path, args.range, ctx=ctx
+    )
+    stem = _stem(buffer, args.path)
+    ctx.stem = stem
+    audio_io.require_channels(TRANSCRIBE, buffer)
+    audio_io.check_heavy(TRANSCRIBE, buffer)
+    warnings: list[str] = []
+    _mono_warning(TRANSCRIBE, buffer, warnings)
+    tag = audio_io.output_tag(TRANSCRIBE)
+    if args.dry_run:
+        files = score.write_score_outputs(
+            TRANSCRIBE, score.Score(), args, stem=stem, tag=tag, both=True
+        )
+        return ToolResult(
+            {
+                "summary": f"Would transcribe {stem} and write {files[0]['path']} and "
+                f"{files[1]['path']}.",
+                "input": _input_json(buffer),
+                "files": files,
+                "warnings": warnings,
+            }
+        )
+    await ctx.progress(0.05, "transcribe")
+    result = await jobs.run_blocking(_transcribe_blocking, args, buffer, ctx, ctx=ctx)
+    bpm = float(result.tempo_bpm)
+    tempo = [score.TempoPoint(start_beat=0.0, bpm=bpm)]
+    notes = _notes_from_events(result.events)
+    if args.quantize is not None:
+        grid = score.parse_grid(TRANSCRIBE, args.quantize)
+        notes = score.quantize(notes, grid)
+    track = score.Track(name="transcription", channel=1, program=0, notes=notes)
+    piece = score.Score(tempo=tempo, tracks=[track] if notes else [])
+    await ctx.progress(0.8, "write")
+    files = await jobs.run_blocking(
+        lambda: score.write_score_outputs(TRANSCRIBE, piece, args, stem=stem, tag=tag, both=True),
+        ctx=ctx,
+    )
+    data: dict[str, Any] = {
+        "input": _input_json(buffer),
+        "note_count": len(notes),
+        "tempo_bpm": _r(bpm, 3),
+        "tempo_source": "given" if args.tempo_bpm is not None else "detected",
+        "quantize": args.quantize,
+        "polyphonic": args.polyphonic,
+        "tuning_semitones": _r(result.tuning, 3),
+    }
+    if notes:
+        low, high = min(n.pitch for n in notes), max(n.pitch for n in notes)
+        data["pitch_range"] = {
+            "lowest": {"pitch": low, "name": _note_name(low)},
+            "highest": {"pitch": high, "name": _note_name(high)},
+        }
+        data["summary"] = (
+            f"Transcribed {len(notes)} notes from {stem} at {bpm:.1f} BPM, "
+            f"{_note_name(low)} to {_note_name(high)}; wrote {files[0]['path']}."
+        )
+        limit = FULL_ROWS if args.detail == "full" else CONCISE_ROWS
+        data["notes"] = _note_rows(notes, tempo, limit)
+        if len(notes) > limit:
+            data["truncated"] = [
+                {"field": "notes", "returned": limit, "total": len(notes), "next_offset": limit}
+            ]
+    else:
+        data["summary"] = (
+            f"No notes were found in {stem}; wrote an empty score to {files[0]['path']}."
+        )
+        data["notes"] = []
+        warnings.append(
+            "no notes were detected; try polyphonic: true, or check that the audio is pitched"
+        )
+    if args.tempo_bpm is None:
+        warnings.append(
+            "the tempo was detected and may be off by a factor of 2; pass tempo_bpm to fix the grid"
+        )
+    return ToolResult({**data, "files": files, "warnings": warnings})
+
+
+def _transcribe_probe(fx: Fixtures) -> dict[str, Any]:
+    return {"path": str(fx.progression_c), "polyphonic": True, "detail": "full"}
+
+
+# --- registry -------------------------------------------------------------------------------
 
 
 def tools() -> list[ToolDef]:
     """Tools defined by this module."""
-    return []
+    return [
+        ToolDef(
+            name=SEPARATE,
+            title="Separate audio into HPSS or NMF components",
+            description=(
+                "Splits an audio file into component files: method 'hpss' gives a harmonic "
+                "(sustained tones) and a percussive (hits, transients) part, optionally with a "
+                "residual; method 'nmf' factorizes the spectrogram into 2-16 components that "
+                "add back up to the input. This is HPSS / NMF component separation, NOT "
+                "learned vocal / drum / bass stem separation: the components are not named "
+                "instruments, and a vocal cannot be isolated from a mix. Use it to pull drums "
+                "away from sustained pads, to listen to what an NMF component holds, or as "
+                "preparation for analysis. Do not use it to cut a file in time (use "
+                "audio_split) or to correct a voice (use audio_vocal). Long inputs are "
+                "limited; pass a 'range'. Example: "
+                '{"path": "song.wav", "method": "hpss", "with_residual": true}.'
+            ),
+            input_model=SeparateArgs,
+            handler=_separate,
+            read_only=False,
+            truncatable=("parts", "files"),
+            budget_probe=_separate_probe,
+        ),
+        ToolDef(
+            name=VOCAL,
+            title="Correct or change a voice",
+            description=(
+                "Edits the pitch of a vocal or other single melodic line. Mode 'autotune' snaps "
+                "notes to a scale (detected or named key) with a strength and retune speed; "
+                "'tune_to_midi' moves each sung note onto the matching note of a reference "
+                "melody from a .mid or score file; 'voice_change' shifts pitch and formants or "
+                "applies a voice preset. The result reports the measured pitch change in "
+                "cents. Use it for 'fix the pitch', 'tune this vocal to the melody', 'make "
+                "the voice deeper' or 'robot voice'. Do not use it to measure intonation "
+                "without changing the audio (use audio_pitch), for general EQ or effects "
+                "(use audio_process) or to transpose a whole mix (use audio_edit pitch_shift). "
+                "Stereo input is processed as its mono downmix. Example: "
+                '{"path": "take.wav", "mode": "autotune", "autotune": {"key": "A minor", '
+                '"strength": 0.8}}.'
+            ),
+            input_model=VocalArgs,
+            handler=_vocal,
+            read_only=False,
+            truncatable=(),
+            budget_probe=_vocal_probe,
+        ),
+        ToolDef(
+            name=TRANSCRIBE,
+            title="Transcribe audio to MIDI",
+            description=(
+                "Converts pitched audio (a melody, a bass line, a piano part) into notes and "
+                "writes a Standard MIDI File and a score JSON beside it; the response gives "
+                "the note count, pitch range, tempo and the first rows of the note table. "
+                "Polyphonic mode tracks simultaneous notes; the tempo is detected unless "
+                "given, and a grid such as '1/16' can snap the notes. Use it for 'turn this "
+                "recording into MIDI', 'what notes are played here' or before midi_* and "
+                "theory_* tools. Do not use it for drums or full mixes (the result is "
+                "unreliable), to read an existing MIDI file (use midi_read) or to measure "
+                "pitch frame by frame (use audio_pitch). Example: "
+                '{"path": "melody.wav", "quantize": "1/16", "detail": "full"}.'
+            ),
+            input_model=TranscribeArgs,
+            handler=_transcribe,
+            read_only=False,
+            truncatable=("notes",),
+            budget_probe=_transcribe_probe,
+        ),
+    ]
