@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import libsonare
+import numpy as np
+import pytest
+
+from fixtures import song_am_beats
+from libsonare_mcp.core import cache
+from libsonare_mcp.core import project as proj
+from libsonare_mcp.core.errors import ToolError
+from libsonare_mcp.core.leadsheet import COMPONENTS, Component, Leadsheet, derive_leadsheet
+
+TOOL = "leadsheet_test"
+MAX_MEDIAN_DEVIATION_SEC = 0.030
+
+
+@pytest.fixture(autouse=True)
+def fresh_cache():
+    cache.reset()
+    yield
+    cache.reset()
+
+
+def test_song_am_tempo_key_chords(fx) -> None:
+    sheet = derive_leadsheet(TOOL, str(fx.song_am), ["tempo", "key", "chords"])
+    assert sheet.kind == "audio"
+    assert sheet.tempo_segments[0]["tempo_bpm"] == pytest.approx(120.0, abs=1.0)
+    assert sheet.tempo_candidates[0]["label"] == "primary"
+    top_two = [(k["tonic"], k["mode"]) for k in sheet.key_candidates[:2]]
+    assert ("A", "minor") in top_two
+    assert sheet.key_segments[0]["start_sec"] == 0.0
+    assert set(sheet.confidence) == {"tempo", "key", "chords"}
+    assert all(0.0 <= v <= 1.0 for v in sheet.confidence.values())
+    assert [c["symbol"] for c in sheet.chord_segments[:4]] == ["Am", "F", "C", "G"]
+    assert sheet.first_beat_sec is not None and sheet.first_beat_sec < 0.1
+    assert sheet.time_signatures == () and sheet.section_segments == ()
+
+
+def test_song_am_meter_and_sections_carry_no_confidence(fx) -> None:
+    sheet = derive_leadsheet(TOOL, str(fx.song_am), ["meter", "sections"])
+    assert sheet.time_signatures == ({"start_ppq": 0.0, "numerator": 4, "denominator": 4},)
+    assert sheet.section_segments and all("label" in s for s in sheet.section_segments)
+    assert sheet.confidence == {}
+    assert sheet.tempo_segments == ()
+
+
+def test_tempo_candidate_out_of_range_is_refused(fx) -> None:
+    with pytest.raises(ToolError, match=r"tempo_candidate 5 does not exist.*tempo_bpm"):
+        derive_leadsheet(TOOL, str(fx.song_am), ["tempo"], tempo_candidate=5)
+
+
+def test_smf_tempo_map_and_meter(fx) -> None:
+    sheet = derive_leadsheet(TOOL, str(fx.smf_two_tracks), ["tempo", "meter", "key"])
+    assert sheet.kind == "midi"
+    assert [(s["start_ppq"], round(s["tempo_bpm"])) for s in sheet.tempo_segments] == [
+        (0.0, 120),
+        (6.0, 90),
+    ]
+    assert [(s["numerator"], s["denominator"]) for s in sheet.time_signatures] == [(3, 4), (4, 4)]
+    assert sheet.key_segments == ()
+    assert any(w.startswith("key ") for w in sheet.warnings)
+
+
+def test_project_tempo_map(fx) -> None:
+    sheet = derive_leadsheet(TOOL, str(fx.project_song), ["tempo", "meter"])
+    assert sheet.kind == "project"
+    assert sheet.tempo_segments == ({"start_ppq": 0.0, "tempo_bpm": 120.0},)
+    assert sheet.time_signatures == ({"start_ppq": 0.0, "numerator": 4, "denominator": 4},)
+
+
+@pytest.mark.parametrize(
+    ("component", "entry"),
+    [
+        ("key", "key_annotations"),
+        ("chords", "chord_annotations"),
+        ("sections", "section_annotations"),
+    ],
+)
+def test_project_annotations_name_the_missing_reader(fx, component: Component, entry: str) -> None:
+    if hasattr(libsonare.Project, entry):
+        pytest.skip(f"libsonare provides Project.{entry}")
+    sheet = derive_leadsheet(TOOL, str(fx.project_song), [component])
+    assert any(f"Project.{entry}" in w and "does not provide" in w for w in sheet.warnings)
+
+
+def test_a_json_that_is_not_a_project_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "notes.json"
+    path.write_text("{}")
+    with pytest.raises(ToolError, match="not a music reference"):
+        derive_leadsheet(TOOL, str(path), ["tempo"])
+
+
+def test_second_call_is_a_cache_hit(fx, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = derive_leadsheet(TOOL, str(fx.song_am), ["tempo"])
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the second call analysed the audio again")
+
+    monkeypatch.setattr(libsonare.Project, "analyze_tempo", refuse)
+    assert derive_leadsheet(TOOL, str(fx.song_am), ["tempo"]) is first
+    with pytest.raises(AssertionError, match="again"):
+        derive_leadsheet(TOOL, str(fx.song_am), ["tempo"], tempo_candidate=1)
+
+
+def test_components_order_does_not_split_the_cache(fx) -> None:
+    a = derive_leadsheet(TOOL, str(fx.smf_two_tracks), ["meter", "tempo"])
+    assert derive_leadsheet(TOOL, str(fx.smf_two_tracks), ["tempo", "meter"]) is a
+    assert isinstance(a, Leadsheet) and set(COMPONENTS) >= {"tempo", "meter"}
+
+
+@pytest.mark.needs_core
+def test_audio_segments_carry_ppq(fx) -> None:
+    sheet = derive_leadsheet(TOOL, str(fx.song_am), ["tempo", "chords"])
+    assert "start_ppq" in sheet.chord_segments[1], sheet.warnings
+    assert sheet.chord_segments[1]["start_ppq"] == pytest.approx(4.0, abs=0.1)
+    assert not sheet.warnings
+
+
+def _onsets(x: np.ndarray, sr: int) -> np.ndarray:
+    env = np.abs(x)
+    threshold = 0.1 * env.max()
+    rising = np.flatnonzero((env[1:] >= threshold) & (env[:-1] < threshold))
+    out: list[float] = []
+    last = -sr
+    for i in rising:
+        if i - last > 0.4 * sr:
+            out.append(i / sr)
+            last = i
+    return np.array(out)
+
+
+@pytest.mark.needs_core
+def test_derived_tempo_map_is_in_phase_with_a_late_first_beat(fx) -> None:
+    """Notes on integer PPQs of the derived map sound on the beats of a song starting at 0.13 s."""
+    sheet = derive_leadsheet(TOOL, str(fx.song_am_offset), ["tempo"])
+    loaded = proj.new_project(48000)
+    proj.set_tempo_segments_keep_audio(TOOL, loaded.project, sheet.tempo_segments)
+    track = proj.add_midi_track(loaded.project, "probe")
+    clip = loaded.project.add_clip(track, 0.0, 60.0, is_midi=True)
+    events = []
+    for k in range(60):
+        events.append(libsonare.Project.midi_note_on(float(k), 0, 0, 60, 100))
+        events.append(libsonare.Project.midi_note_off(k + 0.25, 0, 0, 60))
+    loaded.project.set_midi_events(clip, events)
+    rendered = proj.bounce(TOOL, loaded)
+    truth = np.array(song_am_beats(0.13))
+    onsets = _onsets(rendered.mean(axis=1), 48000)
+    deviations = [np.min(np.abs(truth - t)) for t in onsets if t < truth[-1]]
+    median = float(np.median(deviations))
+    assert median <= MAX_MEDIAN_DEVIATION_SEC, (
+        f"integer-PPQ notes sound {1000 * median:.1f} ms (median) off the beats; derived map "
+        f"{sheet.tempo_segments}"
+    )
