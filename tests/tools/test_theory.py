@@ -316,7 +316,7 @@ async def test_analyze_input_rules(call_tool) -> None:
     assert result.is_error is True and "need notes" in data
     drum = [{"is_drum": True, "channel": 0, "notes": []}]
     data, result = await call_tool("theory_analyze", {"source": drum})
-    assert result.is_error is True and "drum track uses channel 9" in data
+    assert result.is_error is True and "drum track plays on channel 9" in data
     data, result = await call_tool("theory_analyze", {"source": "/tmp/settings.json"})
     assert result.is_error is True
 
@@ -445,3 +445,9 @@ async def test_check_voice_leading(call_tool) -> None:
         {"check": {"kind": "voiceLeading", "from_voicing": ["C"], "to_voicing": [62]}},
     )
     assert result.is_error is True and "has no octave" in data
+
+
+async def test_analyze_inline_velocity_is_optional(call_tool) -> None:
+    track = {"notes": [{"pitch": 60, "start_ppq": 0.0, "length_ppq": 1.0}]}
+    _, result = await call_tool("theory_analyze", {"source": [track], "aspects": ["rhythm"]})
+    assert result.is_error is False

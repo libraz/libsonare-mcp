@@ -25,14 +25,24 @@ from ..core import audio_io, jobs, paths
 from ..core.catalog import DRUM_STYLES, cantus, list_entries, require_name
 from ..core.errors import ToolError, not_supported
 from ..core.leadsheet import Component, Leadsheet, derive_leadsheet
-from ..core.project import PROJECT_SUFFIX, load, notes, reference_kind
-from ..core.schema import DetailArgs, Fixtures, OneOf, StrictModel, ToolContext, ToolDef, ToolResult
+from ..core.project import PROJECT_SUFFIX, MidiPart, load, notes, reference_kind, smf_bytes
+from ..core.schema import (
+    DEFAULT_VELOCITY,
+    DRUM_CHANNEL,
+    DetailArgs,
+    Fixtures,
+    InlineSource,
+    InlineTrack,
+    OneOf,
+    StrictModel,
+    ToolContext,
+    ToolDef,
+    ToolResult,
+)
 
 TOOL = "midi_compose"
 MAX_SEED = 0xFFFFFFFF
 MAX_BARS = 128
-MAX_NOTES = 100000
-TICKS_PER_QUARTER = 480
 PARTS = (
     "progression",
     "bass",
@@ -64,13 +74,11 @@ DEFAULT_PROGRESSION_STYLE = "minimal"
 DEFAULT_DRUM_STYLE = "standard"
 DEFAULT_BASS_STYLE = "root"
 DRUM_SECTION = "verse"
-DEFAULT_VELOCITY = 96
 CHORD_VELOCITY = 80
 CHORD_OCTAVE = 4
 LEAD_PROGRAM = 0
 BASS_PROGRAM = 33
 COUNTER_PROGRAM = 40
-DRUM_CHANNEL = 9
 # Project chord annotation quality tokens libcantus builds without further information.
 ANNOTATION_QUALITIES = {
     "major": "maj",
@@ -134,23 +142,6 @@ class TimeSignatureArg(StrictModel):
     )
 
 
-class MelodyNote(StrictModel):
-    """One note of an inline melody."""
-
-    pitch: int = Field(ge=0, le=127, description="MIDI pitch 0-127.")
-    start_ppq: float = Field(ge=0, description="Start in quarter notes.")
-    length_ppq: float = Field(gt=0, description="Length in quarter notes.")
-    velocity: int = Field(default=DEFAULT_VELOCITY, ge=1, le=127, description="Velocity 1-127.")
-
-
-class MelodyTrack(StrictModel):
-    """An inline track used as a melody source."""
-
-    name: str | None = Field(default=None, description="Track name.")
-    is_drum: bool = Field(default=False, description="Drum tracks are ignored as melodies.")
-    notes: list[MelodyNote] = Field(max_length=MAX_NOTES, description="The track's notes.")
-
-
 class MidiComposeInput(DetailArgs):
     """Arguments of midi_compose."""
 
@@ -206,7 +197,7 @@ class MidiComposeInput(DetailArgs):
         description="Chords for bass and voicing (needed there unless the context gives them) "
         "and optionally counterMelody.",
     )
-    melody: str | list[MelodyTrack] | None = Field(
+    melody: InlineSource | None = Field(
         default=None,
         description="Melody for counterMelody and harmonize (required there) and optionally "
         "melody (as the reference to derive from): inline tracks, or the path of a .mid or "
@@ -413,53 +404,35 @@ class _Part:
         return self.channel == DRUM_CHANNEL
 
 
-def _tick(ppq: float) -> int:
-    return round(ppq * TICKS_PER_QUARTER)
-
-
 def _smf(parts: list[_Part], tempo: list[dict[str, float]], meter: dict[str, int]) -> bytes:
     """A Standard MIDI File of ``parts`` with the given tempo map and time signature."""
-    project = libsonare.Project()
-    project.set_tempo_segments(
+    return smf_bytes(
         [
-            {
-                "start_ppq": s["start_ppq"],
-                "bpm": s["tempo_bpm"],
-                "end_bpm": s.get("end_tempo_bpm", 0.0),
-            }
-            for s in tempo
-        ]
+            MidiPart(
+                p.name,
+                p.channel,
+                p.program,
+                [
+                    {
+                        "pitch": int(e["pitch"]),
+                        "start_ppq": e["startBeat"],
+                        "length_ppq": e["durationBeat"],
+                        "velocity": int(e.get("velocity") or DEFAULT_VELOCITY),
+                    }
+                    for e in p.events
+                ],
+            )
+            for p in parts
+        ],
+        tempo,
+        [{"start_ppq": 0.0, **meter}],
     )
-    project.set_time_signatures([{"start_ppq": 0.0, **meter}])
-    for part in parts:
-        marked: list[tuple[int, int, libsonare.ProjectMidiEvent]] = [
-            (0, 0, libsonare.Project.midi_program(0.0, 0, part.channel, part.program))
-        ]
-        last = 0
-        for e in part.events:
-            on = _tick(e["startBeat"])
-            off = max(on + 1, _tick(e["startBeat"] + e["durationBeat"]))
-            last = max(last, off)
-            velocity = int(e.get("velocity") or DEFAULT_VELOCITY)
-            note_on = libsonare.Project.midi_note_on(
-                on / TICKS_PER_QUARTER, 0, part.channel, int(e["pitch"]), velocity
-            )
-            note_off = libsonare.Project.midi_note_off(
-                off / TICKS_PER_QUARTER, 0, part.channel, int(e["pitch"])
-            )
-            marked.append((on, 2, note_on))
-            marked.append((off, 1, note_off))
-        marked.sort(key=lambda m: (m[0], m[1]))
-        made = project.add_midi_clip(0.0, (last + 1) / TICKS_PER_QUARTER)
-        project.rename_track(made.track_id, part.name)
-        project.set_midi_events(made.clip_id, [m[2] for m in marked])
-    return project.export_smf()
 
 
 # --- sources --------------------------------------------------------------------------------
 
 
-def _melody_events(source: str | list[MelodyTrack]) -> list[dict[str, Any]]:
+def _melody_events(source: str | list[InlineTrack]) -> list[dict[str, Any]]:
     """Notes of the first non-drum track with notes, as libcantus NoteEvents."""
     if isinstance(source, str):
         kind, path = reference_kind(TOOL, source)

@@ -30,6 +30,9 @@ from ..core.errors import ToolError, unknown_name_message
 from ..core.project import (
     PROJECT_SUFFIX,
     LoadedProject,
+    MidiPart,
+    core_tempo,
+    inline_parts,
     load,
     notes,
     read_tempo,
@@ -39,7 +42,20 @@ from ..core.project import (
     save,
     summary,
 )
-from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
+from ..core.project import smf_bytes as core_smf_bytes
+from ..core.schema import (
+    DEFAULT_VELOCITY,
+    DRUM_CHANNEL,
+    DetailArgs,
+    Fixtures,
+    InlineSource,
+    InlineTrack,
+    PpqRange,
+    StrictModel,
+    ToolContext,
+    ToolDef,
+    ToolResult,
+)
 
 READ = "midi_read"
 WRITE = "midi_write"
@@ -49,13 +65,8 @@ MAX_OFFSET = 2**31 - 1
 MAX_LIMIT = 1000
 MAX_SEED = 0xFFFFFFFF
 MAX_OPS = 64
-MAX_NOTES = 100000
-MAX_TRACKS = 64
 DEFAULT_LIMIT = 200
-DEFAULT_VELOCITY = 96
 DEFAULT_TEMPO_BPM = 120.0
-DRUM_CHANNEL = 9
-TICKS_PER_QUARTER = 480
 GRID_PATTERN = r"^1/(1|2|4|8|16|32|64)[t.]?$"
 GROOVE_PATTERN = r"^1/(4|8|16|32|64)$|^1/(8|16|32)t$"
 INTERVAL_PATTERN = r"^-?(?:P|M|m|AA|A|dd|d)[1-9][0-9]*$"
@@ -87,65 +98,11 @@ SOURCE_HELP = (
 TRACK_HELP = "Track to use: its id (integer from 1) or its unique name. Omit for every track."
 
 
-# --- inline notes -----------------------------------------------------------------------
+# --- inline tracks ----------------------------------------------------------------------
 
 
-class InlineNote(StrictModel):
-    """One note of an inline track."""
-
-    pitch: int = Field(ge=0, le=127, description="MIDI pitch 0-127 (60 = middle C).")
-    start_ppq: float = Field(ge=0, description="Start in quarter notes.")
-    length_ppq: float = Field(gt=0, description="Length in quarter notes.")
-    velocity: int = Field(
-        default=DEFAULT_VELOCITY,
-        ge=1,
-        le=127,
-        description="Velocity 1-127 (default 96); 0 is refused because MIDI 1.0 reads it as a "
-        "note-off.",
-    )
-
-
-class InlineTrack(StrictModel):
-    """An inline track: notes with the instrument they play."""
-
-    name: str | None = Field(default=None, description="Track name (default 'track N').")
-    program: int = Field(default=0, ge=0, le=127, description="General MIDI program 0-127.")
-    channel: int | None = Field(
-        default=None,
-        ge=0,
-        le=15,
-        description="MIDI channel 0-15; 9 for drums. Default: 9 for drum tracks, else the "
-        "lowest free channel.",
-    )
-    is_drum: bool = Field(default=False, description="A drum track (channel 9).")
-    notes: list[InlineNote] = Field(max_length=MAX_NOTES, description="The track's notes.")
-
-    @model_validator(mode="after")
-    def _channel(self) -> InlineTrack:
-        if self.is_drum and self.channel not in (None, DRUM_CHANNEL):
-            raise ValueError(f"a drum track plays on channel 9, not {self.channel}")
-        if not self.is_drum and self.channel == DRUM_CHANNEL:
-            raise ValueError("channel 9 is the drum channel; set is_drum: true on the track")
-        return self
-
-
-Source = str | Annotated[list[InlineTrack], Field(min_length=1, max_length=MAX_TRACKS)]
+Source = InlineSource
 TrackRef = int | str
-
-
-class PpqRange(StrictModel):
-    """A half-open window in quarter notes."""
-
-    start_ppq: float = Field(ge=0, description="Window start in quarter notes.")
-    end_ppq: float = Field(gt=0, description="Window end in quarter notes; after start_ppq.")
-
-    @model_validator(mode="after")
-    def _ordered(self) -> PpqRange:
-        if self.end_ppq <= self.start_ppq:
-            raise ValueError(
-                f"end_ppq ({self.end_ppq}) must be greater than start_ppq ({self.start_ppq})"
-            )
-        return self
 
 
 class TempoSegment(StrictModel):
@@ -234,33 +191,11 @@ class Piece:
         return hits
 
 
-def _inline_parts(tracks: Sequence[InlineTrack]) -> list[Part]:
-    used = {t.channel for t in tracks if t.channel is not None}
-    parts: list[Part] = []
-    for index, track in enumerate(tracks, start=1):
-        if track.is_drum:
-            channel = DRUM_CHANNEL
-        elif track.channel is not None:
-            channel = track.channel
-        else:
-            channel = next(c for c in range(16) if c != DRUM_CHANNEL and c not in used)
-            used.add(channel)
-        rows = [
-            {
-                "pitch": n.pitch,
-                "start_ppq": n.start_ppq,
-                "length_ppq": n.length_ppq,
-                "velocity": n.velocity,
-                "channel": channel,
-            }
-            for n in sorted(track.notes, key=lambda n: (n.start_ppq, n.pitch))
-        ]
-        parts.append(Part(index, track.name or f"track {index}", track.program, rows))
-    if sum(len(p.notes) for p in parts) > MAX_NOTES:
-        raise ToolError(
-            f"inline tracks hold more than {MAX_NOTES} notes. Pass a .mid file or a project file."
-        )
-    return parts
+def _inline_parts(tool: str, tracks: Sequence[InlineTrack]) -> list[Part]:
+    return [
+        Part(index, p.name, p.program, p.notes)
+        for index, p in enumerate(inline_parts(tool, tracks), start=1)
+    ]
 
 
 def _project_parts(tool: str, project: libsonare.Project) -> list[Part]:
@@ -284,7 +219,7 @@ def _project_parts(tool: str, project: libsonare.Project) -> list[Part]:
 def load_piece(tool: str, source: Source) -> Piece:
     """Read ``source`` (file path or inline tracks) into a :class:`Piece`."""
     if not isinstance(source, str):
-        parts = _inline_parts(source)
+        parts = _inline_parts(tool, source)
         tempo = [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
         meter: list[dict[str, float | int]] = [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]
         return Piece("inline", "inline", parts, tempo, meter)
@@ -312,49 +247,15 @@ def load_piece(tool: str, source: Source) -> Piece:
     return Piece(kind, stem, parts, tempo, meter, project, loaded, warnings)
 
 
-def _core_tempo(rows: Sequence[dict[str, float]]) -> list[dict[str, float]]:
-    return [
-        {"start_ppq": r["start_ppq"], "bpm": r["tempo_bpm"], "end_bpm": r.get("end_tempo_bpm", 0.0)}
-        for r in rows
-    ]
-
-
-def _tick(ppq: float) -> int:
-    return round(ppq * TICKS_PER_QUARTER)
-
-
 def smf_bytes(
     parts: Sequence[Part],
     tempo: Sequence[dict[str, float]],
     meter: Sequence[dict[str, float | int]],
 ) -> bytes:
     """A Standard MIDI File with one MIDI clip per part."""
-    project = libsonare.Project()
-    project.set_tempo_segments(_core_tempo(tempo))
-    project.set_time_signatures([dict(m) for m in meter])
-    for part in parts:
-        marked: list[tuple[int, int, libsonare.ProjectMidiEvent]] = []
-        if part.program is not None:
-            marked.append(
-                (0, 0, libsonare.Project.midi_program(0.0, 0, part.channel, part.program))
-            )
-        last = 0
-        for n in part.notes:
-            on = _tick(n["start_ppq"])
-            off = max(on + 1, _tick(n["start_ppq"] + n["length_ppq"]))
-            last = max(last, off)
-            channel, pitch = int(n["channel"]), int(n["pitch"])
-            note_on = libsonare.Project.midi_note_on(
-                on / TICKS_PER_QUARTER, 0, channel, pitch, int(n["velocity"])
-            )
-            note_off = libsonare.Project.midi_note_off(off / TICKS_PER_QUARTER, 0, channel, pitch)
-            marked.append((on, 2, note_on))
-            marked.append((off, 1, note_off))
-        marked.sort(key=lambda m: (m[0], m[1]))
-        made = project.add_midi_clip(0.0, (last + 1) / TICKS_PER_QUARTER)
-        project.rename_track(made.track_id, part.name)
-        project.set_midi_events(made.clip_id, [m[2] for m in marked])
-    return project.export_smf()
+    return core_smf_bytes(
+        [MidiPart(p.name, p.channel, p.program, p.notes) for p in parts], tempo, meter
+    )
 
 
 # --- shared summaries -------------------------------------------------------------------
@@ -374,7 +275,7 @@ def _seconds_fn(tempo: Sequence[dict[str, float]]) -> Callable[[float], float] |
     convert = getattr(scratch, "ppq_to_seconds", None)
     if convert is None:
         return None
-    scratch.set_tempo_segments(_core_tempo(tempo))
+    scratch.set_tempo_segments(core_tempo(tempo))
     return convert
 
 
@@ -649,7 +550,7 @@ def _validate_maps(args: MidiWriteInput) -> None:
 def _write_blocking(args: MidiWriteInput) -> tuple[bytes, str, list[dict[str, Any]]]:
     """The file bytes, a description of what they hold, and its track rows."""
     if isinstance(args.source, list):
-        parts = _inline_parts(args.source)
+        parts = _inline_parts(WRITE, args.source)
         tempo = (
             [t.model_dump(exclude_none=True) for t in args.tempo_segments]
             if args.tempo_segments

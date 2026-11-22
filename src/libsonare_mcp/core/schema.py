@@ -12,10 +12,17 @@ import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
 import anyio.from_thread
-from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, GetJsonSchemaHandler
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    GetCoreSchemaHandler,
+    GetJsonSchemaHandler,
+    model_validator,
+)
 from pydantic_core import core_schema
 
 
@@ -63,6 +70,70 @@ class DetailArgs(StrictModel):
     """Base of every tool input model: the ``detail`` level every tool accepts."""
 
     detail: Detail = DETAIL_FIELD
+
+
+MAX_NOTES = 100000
+MAX_TRACKS = 64
+DEFAULT_VELOCITY = 96
+DRUM_CHANNEL = 9
+
+
+class InlineNote(StrictModel):
+    """One note of an inline track."""
+
+    pitch: int = Field(ge=0, le=127, description="MIDI pitch 0-127 (60 = middle C).")
+    start_ppq: float = Field(ge=0, description="Start in quarter notes.")
+    length_ppq: float = Field(gt=0, description="Length in quarter notes.")
+    velocity: int = Field(
+        default=DEFAULT_VELOCITY,
+        ge=1,
+        le=127,
+        description="Velocity 1-127 (default 96); 0 is refused because MIDI 1.0 reads it as a "
+        "note-off.",
+    )
+
+
+class InlineTrack(StrictModel):
+    """An inline track: notes with the instrument they play."""
+
+    name: str | None = Field(default=None, description="Track name (default 'track N').")
+    program: int = Field(default=0, ge=0, le=127, description="General MIDI program 0-127.")
+    channel: int | None = Field(
+        default=None,
+        ge=0,
+        le=15,
+        description="MIDI channel 0-15; 9 for drums. Default: 9 for drum tracks, else the "
+        "lowest free channel.",
+    )
+    is_drum: bool = Field(default=False, description="A drum track (channel 9).")
+    notes: list[InlineNote] = Field(max_length=MAX_NOTES, description="The track's notes.")
+
+    @model_validator(mode="after")
+    def _channel(self) -> InlineTrack:
+        if self.is_drum and self.channel not in (None, DRUM_CHANNEL):
+            raise ValueError(f"a drum track plays on channel 9, not {self.channel}")
+        if not self.is_drum and self.channel == DRUM_CHANNEL:
+            raise ValueError("channel 9 is the drum channel; set is_drum: true on the track")
+        return self
+
+
+InlineSource = str | Annotated[list[InlineTrack], Field(min_length=1, max_length=MAX_TRACKS)]
+"""Inline tracks, or the path of a .mid or project file."""
+
+
+class PpqRange(StrictModel):
+    """A half-open window in quarter notes."""
+
+    start_ppq: float = Field(ge=0, description="Window start in quarter notes.")
+    end_ppq: float = Field(gt=0, description="Window end in quarter notes; after start_ppq.")
+
+    @model_validator(mode="after")
+    def _ordered(self) -> PpqRange:
+        if self.end_ppq <= self.start_ppq:
+            raise ValueError(
+                f"end_ppq ({self.end_ppq}) must be greater than start_ppq ({self.start_ppq})"
+            )
+        return self
 
 
 class Fixtures(Protocol):

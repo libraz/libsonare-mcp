@@ -10,6 +10,8 @@ its sha256, never stored. Public API:
   the file changed since it was loaded.
 - ``new_project(sample_rate)``, ``add_track``-side helpers ``add_midi_track``,
   ``add_audio_clip``, ``add_midi_clip_from_smf``, ``import_smf_tracks``.
+- ``inline_parts``, ``build_midi_project``, ``smf_bytes``: inline tracks (or any parts) to a
+  Project / Standard MIDI File with a tempo map and meter.
 - ``set_tempo_segments_keep_audio``, ``read_tempo``, ``read_time_signatures``.
 - ``bounce(tool, loaded, *, sample_rate=None) -> ndarray``: GM fallback bank on every
   MIDI destination without a persisted binding.
@@ -36,10 +38,12 @@ import numpy as np
 
 from . import audio_io, cache, paths
 from .errors import INTERNAL_FIX, ToolError, not_supported
+from .schema import DRUM_CHANNEL, MAX_NOTES, InlineTrack
 
 PROJECT_SUFFIX = ".sonare.json"
 MIDI_SUFFIXES = (".mid", ".midi")
 DEFAULT_BAR = {"start_ppq": 0.0, "numerator": 4, "denominator": 4}
+TICKS_PER_QUARTER = 480
 
 RefKind = Literal["audio", "midi", "project"]
 
@@ -389,6 +393,109 @@ def add_midi_clip_from_smf(
     clip = project.add_clip(track_id, start_ppq, end - start_ppq, is_midi=True)
     project.set_midi_events(clip, sorted(events, key=lambda e: e.ppq))
     return clip
+
+
+# --- inline tracks to a Project ----------------------------------------------------------
+
+
+@dataclass
+class MidiPart:
+    """One track's notes on one channel; a note row may carry its own ``channel``."""
+
+    name: str
+    channel: int
+    program: int | None
+    notes: list[dict[str, Any]]
+
+
+def inline_parts(tool: str, tracks: Sequence[InlineTrack]) -> list[MidiPart]:
+    """Parts of inline tracks: free channels assigned, notes sorted, rows carry ``channel``."""
+    if sum(len(t.notes) for t in tracks) > MAX_NOTES:
+        raise ToolError(
+            f"{tool}: the inline tracks hold more than {MAX_NOTES} notes. Pass a .mid file or a "
+            "project file."
+        )
+    used = {t.channel for t in tracks if t.channel is not None}
+    parts: list[MidiPart] = []
+    for index, track in enumerate(tracks, start=1):
+        if track.is_drum:
+            channel = DRUM_CHANNEL
+        elif track.channel is not None:
+            channel = track.channel
+        else:
+            channel = next(c for c in range(16) if c != DRUM_CHANNEL and c not in used)
+            used.add(channel)
+        rows = [
+            {
+                "pitch": n.pitch,
+                "start_ppq": n.start_ppq,
+                "length_ppq": n.length_ppq,
+                "velocity": n.velocity,
+                "channel": channel,
+            }
+            for n in sorted(track.notes, key=lambda n: (n.start_ppq, n.pitch))
+        ]
+        parts.append(MidiPart(track.name or f"track {index}", channel, track.program, rows))
+    return parts
+
+
+def core_tempo(rows: Sequence[Mapping[str, float]]) -> list[dict[str, float]]:
+    """Tempo rows in this side's keys as the core's ``set_tempo_segments`` takes them."""
+    return [
+        {"start_ppq": r["start_ppq"], "bpm": r["tempo_bpm"], "end_bpm": r.get("end_tempo_bpm", 0.0)}
+        for r in rows
+    ]
+
+
+def _tick(ppq: float) -> int:
+    return round(ppq * TICKS_PER_QUARTER)
+
+
+def build_midi_project(
+    parts: Sequence[MidiPart],
+    tempo: Sequence[Mapping[str, float]],
+    meter: Sequence[Mapping[str, float | int]],
+) -> libsonare.Project:
+    """A Project with the tempo map, the time signatures and one MIDI clip per part.
+
+    A part's ``program`` (when set) is written as a program change at the start; each note
+    plays on its own ``channel`` or, without one, the part's.
+    """
+    scratch = libsonare.Project()
+    scratch.set_tempo_segments(core_tempo(tempo))
+    scratch.set_time_signatures([dict(m) for m in meter])
+    for part in parts:
+        marked: list[tuple[int, int, libsonare.ProjectMidiEvent]] = []
+        if part.program is not None:
+            marked.append(
+                (0, 0, libsonare.Project.midi_program(0.0, 0, part.channel, part.program))
+            )
+        last = 0
+        for n in part.notes:
+            on = _tick(n["start_ppq"])
+            off = max(on + 1, _tick(n["start_ppq"] + n["length_ppq"]))
+            last = max(last, off)
+            channel, pitch = int(n.get("channel", part.channel)), int(n["pitch"])
+            note_on = libsonare.Project.midi_note_on(
+                on / TICKS_PER_QUARTER, 0, channel, pitch, int(n["velocity"])
+            )
+            note_off = libsonare.Project.midi_note_off(off / TICKS_PER_QUARTER, 0, channel, pitch)
+            marked.append((on, 2, note_on))
+            marked.append((off, 1, note_off))
+        marked.sort(key=lambda m: (m[0], m[1]))
+        made = scratch.add_midi_clip(0.0, (last + 1) / TICKS_PER_QUARTER)
+        scratch.rename_track(made.track_id, part.name)
+        scratch.set_midi_events(made.clip_id, [m[2] for m in marked])
+    return scratch
+
+
+def smf_bytes(
+    parts: Sequence[MidiPart],
+    tempo: Sequence[Mapping[str, float]],
+    meter: Sequence[Mapping[str, float | int]],
+) -> bytes:
+    """A Standard MIDI File of ``parts`` (see :func:`build_midi_project`)."""
+    return build_midi_project(parts, tempo, meter).export_smf()
 
 
 # --- tempo -------------------------------------------------------------------------------

@@ -30,8 +30,12 @@ from pydantic import Field, model_validator
 from ..core import cantus_ops, catalog, jobs, leadsheet, project
 from ..core.errors import ToolError, not_supported, suggest
 from ..core.schema import (
+    DRUM_CHANNEL,
+    MAX_NOTES,
     DetailArgs,
     Fixtures,
+    InlineSource,
+    InlineTrack,
     OneOf,
     StrictModel,
     ToolContext,
@@ -45,9 +49,7 @@ LOOKUP = "theory_lookup"
 
 MAX_OFFSET = 2**31 - 1
 MAX_LIMIT = 1000
-MAX_NOTES = 100_000
 MAX_CHORDS = 4096
-DRUM_CHANNEL = 9
 DEFAULT_TEMPO_BPM = 120.0
 
 Aspect = Literal[
@@ -109,34 +111,7 @@ def _plural(n: int, noun: str) -> str:
 # --- inline notes and chord labels ------------------------------------------------------
 
 
-class InlineNote(StrictModel):
-    """One note of an inline track."""
-
-    pitch: int = Field(ge=0, le=127, description="MIDI note number 0-127.")
-    start_ppq: float = Field(ge=0, description="Onset in quarter notes from the start.")
-    length_ppq: float = Field(gt=0, description="Length in quarter notes.")
-    velocity: int = Field(ge=1, le=127, description="MIDI velocity 1-127.")
-
-
-class InlineTrack(StrictModel):
-    """An inline track, the same shape the midi_ tools take."""
-
-    name: str | None = Field(default=None, min_length=1, description="Track name.")
-    program: int | None = Field(default=None, ge=0, le=127, description="GM program 0-127.")
-    channel: int | None = Field(
-        default=None, ge=0, le=15, description="MIDI channel 0-15 (9 when is_drum)."
-    )
-    is_drum: bool = Field(default=False, description="Whether the track is a drum track.")
-    notes: list[InlineNote] = Field(max_length=MAX_NOTES, description="The track's notes.")
-
-    @model_validator(mode="after")
-    def _drum_channel(self) -> InlineTrack:
-        if self.is_drum and self.channel not in (None, DRUM_CHANNEL):
-            raise ValueError(f"a drum track uses channel {DRUM_CHANNEL}")
-        return self
-
-
-SourceArg = str | list[InlineTrack]
+SourceArg = InlineSource
 
 
 def _check_note_total(source: SourceArg | None) -> None:

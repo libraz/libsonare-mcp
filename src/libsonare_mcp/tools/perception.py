@@ -15,25 +15,36 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, cast
+from typing import Any, Literal, cast
 
 import libcantus
 import libsonare
 import numpy as np
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from ..core import audio_io, cache, jobs, paths, render
 from ..core.catalog import cantus
 from ..core.errors import ToolError, unknown_name_message
 from ..core.project import (
     PROJECT_SUFFIX,
+    inline_parts,
     load,
     notes,
     read_tempo,
     read_time_signatures,
     reference_kind,
 )
-from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
+from ..core.schema import (
+    DRUM_CHANNEL,
+    DetailArgs,
+    Fixtures,
+    InlineSource,
+    InlineTrack,
+    PpqRange,
+    ToolContext,
+    ToolDef,
+    ToolResult,
+)
 from ..core.timefmt import TimeRange, format_time
 
 VISUALIZE = "audio_visualize"
@@ -58,10 +69,6 @@ MOMENTARY_SECONDS = 0.4
 SHORT_TERM_SECONDS = 3.0
 METER_HOP_SECONDS = 0.1
 MAX_BAR_LINES = 20000
-MAX_NOTES = 100000
-MAX_TRACKS = 64
-DEFAULT_VELOCITY = 96
-DRUM_CHANNEL = 9
 DEFAULT_TEMPO_BPM = 120.0
 
 NAMING_ALLOW: dict[str, str] = {
@@ -604,42 +611,8 @@ def _visualize_probe(fx: Fixtures) -> dict[str, Any]:
 # --- midi_visualize ---------------------------------------------------------------------
 
 
-class InlineNote(StrictModel):
-    """One note of an inline track."""
-
-    pitch: int = Field(ge=0, le=127, description="MIDI pitch 0-127 (60 = middle C).")
-    start_ppq: float = Field(ge=0, description="Start in quarter notes.")
-    length_ppq: float = Field(gt=0, description="Length in quarter notes.")
-    velocity: int = Field(
-        default=DEFAULT_VELOCITY, ge=1, le=127, description="Velocity 1-127 (default 96)."
-    )
-
-
-class InlineTrack(StrictModel):
-    """An inline track."""
-
-    name: str | None = Field(default=None, description="Track name (default 'track N').")
-    is_drum: bool = Field(default=False, description="A drum track.")
-    notes: list[InlineNote] = Field(max_length=MAX_NOTES, description="The track's notes.")
-
-
-class PpqRange(StrictModel):
-    """A half-open window in quarter notes."""
-
-    start_ppq: float = Field(ge=0, description="Window start in quarter notes.")
-    end_ppq: float = Field(gt=0, description="Window end in quarter notes; after start_ppq.")
-
-    @model_validator(mode="after")
-    def _ordered(self) -> PpqRange:
-        if self.end_ppq <= self.start_ppq:
-            raise ValueError(
-                f"end_ppq ({self.end_ppq}) must be greater than start_ppq ({self.start_ppq})"
-            )
-        return self
-
-
 class MidiVisualizeArgs(DetailArgs):
-    source: str | Annotated[list[InlineTrack], Field(min_length=1, max_length=MAX_TRACKS)] = Field(
+    source: InlineSource = Field(
         description="A .mid/.midi file, a project file (.sonare.json) or inline tracks "
         "[{name?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. Track ids "
         "are the core's (1, 2, ...); inline tracks count from 1."
@@ -683,19 +656,11 @@ def _read_score(source: str | Sequence[InlineTrack]) -> _Score:
     """Tracks, tempo map and meter of ``source``."""
     if not isinstance(source, str):
         tracks = [
-            _Track(
-                i,
-                t.name or f"track {i}",
-                t.is_drum,
-                [n.model_dump() for n in sorted(t.notes, key=lambda n: (n.start_ppq, n.pitch))],
+            _Track(i, p.name, t.is_drum, p.notes)
+            for i, (t, p) in enumerate(
+                zip(source, inline_parts(MIDI_VISUALIZE, source), strict=True), start=1
             )
-            for i, t in enumerate(source, start=1)
         ]
-        if sum(len(t.notes) for t in tracks) > MAX_NOTES:
-            raise ToolError(
-                f"{MIDI_VISUALIZE}: the inline tracks hold more than {MAX_NOTES} notes. Pass a "
-                ".mid file or a project file."
-            )
         tempo = [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
         return _Score(
             "inline", tracks, tempo, [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]

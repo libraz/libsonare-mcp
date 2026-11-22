@@ -417,3 +417,25 @@ def test_suggest_mix_routes_tracks_and_sets_a_scene(tmp_path: Path, fx) -> None:
     out = proj.summary(loaded.project)
     assert [t["route"]["channel_strip_ref"] for t in out["tracks"]] == ["track1", "track2"]
     assert out["scene"]
+
+
+def test_inline_parts_assign_channels_and_build_a_project() -> None:
+    from libsonare_mcp.core.schema import InlineNote, InlineTrack
+
+    tracks = [
+        InlineTrack(notes=[InlineNote(pitch=60, start_ppq=0.0, length_ppq=1.0)]),
+        InlineTrack(is_drum=True, notes=[InlineNote(pitch=36, start_ppq=0.0, length_ppq=0.5)]),
+        InlineTrack(name="lead", program=40, notes=[]),
+    ]
+    parts = proj.inline_parts(TOOL, tracks)
+    assert [(p.name, p.channel, p.program) for p in parts] == [
+        ("track 1", 0, 0),
+        ("track 2", 9, 0),
+        ("lead", 1, 40),
+    ]
+    assert parts[0].notes[0]["velocity"] == 96
+    data = proj.smf_bytes(parts, [{"start_ppq": 0.0, "tempo_bpm": 90.0}], [proj.DEFAULT_BAR])
+    back = libsonare.Project()
+    back.import_smf(data)
+    assert round(back.tempo_segments()[0]["bpm"], 3) == 90.0
+    assert len(back.tracks()) == 3
