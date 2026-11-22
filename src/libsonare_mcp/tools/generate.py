@@ -417,7 +417,13 @@ def _room_ir(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, Any]]
             geometry = libsonare.room_geometry_from_estimate(estimate, **cast(Any, placement))
         except libsonare.SonareError as exc:
             raise ToolError(
-                library_message(GENERATE, exc, args.model_dump(exclude_none=True))
+                library_message(
+                    GENERATE,
+                    exc,
+                    args.model_dump(exclude_none=True),
+                    fix="Pass a recording with an audible reverb tail, or give length_m, "
+                    "width_m and height_m instead of 'like'.",
+                )
             ) from exc
         result = libsonare.synthesize_rir(**cast(Any, geometry), sample_rate=rate, seed=seed)
         detail: dict[str, Any] = {

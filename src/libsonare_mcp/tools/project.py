@@ -702,7 +702,12 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
             audio = project.bounce(RENDER, loaded, instruments=instruments, options=options)
         except libsonare.SonareError as exc:
             raise ToolError(
-                library_message(RENDER, exc, args.model_dump(exclude_none=True))
+                library_message(
+                    RENDER,
+                    exc,
+                    args.model_dump(exclude_none=True),
+                    fix="Check the instruments and their patch fields.",
+                )
             ) from exc
     if args.range is not None:
         sec = project.ppq_to_seconds_fn(p)

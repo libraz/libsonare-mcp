@@ -1522,7 +1522,14 @@ def _apply(batch: _Batch, ops: Sequence[Any]) -> None:
         try:
             _OPS[op.op](where, index, op, batch)
         except libsonare.SonareError as exc:
-            raise ToolError(library_message(where, exc, op.model_dump(exclude_none=True))) from exc
+            raise ToolError(
+                library_message(
+                    where,
+                    exc,
+                    op.model_dump(exclude_none=True),
+                    fix="Change this op; nothing was written.",
+                )
+            ) from exc
 
 
 async def _edit(args: EditArgs, ctx: ToolContext) -> ToolResult:

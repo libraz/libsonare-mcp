@@ -42,7 +42,7 @@ import numpy as np
 
 from . import audio_io, cache, paths
 from ._tempo_map import core_tempo, ppq_to_seconds_fn, seconds_to_ppq_fn
-from .errors import INTERNAL_FIX, ToolError, not_supported
+from .errors import INTERNAL_FIX, ToolError, library_message, not_supported
 from .project_midi import (
     DEFAULT_BAR,
     PROGRAM,
@@ -186,9 +186,12 @@ def load(tool: str, path: str | Path, *, full: bool = False) -> LoadedProject:
         result = libsonare.Project.from_json_with_diagnostics(resolved.read_bytes())
     except libsonare.SonareError as exc:
         raise ToolError(
-            f"{tool}: {resolved.name} is not a readable project file, or was written by a newer "
-            f"libsonare ({exc}). Pass a file made by project_create or project_edit, or update "
-            "libsonare."
+            library_message(
+                f"{tool}: {resolved.name} is not a readable project file, or was written by a "
+                "newer libsonare",
+                exc,
+                fix="Pass a file made by project_create or project_edit, or update libsonare.",
+            )
         ) from exc
     warnings = (result.diagnostics.strip(),) if result.diagnostics.strip() else ()
     loaded = LoadedProject(result.project, resolved, mtime_ns, warnings)
@@ -613,8 +616,12 @@ def _render(
         if exc.code is not libsonare.ErrorCode.INVALID_STATE:
             raise
         raise ToolError(
-            f"{tool}: the project could not be compiled for rendering ({_diagnostics(project)}). "
-            "Fix or remove the clips, tracks or sources the diagnostics name."
+            library_message(
+                f"{tool}: the project could not be compiled for rendering "
+                f"({_diagnostics(project)})",
+                exc,
+                fix="Fix or remove the clips, tracks or sources the diagnostics name.",
+            )
         ) from exc
     return np.asarray(audio)
 
@@ -691,7 +698,7 @@ def write_scene(tool: str, project: libsonare.Project, scene: Mapping[str, Any])
             warnings = [str(w) for w in mixer.scene_warnings()]
     except libsonare.SonareError as exc:
         raise ToolError(
-            f"{tool}: libsonare refused the mixer scene ({exc}). Fix the scene field it names."
+            library_message(f"{tool}: mixer scene", exc, fix="Fix the scene field it names.")
         ) from exc
     project.set_mixer_scene_json(text)
     return warnings

@@ -76,6 +76,22 @@ def test_invalid_parameter_code_reads_like_a_value_error() -> None:
     )
 
 
+def test_fix_replaces_the_code_advice() -> None:
+    exc = libsonare.SonareError(int(SonareCode.INVALID_STATE), "x")
+    text = library_message("t: op", exc, ARGS, fix="Change this op.")
+    assert text == "t: op: libsonare refused the call in its current state: [7] x. Change this op."
+
+
+def test_fix_on_a_refused_value_keeps_the_arguments() -> None:
+    exc = libsonare.SonareValueError("x")
+    assert library_message("t", exc, ARGS, fix="Change n.") == (
+        't: libsonare refused a value: x. Change n. Arguments: {"tempo_bpm":120,"n":2}.'
+    )
+    assert (
+        library_message("t", exc, fix="Change n.") == "t: libsonare refused a value: x. Change n."
+    )
+
+
 def test_conversions_are_listed_when_given() -> None:
     exc = libsonare.SonareValueError("bpm must be positive")
     conv = {"tempo_bpm": "bpm", "gain_db": "gain"}

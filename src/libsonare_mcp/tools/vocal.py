@@ -26,7 +26,7 @@ from ..core.audio_io import (
     AudioBuffer,
     AudioWriteArgs,
 )
-from ..core.errors import ToolError
+from ..core.errors import ToolError, library_message
 from ..core.pitch import note_name
 from ..core.response import round_or_none
 from ..core.schema import (
@@ -387,8 +387,11 @@ def _reference_targets(
         targets = libsonare.note_targets_from_smf(path.read_bytes(), track_index=track_index)
     except libsonare.SonareError as exc:
         raise ToolError(
-            f"{tool}: {label} track {track_index} of {path.name} cannot be read ({exc}). "
-            "Pass the track_index of the notes (midi_read lists the tracks)."
+            library_message(
+                f"{tool}: {label} track {track_index} of {path.name}",
+                exc,
+                fix="Pass the track_index of the notes (midi_read lists the tracks).",
+            )
         ) from exc
     if not targets:
         raise ToolError(

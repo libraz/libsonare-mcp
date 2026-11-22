@@ -545,7 +545,7 @@ def test_write_scene_stores_a_valid_document_and_refuses_a_bad_one() -> None:
     assert proj.write_scene(TOOL, p, scene) == []
     stored = json.loads(p.to_json_bytes())["scene"]
     assert [s["id"] for s in stored["strips"]] == ["lead"]
-    with pytest.raises(ToolError, match="libsonare refused the mixer scene"):
+    with pytest.raises(ToolError, match=r"mixer scene: .*Fix the scene field it names"):
         proj.write_scene(TOOL, p, {"version": 2, "strips": "nope"})
     assert [s["id"] for s in json.loads(p.to_json_bytes())["scene"]["strips"]] == ["lead"]
 

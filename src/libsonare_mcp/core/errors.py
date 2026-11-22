@@ -207,12 +207,16 @@ def _refused_value(
     exc: BaseException,
     args: Mapping[str, Any] | None,
     conversions: Mapping[str, str] | None,
+    fix: str | None,
 ) -> str:
-    text = (
-        f"{tool}: libsonare refused a value: {_sentence(str(exc))}. "
-        f"{_ARGUMENT_FIX}; if it names none of this tool's arguments, it was computed from: "
-        f"{_compact(args)}."
-    )
+    text = f"{tool}: libsonare refused a value: {_sentence(str(exc))}. "
+    if fix is None:
+        text += (
+            f"{_ARGUMENT_FIX}; if it names none of this tool's arguments, it was computed from: "
+            f"{_compact(args)}."
+        )
+    else:
+        text += f"{_sentence(fix)}." + (f" Arguments: {_compact(args)}." if args else "")
     if conversions:
         pairs = ", ".join(f"{ours}\u2192{core}" for ours, core in conversions.items())
         text += f"\nConverted arguments: {pairs}"
@@ -224,27 +228,31 @@ def library_message(
     exc: BaseException,
     args: Mapping[str, Any] | None = None,
     conversions: Mapping[str, str] | None = None,
+    fix: str | None = None,
 ) -> str:
     """Translate a libsonare or libcantus exception into the fix-it message format.
 
-    ``conversions`` maps this tool's arguments to the core keyword they are converted
-    into (for example ``tempo_bpm`` to ``bpm``); it is listed on argument errors.
+    ``tool`` opens the message: the tool name, or the tool and the part of the call that
+    failed. ``conversions`` maps this tool's arguments to the core keyword they are
+    converted into (for example ``tempo_bpm`` to ``bpm``); it is listed on argument errors.
+    ``fix`` replaces the advice chosen by error code, for a site that knows what the caller
+    can change.
     """
     if isinstance(exc, libsonare.SonareValueError) or (
         isinstance(exc, TypeError) and _from_libsonare_frame(exc)
     ):
-        return _refused_value(tool, exc, args, conversions)
+        return _refused_value(tool, exc, args, conversions, fix)
     if isinstance(exc, libsonare.SonareError):
         if exc.code is libsonare.ErrorCode.INVALID_PARAMETER:
-            return _refused_value(tool, exc, args, conversions)
-        what, fix = _SONARE_HINTS.get(exc.code, _SONARE_HINTS[libsonare.ErrorCode.UNKNOWN])
-        fix = fix() if callable(fix) else fix
-        return f"{tool}: {what}: {_sentence(str(exc))}. {fix}"
+            return _refused_value(tool, exc, args, conversions, fix)
+        what, advice = _SONARE_HINTS.get(exc.code, _SONARE_HINTS[libsonare.ErrorCode.UNKNOWN])
+        advice = advice() if callable(advice) else advice
+        return f"{tool}: {what}: {_sentence(str(exc))}. {fix or advice}"
     if isinstance(exc, libcantus.CantusError):
-        what, fix = _CANTUS_HINTS.get(exc.code, _CANTUS_HINTS[libcantus.ErrorCode.INTERNAL])
+        what, advice = _CANTUS_HINTS.get(exc.code, _CANTUS_HINTS[libcantus.ErrorCode.INTERNAL])
         at = getattr(exc, "at", None)
         where = f" at index {at}" if isinstance(at, int) else ""
-        return f"{tool}: {what}{where}: {_sentence(str(exc))}. {fix}"
+        return f"{tool}: {what}{where}: {_sentence(str(exc))}. {fix or advice}"
     return f"{tool}: internal error ({type(exc).__name__}: {_sentence(str(exc))}). {INTERNAL_FIX}"
 
 
