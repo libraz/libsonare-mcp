@@ -58,7 +58,7 @@ A tool returns at most one PNG, with its longest side at most 1400 pixels and at
 
 Library calls run on worker threads, `SONARE_MCP_MAX_CONCURRENCY` at a time (default 2); further calls wait for a free slot. When the client sends a progress token, long calls report progress.
 
-A cancelled call returns at once. Operations that support cancellation stop early; the others run to the end on their thread and the result is discarded, keeping their slot until then. `music_capabilities` reports how many cancelled threads are still running.
+A canceled call returns at once. Operations that support cancellation stop early; the others run to the end on their thread and the result is discarded, keeping their slot until then. `music_capabilities` reports how many canceled threads are still running.
 
 `theory_lookup` runs libcantus in a subprocess with a 30-second timeout. `audio_device` calls are bounded by `duration_sec`, at most 600 seconds.
 

@@ -1,6 +1,6 @@
 # Configuration
 
-The server has no configuration file. Its behaviour is set by environment variables, read when the value is needed. Set them in the client's server entry (`env` in the JSON configurations, `env` in the Codex TOML table) or in the environment the client is started from.
+The server has no configuration file. Its behavior is set by environment variables, read when the value is needed. Set them in the client's server entry (`env` in the JSON configurations, `env` in the Codex TOML table) or in the environment the client is started from.
 
 | Variable | Default | Effect |
 | --- | --- | --- |

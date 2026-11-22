@@ -53,7 +53,7 @@ Writing tools take the write arguments described in [Files and the output direct
 | Master to a LUFS target, a platform, a preset or a reference track | [`audio_master`](tools/audio_master.md) |
 | Remove noise, clicks, crackle, hum, clipping, reverb | [`audio_repair`](tools/audio_repair.md) |
 | Harmonic/percussive split or NMF components | [`audio_separate`](tools/audio_separate.md) |
-| Auto-tune, tune a vocal to a MIDI melody, change a voice | [`audio_vocal`](tools/audio_vocal.md) |
+| Pitch correction, tune a vocal to a MIDI melody, change a voice | [`audio_vocal`](tools/audio_vocal.md) |
 | Turn pitched audio into a MIDI file | [`audio_transcribe`](tools/audio_transcribe.md) |
 | Let the person listen | [`audio_play`](tools/audio_play.md) |
 | List devices, record from an input, capture MIDI, or process live for a set time | [`audio_device`](tools/audio_device.md) |

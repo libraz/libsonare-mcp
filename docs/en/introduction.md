@@ -9,6 +9,8 @@ The 34 tools are cut by task rather than by library function. `audio_edit` conve
 
 The server is alpha software on the 0.x line: tool names, arguments and the project file format may change between 0.x releases.
 
+To install the server and make a first call, see [Getting started](getting-started.md); common questions and the known limits are in [Questions and limitations](faq.md).
+
 ## The model
 
 **Files in, new files out.** Tools take file paths and write new files. A path is the identifier that moves from one tool to the next, so a chain such as `audio_diagnose` → `audio_repair` → `audio_master` → `audio_loudness` passes paths along. Decoded audio and analysis results are cached by file identity, so a second tool on the same file does not decode it again. An existing file is never replaced unless the call says `overwrite: true`; the rules are in [Files and the output directory](files-and-output.md).
@@ -23,7 +25,7 @@ The server is alpha software on the 0.x line: tool names, arguments and the proj
 
 1. The client calls a tool with JSON arguments.
 2. The server validates them against the tool's schema. Unknown keys, wrong types and out-of-range values are refused, never coerced or clamped, and an unknown name comes back with the closest valid names.
-3. The library work runs on worker threads, at most two at a time by default. Long calls report progress and can be cancelled.
+3. The library work runs on worker threads, at most two at a time by default. Long calls report progress and can be canceled.
 4. The result is one JSON text block, plus one PNG for the tools that draw. The JSON is kept inside a size budget; long lists are cut with a cursor to continue from ([Limits and response size](limits-and-budget.md)).
 5. Every failure, including an unexpected one, comes back as a tool error whose message names what was wrong and how to fix the call. No failure surfaces as a protocol error.
 

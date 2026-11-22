@@ -52,8 +52,8 @@
 | EQ、コンプレッサー、リバーブ、ディレイなどカタログの processor | [`audio_process`](../en/tools/audio_process.md) |
 | LUFS 目標、配信先、プリセット、リファレンス曲に合わせたマスタリング | [`audio_master`](../en/tools/audio_master.md) |
 | ノイズ、クリック、クラックル、ハム、クリップ、残響の除去 | [`audio_repair`](../en/tools/audio_repair.md) |
-| 調波・打撃の分離、NMF 成分 | [`audio_separate`](../en/tools/audio_separate.md) |
-| オートチューン、MIDI のメロディへの補正、声質の変更 | [`audio_vocal`](../en/tools/audio_vocal.md) |
+| 倍音・打撃の分離、NMF 成分 | [`audio_separate`](../en/tools/audio_separate.md) |
+| ピッチ補正、MIDI のメロディへの補正、声質の変更 | [`audio_vocal`](../en/tools/audio_vocal.md) |
 | 音程のある音声を MIDI ファイルにする | [`audio_transcribe`](../en/tools/audio_transcribe.md) |
 | 人に聴いてもらう | [`audio_play`](../en/tools/audio_play.md) |
 | 機器の一覧、入力からの録音、MIDI の取り込み、指定秒数のライブ処理 | [`audio_device`](../en/tools/audio_device.md) |
