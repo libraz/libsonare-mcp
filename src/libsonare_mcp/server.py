@@ -29,7 +29,7 @@ from .core.errors import (
     is_library_error,
     library_message,
     schema_property_names,
-    unknown_name_message,
+    unknown_name_sentence,
     validation_message,
 )
 from .core.schema import ToolContext, ToolDef
@@ -314,7 +314,7 @@ def build_server(
     async def on_call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
         tool = by_name.get(params.name)
         if tool is None:
-            return _error(unknown_name_message("tool", params.name, by_name) + ".")
+            return _error(unknown_name_sentence("tool", params.name, by_name))
 
         async def progress(value: float, total: float | None, message: str | None) -> None:
             await ctx.session.report_progress(value, total, message)

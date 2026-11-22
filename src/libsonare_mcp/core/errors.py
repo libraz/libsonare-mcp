@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import re
 import shutil
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
@@ -23,19 +24,49 @@ class ToolError(Exception):
     """A failure whose message already says what is wrong and how to fix it."""
 
 
+# A name's words: split at '_', '.', '-' and lowerCamel humps.
+_WORD_BREAK = re.compile(r"[_.\-]|(?<=[a-z0-9])(?=[A-Z])")
+# Beyond this many names sharing the first word, the family is too broad to list.
+MAX_RELATED = 16
+
+
 def suggest(name: str, candidates: Iterable[str], n: int = 3) -> list[str]:
     """Return up to ``n`` candidate names close to ``name``."""
     return difflib.get_close_matches(name, sorted(set(candidates)), n=n, cutoff=0.5)
 
 
+def _first_word(name: str) -> str:
+    return _WORD_BREAK.split(name, maxsplit=1)[0].lower()
+
+
 def unknown_name_message(kind: str, name: str, candidates: Iterable[str]) -> str:
-    """Message for an unknown key or identifier, with the closest valid names."""
+    """Message for an unknown key or identifier, with the closest valid names.
+
+    Names that start with the same word follow the close matches, since spelling alone
+    misses a synonym (``chord_notes`` is ``chord_pitch_classes``).
+    """
     pool = sorted(set(candidates))
     close = suggest(name, pool)
+    head = _first_word(name)
+    related = [c for c in pool if c not in close and len(head) >= 3 and _first_word(c) == head]
+    if len(related) > MAX_RELATED:
+        related = []
+    text = f"unknown {kind} '{name}'"
     if close:
-        return f"unknown {kind} '{name}'; did you mean {', '.join(repr(c) for c in close)}?"
-    shown = ", ".join(pool[:20]) + (", ..." if len(pool) > 20 else "")
-    return f"unknown {kind} '{name}'; valid names: {shown}"
+        text += f"; did you mean {', '.join(repr(c) for c in close)}?"
+    if related:
+        lead = " Other names" if close else "; names"
+        text += f"{lead} starting with '{head}': {', '.join(repr(c) for c in related)}"
+    if not close and not related:
+        shown = ", ".join(pool[:20]) + (f" and {len(pool) - 20} more" if len(pool) > 20 else "")
+        text += f"; valid names: {shown}"
+    return text
+
+
+def unknown_name_sentence(kind: str, name: str, candidates: Iterable[str]) -> str:
+    """``unknown_name_message`` as a finished sentence."""
+    text = unknown_name_message(kind, name, candidates)
+    return text if text.endswith("?") else text + "."
 
 
 def schema_property_names(schema: Mapping[str, Any]) -> set[str]:

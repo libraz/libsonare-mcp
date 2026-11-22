@@ -24,7 +24,7 @@ from pydantic import Field, model_validator
 
 from ..core import audio_io, jobs, metering, paths, render
 from ..core.catalog import cantus
-from ..core.errors import ToolError, unknown_name_message
+from ..core.errors import ToolError, unknown_name_sentence
 from ..core.metering import METER_HOP_SEC, MOMENTARY_WINDOW_SEC, SHORT_TERM_WINDOW_SEC
 from ..core.project import (
     PROJECT_SUFFIX,
@@ -888,8 +888,8 @@ def _pick(score: _Score, ref: int | str | None) -> list[_Track]:
     if not hits:
         raise ToolError(
             f"{MIDI_VISUALIZE}: "
-            + unknown_name_message("track", ref, [t.name for t in score.tracks])
-            + ". Pass a name from the file or a track id."
+            + unknown_name_sentence("track", ref, [t.name for t in score.tracks])
+            + " Pass a name from the file or a track id."
         )
     if len(hits) > 1:
         ids = ", ".join(str(t.id) for t in hits)

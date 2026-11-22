@@ -11,6 +11,7 @@ import pytest
 import soundfile as sf
 from mcp import types
 
+from libsonare_mcp.core.errors import unknown_name_sentence
 from libsonare_mcp.core.schema import ToolContext
 from libsonare_mcp.server import TOOL_ORDER, build_server, collect_tools, run_tool
 
@@ -375,6 +376,12 @@ CASES: list[tuple[str, str, Args, tuple[str, ...]]] = [
         ("unknown op 'nope'", "valid names"),
     ),
     (
+        "unknown-theory-op-synonym",
+        "theory_lookup",
+        lambda f, t: {"op": "chord_notes", "args": {}},
+        ("unknown op 'chord_notes'", "starting with 'chord'", "'chord_pitch_classes'"),
+    ),
+    (
         "unknown-device-op",
         "audio_device",
         lambda f, t: {"op": "bogus"},
@@ -406,7 +413,14 @@ def test_every_case_names_a_registered_tool() -> None:
 async def test_unknown_tool_lists_valid_names(call_tool, server) -> None:
     _, result = await call_tool("audio_nfo", {}, server=server)
     assert result.is_error is True
-    assert "audio_info" in _text(result)
+    text = _text(result)
+    assert "did you mean 'audio_info'" in text
+    assert "?." not in text and ".." not in text
+
+
+def test_unknown_name_with_no_close_match_counts_the_rest() -> None:
+    text = unknown_name_sentence("op", "zzzz", [f"name{i:02d}" for i in range(30)])
+    assert text.endswith("name19 and 10 more.")
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])

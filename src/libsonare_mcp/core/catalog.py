@@ -16,14 +16,14 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from types import ModuleType
 from typing import Any, Literal, TypedDict, cast, get_args
 
 import libsonare
 from pydantic import Field
 
-from .errors import ToolError, unknown_name_message
+from .errors import ToolError, unknown_name_sentence
 from .schema import StrictModel
 
 CatalogKind = Literal[
@@ -71,12 +71,6 @@ PLAYABILITY_PROFILES: dict[str, str] = {
     "guitarDropD": "GUITAR_DROP_D",
     "drums": "DRUM_KIT",
 }
-
-
-def _unknown(kind: str, name: str, valid: Iterable[str]) -> str:
-    """``unknown_name_message`` as a finished sentence."""
-    text = unknown_name_message(kind, name, valid)
-    return text if text.endswith("?") else text + "."
 
 
 # --- library access -----------------------------------------------------------------------
@@ -154,7 +148,8 @@ def require_name(subject: str, kind: str, name: str, valid: Sequence[str]) -> st
     if name in valid:
         return name
     raise ToolError(
-        f"{subject}: {_unknown(kind, name, valid)} List the valid names with music_catalog."
+        f"{subject}: {unknown_name_sentence(kind, name, valid)} "
+        "List the valid names with music_catalog."
     )
 
 
@@ -234,7 +229,8 @@ def _check_param(
         by_name = {c["name"]: c["value"] for c in choices}
         if isinstance(value, str):
             if value not in by_name:
-                raise ToolError(f"{where}: {_unknown(f'{name} choice', value, by_name)}")
+                unknown = unknown_name_sentence(f"{name} choice", value, by_name)
+                raise ToolError(f"{where}: {unknown}")
             return int(by_name[value])
         if isinstance(value, int) and not isinstance(value, bool) and value in by_name.values():
             return int(value)
@@ -324,7 +320,7 @@ def validate_chain(
         info = processors.get(step.processor)
         if info is None:
             raise ToolError(
-                f"{where}: {_unknown('processor', step.processor, processors)} "
+                f"{where}: {unknown_name_sentence('processor', step.processor, processors)} "
                 "List processors with music_catalog kind 'processors'."
             )
         if info["kind"] == "pair":
@@ -352,7 +348,7 @@ def validate_chain(
             if key not in descs:
                 what = f"parameter of {step.processor}"
                 raise ToolError(
-                    f"{where}: {_unknown(what, key, descs)} "
+                    f"{where}: {unknown_name_sentence(what, key, descs)} "
                     f"List them with music_catalog kind 'processor' id '{step.processor}'."
                 )
             params[key] = _check_param(
@@ -580,7 +576,8 @@ def list_entries(kind: str) -> list[dict[str, Any]]:
     """Every summary entry of a catalog kind (``processor`` lists like ``processors``)."""
     lister = _LISTERS.get("processors" if kind == "processor" else kind)
     if lister is None:
-        raise ToolError(f"music_catalog: {_unknown('catalog kind', kind, CATALOG_KINDS)}")
+        unknown = unknown_name_sentence("catalog kind", kind, CATALOG_KINDS)
+        raise ToolError(f"music_catalog: {unknown}")
     return lister()
 
 
@@ -622,7 +619,7 @@ def lookup(tool: str, kind: str, ident: str) -> dict[str, Any]:
         if ident in by_name:
             return _detail(kind, by_name[ident])
         raise ToolError(
-            f"{tool}: {_unknown(f'{kind} id', ident, by_id)} "
+            f"{tool}: {unknown_name_sentence(f'{kind} id', ident, by_id)} "
             f"Call music_catalog with kind '{kind}' and no id to list them."
         )
     return _detail(kind, by_id[ident])
