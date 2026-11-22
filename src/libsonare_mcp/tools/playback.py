@@ -29,7 +29,7 @@ from pydantic import Field, model_validator
 
 from ..core import audio_io, jobs, paths
 from ..core.audio_io import DEFAULT_SAMPLE_RATE
-from ..core.catalog import ChainStep
+from ..core.catalog import ChainStep, VoiceChangerChoice, check_voice_changer
 from ..core.errors import ToolError, not_supported
 from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange
@@ -269,6 +269,16 @@ async def _handle(args: PlayArgs, ctx: ToolContext) -> ToolResult:
     return await _play(args, ctx)
 
 
+class LiveVoiceChange(VoiceChangerChoice):
+    """The voice changer of op 'liveThrough'."""
+
+    @model_validator(mode="after")
+    def _one(self) -> LiveVoiceChange:
+        if (self.preset is None) == (self.config is None):
+            raise ValueError("voice_change needs exactly one of 'preset' and 'config'")
+        return self
+
+
 class DeviceArgs(audio_io.AudioWriteArgs, DetailArgs):
     """Arguments of audio_device."""
 
@@ -307,11 +317,12 @@ class DeviceArgs(audio_io.AudioWriteArgs, DetailArgs):
         default=None,
         min_length=1,
         description="For liveThrough: insert chain applied to the input, same steps as "
-        "audio_process. Give this or voice_changer.",
+        "audio_process. Give this or voice_change.",
     )
-    voice_changer: dict[str, Any] | None = Field(
+    voice_change: LiveVoiceChange | None = Field(
         default=None,
-        description="For liveThrough: voice changer config object. Give this or chain.",
+        description="For liveThrough: the voice changer to run, a preset or a whole document "
+        "as in audio_vocal's voice_change. Give this or chain.",
     )
 
     @model_validator(mode="after")
@@ -327,7 +338,7 @@ class DeviceArgs(audio_io.AudioWriteArgs, DetailArgs):
                 "input_device_index",
                 "output_device_index",
                 "chain",
-                "voice_changer",
+                "voice_change",
                 *DEVICE_WRITE_FIELDS,
             },
         }
@@ -337,10 +348,8 @@ class DeviceArgs(audio_io.AudioWriteArgs, DetailArgs):
         if op != "listDevices" and self.duration_sec is None:
             raise ValueError(f"op '{op}' needs 'duration_sec' (at most {MAX_DEVICE_SECONDS:g})")
         if op == "liveThrough":
-            if (self.chain is None) == (self.voice_changer is None):
-                raise ValueError(
-                    "op 'liveThrough' needs exactly one of 'chain' and 'voice_changer'"
-                )
+            if (self.chain is None) == (self.voice_change is None):
+                raise ValueError("op 'liveThrough' needs exactly one of 'chain' and 'voice_change'")
             loose = sorted(given & set(DEVICE_WRITE_FIELDS) - {"output", "sample_rate"})
             if self.output is None and loose:
                 raise ValueError(f"{', '.join(loose)} need 'output' (the file to also write)")
@@ -406,6 +415,8 @@ def _check_output(args: DeviceArgs) -> dict[str, Any] | None:
 async def _device(args: DeviceArgs, ctx: ToolContext) -> ToolResult:
     ctx.stem = "capture"
     plan = _check_output(args)
+    if args.voice_change is not None:
+        check_voice_changer(DEVICE_TOOL, args.voice_change)
     if args.dry_run:
         return ToolResult(
             {
@@ -470,7 +481,7 @@ def tools() -> list[ToolDef]:
                 "there is no start or stop. listDevices lists audio inputs, audio outputs and "
                 "MIDI inputs. record writes an audio input to a new file; captureMidi writes "
                 "a MIDI input to a new .mid; liveThrough sends an input through a chain or a "
-                "voice_changer config to an output, optionally also writing a file. Results "
+                "voice changer to an output, optionally also writing a file. Results "
                 "name the device used (explicit or default) and give a level summary. Use it "
                 "when the user asks to record, capture a keyboard or hear live processing. "
                 "Not for playing a file (audio_play) or offline processing (audio_process). "

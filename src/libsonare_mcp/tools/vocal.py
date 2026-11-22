@@ -11,7 +11,6 @@ per stage.
 from __future__ import annotations
 
 import dataclasses
-import json
 import re
 from collections.abc import Sequence
 from typing import Any, Literal, cast
@@ -153,25 +152,9 @@ class TuneToMidiOptions(StrictModel):
     )
 
 
-class VoiceChangeOptions(StrictModel):
+class VoiceChangeOptions(catalog.VoiceChangerChoice):
     """Options of mode 'voiceChange'."""
 
-    preset: str | None = Field(
-        default=None,
-        description=(
-            "A voice changer preset name (music_catalog kind 'voicePresets'). Excludes "
-            "config, pitch_semitones and formant_factor."
-        ),
-    )
-    config: dict[str, Any] | None = Field(
-        default=None,
-        description=(
-            "A whole voice changer document: retune, formant, eq, gate, compressor, de-esser, "
-            "reverb, harmony, vocoder, character and pitch correction. Start from a preset's "
-            "'document' (music_catalog kind 'voicePresets' with an id) and change fields. "
-            "Excludes preset, pitch_semitones and formant_factor."
-        ),
-    )
     midi: str | None = Field(
         default=None,
         description=(
@@ -186,7 +169,10 @@ class VoiceChangeOptions(StrictModel):
         default=None,
         ge=-MAX_SHIFT_SEMITONES,
         le=MAX_SHIFT_SEMITONES,
-        description=f"Pitch shift in semitones, +-{MAX_SHIFT_SEMITONES:g} (default 0).",
+        description=(
+            f"Pitch shift in semitones, +-{MAX_SHIFT_SEMITONES:g} (default 0). Excludes preset "
+            "and config."
+        ),
     )
     formant_factor: float | None = Field(
         default=None,
@@ -194,7 +180,8 @@ class VoiceChangeOptions(StrictModel):
         le=FORMANT_RANGE[1],
         description=(
             f"Formant warp {FORMANT_RANGE[0]}-{FORMANT_RANGE[1]} applied after the pitch "
-            "shift, relative to it (1 = formants follow the pitch; default 1)."
+            "shift, relative to it (1 = formants follow the pitch; default 1). Excludes preset "
+            "and config."
         ),
     )
 
@@ -586,15 +573,6 @@ def _retune_to(data: np.ndarray, sr: int, before: Any, opts: AutoTuneOptions) ->
     )
 
 
-def _check_voice_config(config: dict[str, Any]) -> None:
-    verdict = libsonare.validate_realtime_voice_changer_preset_json(json.dumps(config))
-    if not verdict["ok"]:
-        raise ToolError(
-            f"{VOCAL}: voice_change.config is not a voice changer document: {verdict['error']}. "
-            "Start from a preset's document (music_catalog kind 'voicePresets' with an id)."
-        )
-
-
 def _voice_change_with_notes(
     data: np.ndarray, sr: int, config: Any, targets: Sequence[libsonare.NoteTarget]
 ) -> np.ndarray:
@@ -723,8 +701,8 @@ async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
     ctx.stem = stem
     audio_io.require_channels(VOCAL, buffer)
     audio_io.check_heavy(VOCAL, buffer)
-    if args.mode == "voiceChange" and (opts := args.voice_change) and opts.preset is not None:
-        catalog.require_name(VOCAL, "voice preset", opts.preset, catalog.voice_preset_names())
+    if args.mode == "voiceChange" and (opts := args.voice_change):
+        catalog.check_voice_changer(VOCAL, opts)
     targets: list[libsonare.NoteTarget] = []
     if args.mode == "tuneToMidi":
         opts_t = cast(TuneToMidiOptions, args.tune_to_midi)
@@ -737,19 +715,16 @@ async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
             audio_io.window_offset(buffer),
             ctx=ctx,
         )
-    if args.mode == "voiceChange" and (opts := args.voice_change):
-        if opts.config is not None:
-            _check_voice_config(opts.config)
-        if opts.midi is not None:
-            targets = await jobs.run_blocking(
-                _reference_targets,
-                VOCAL,
-                "midi",
-                opts.midi,
-                opts.track_index,
-                audio_io.window_offset(buffer),
-                ctx=ctx,
-            )
+    if args.mode == "voiceChange" and (opts := args.voice_change) and opts.midi is not None:
+        targets = await jobs.run_blocking(
+            _reference_targets,
+            VOCAL,
+            "midi",
+            opts.midi,
+            opts.track_index,
+            audio_io.window_offset(buffer),
+            ctx=ctx,
+        )
     audio_io.mono_warning(VOCAL, buffer, warnings)
     if args.dry_run:
         shape_only = buffer.channels[:1]

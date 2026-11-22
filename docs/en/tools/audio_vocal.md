@@ -56,12 +56,12 @@ Options of mode 'voiceChange'.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `preset` | string | optional | A voice changer preset name (music_catalog kind 'voicePresets'). Excludes config, pitch_semitones and formant_factor. |
-| `config` | object | optional | A whole voice changer document: retune, formant, eq, gate, compressor, de-esser, reverb, harmony, vocoder, character and pitch correction. Start from a preset's 'document' (music_catalog kind 'voicePresets' with an id) and change fields. Excludes preset, pitch_semitones and formant_factor. |
+| `preset` | string | optional | A voice changer preset name (music_catalog kind 'voicePresets'). Excludes config. |
+| `config` | object | optional | A whole voice changer document: retune, formant, eq, gate, compressor, de-esser, reverb, harmony, vocoder, character and pitch correction. Start from a preset's 'document' (music_catalog kind 'voicePresets' with an id) and change fields. Excludes preset. |
 | `midi` | string | optional | A .mid/.midi file whose notes play the voice changer (harmony voices, vocoder carrier), on the audio file's own timeline. Needs preset or config. |
 | `track_index` | integer (≥ 0) | `0` | 0-based track of 'midi' that carries the notes (default 0). |
-| `pitch_semitones` | number (≥ -24.0, ≤ 24.0) | optional | Pitch shift in semitones, +-24 (default 0). |
-| `formant_factor` | number (≥ 0.55, ≤ 1.65) | optional | Formant warp 0.55-1.65 applied after the pitch shift, relative to it (1 = formants follow the pitch; default 1). |
+| `pitch_semitones` | number (≥ -24.0, ≤ 24.0) | optional | Pitch shift in semitones, +-24 (default 0). Excludes preset and config. |
+| `formant_factor` | number (≥ 0.55, ≤ 1.65) | optional | Formant warp 0.55-1.65 applied after the pitch shift, relative to it (1 = formants follow the pitch; default 1). Excludes preset and config. |
 
 ### EditNotesOptions
 

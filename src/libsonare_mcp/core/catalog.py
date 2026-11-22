@@ -189,6 +189,39 @@ class ChainStep(StrictModel):
     )
 
 
+class VoiceChangerChoice(StrictModel):
+    """A voice changer chosen by preset name or given as a whole document."""
+
+    preset: str | None = Field(
+        default=None,
+        description="A voice changer preset name (music_catalog kind 'voicePresets'). Excludes "
+        "config.",
+    )
+    config: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "A whole voice changer document: retune, formant, eq, gate, compressor, de-esser, "
+            "reverb, harmony, vocoder, character and pitch correction. Start from a preset's "
+            "'document' (music_catalog kind 'voicePresets' with an id) and change fields. "
+            "Excludes preset."
+        ),
+    )
+
+
+def check_voice_changer(tool: str, choice: VoiceChangerChoice) -> None:
+    """Refuse an unknown preset name or a config that is not a voice changer document."""
+    if choice.preset is not None:
+        require_name(tool, "voice preset", choice.preset, voice_preset_names())
+    if choice.config is not None:
+        verdict = libsonare.validate_realtime_voice_changer_preset_json(json.dumps(choice.config))
+        if not verdict["ok"]:
+            raise ToolError(
+                f"{tool}: voice_change.config is not a voice changer document: "
+                f"{verdict['error']}. Start from a preset's document (music_catalog kind "
+                "'voicePresets' with an id)."
+            )
+
+
 class ChainEntry(TypedDict):
     """A validated chain step, ready for ``mastering_apply_processor(_stereo)``."""
 

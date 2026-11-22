@@ -273,7 +273,7 @@ async def _refused(call_tool, arguments: dict[str, Any]) -> str:
         ({"op": "record", "duration_sec": 2}, "AudioInputStream"),
         ({"op": "captureMidi", "duration_sec": 2}, "LiveSession.midi_inputs"),
         (
-            {"op": "liveThrough", "duration_sec": 2, "voice_changer": {"pitch": 3}},
+            {"op": "liveThrough", "duration_sec": 2, "voice_change": {"preset": "brightIdol"}},
             "AudioInputStream",
         ),
     ],
@@ -334,17 +334,39 @@ async def test_record_rejects_live_through_fields(call_tool, no_backend) -> None
 
 @pytest.mark.parametrize(
     "extra",
-    [{}, {"chain": [{"processor": "eq.parametric"}], "voice_changer": {}}],
+    [{}, {"chain": [{"processor": "eq.parametric"}], "voice_change": {"preset": "brightIdol"}}],
 )
 async def test_live_through_needs_exactly_one_processing(call_tool, no_backend, extra) -> None:
     text = await _refused(call_tool, {"op": "liveThrough", "duration_sec": 1, **extra})
-    assert "exactly one of 'chain' and 'voice_changer'" in text
+    assert "exactly one of 'chain' and 'voice_change'" in text
+
+
+@pytest.mark.parametrize(
+    ("voice_change", "expected"),
+    [
+        ({}, "exactly one of 'preset' and 'config'"),
+        ({"preset": "brightIdol", "config": {}}, "exactly one of 'preset' and 'config'"),
+        ({"preset": "nope"}, "unknown voice preset 'nope'"),
+    ],
+)
+async def test_live_through_voice_change_is_checked_before_the_backend(
+    call_tool, no_backend, voice_change, expected
+) -> None:
+    text = await _refused(
+        call_tool, {"op": "liveThrough", "duration_sec": 1, "voice_change": voice_change}
+    )
+    assert expected in text and "needs libsonare" not in text
 
 
 async def test_live_through_write_options_need_an_output(call_tool, no_backend) -> None:
     text = await _refused(
         call_tool,
-        {"op": "liveThrough", "duration_sec": 1, "voice_changer": {}, "format": "flac"},
+        {
+            "op": "liveThrough",
+            "duration_sec": 1,
+            "voice_change": {"preset": "brightIdol"},
+            "format": "flac",
+        },
     )
     assert "need 'output'" in text
 

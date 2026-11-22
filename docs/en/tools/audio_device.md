@@ -6,7 +6,7 @@
 
 Acts outside the filesystem: it uses the audio hardware of this machine. Annotations: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: false`, `openWorldHint: true`.
 
-Works with the audio and MIDI hardware of the machine running this server. Every call is bounded: record, captureMidi and liveThrough need duration_sec (at most 600 seconds) and return when it has passed; there is no start or stop. listDevices lists audio inputs, audio outputs and MIDI inputs. record writes an audio input to a new file; captureMidi writes a MIDI input to a new .mid; liveThrough sends an input through a chain or a voice_changer config to an output, optionally also writing a file. Results name the device used (explicit or default) and give a level summary. Use it when the user asks to record, capture a keyboard or hear live processing. Not for playing a file (audio_play) or offline processing (audio_process). Refused with an explanation while libsonare has no device backend; dry_run shows the planned file without touching a device. Example: {"op": "record", "duration_sec": 10}.
+Works with the audio and MIDI hardware of the machine running this server. Every call is bounded: record, captureMidi and liveThrough need duration_sec (at most 600 seconds) and return when it has passed; there is no start or stop. listDevices lists audio inputs, audio outputs and MIDI inputs. record writes an audio input to a new file; captureMidi writes a MIDI input to a new .mid; liveThrough sends an input through a chain or a voice changer to an output, optionally also writing a file. Results name the device used (explicit or default) and give a level summary. Use it when the user asks to record, capture a keyboard or hear live processing. Not for playing a file (audio_play) or offline processing (audio_process). Refused with an explanation while libsonare has no device backend; dry_run shows the planned file without touching a device. Example: {"op": "record", "duration_sec": 10}.
 
 ## Parameters
 
@@ -25,8 +25,8 @@ Works with the audio and MIDI hardware of the machine running this server. Every
 | `input_device_index` | integer (≥ 0) | optional | For record and liveThrough: audio input device index from listDevices. Omit for the system default input. |
 | `output_device_index` | integer (≥ 0) | optional | For liveThrough: audio output device index from listDevices. Omit for the system default output. |
 | `midi_input_index` | integer (≥ 0) | optional | For captureMidi: MIDI input index from listDevices. Omit for the first MIDI input. |
-| `chain` | array of [ChainStep](#chainstep) (≥ 1 items) | optional | For liveThrough: insert chain applied to the input, same steps as audio_process. Give this or voice_changer. |
-| `voice_changer` | object | optional | For liveThrough: voice changer config object. Give this or chain. |
+| `chain` | array of [ChainStep](#chainstep) (≥ 1 items) | optional | For liveThrough: insert chain applied to the input, same steps as audio_process. Give this or voice_change. |
+| `voice_change` | [LiveVoiceChange](#livevoicechange) | optional | For liveThrough: the voice changer to run, a preset or a whole document as in audio_vocal's voice_change. Give this or chain. |
 
 ### ChainStep
 
@@ -36,3 +36,12 @@ One processor in a chain.
 | --- | --- | --- | --- |
 | `processor` | string | required | Processor id from music_catalog kind 'processors', e.g. 'eq.parametric'. |
 | `params` | object of boolean or integer or number or string | optional | Parameter values by name (music_catalog kind 'processor' with this id lists them by form). Enum parameters take a choice name or its number; omitted ones keep their defaults. |
+
+### LiveVoiceChange
+
+The voice changer of op 'liveThrough'.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `preset` | string | optional | A voice changer preset name (music_catalog kind 'voicePresets'). Excludes config. |
+| `config` | object | optional | A whole voice changer document: retune, formant, eq, gate, compressor, de-esser, reverb, harmony, vocoder, character and pitch correction. Start from a preset's 'document' (music_catalog kind 'voicePresets' with an id) and change fields. Excludes preset. |
