@@ -375,6 +375,13 @@ def test_summary_names_each_missing_reader(fx, entry: str) -> None:
         pytest.skip(f"libsonare provides {entry}")
     warnings = proj.summary(proj.load(TOOL, fx.project_song).project)["warnings"]
     assert any(entry in w and "does not provide" in w for w in warnings), warnings
+    assert sum("does not provide" in w for w in warnings) == 1, warnings
+
+
+def test_missing_entries_collapse_into_one_warning() -> None:
+    assert proj.missing_entries_warning([]) == []
+    (warning,) = proj.missing_entries_warning([("clip fades", "A.b"), ("mixer scene", "C.d")])
+    assert warning.endswith("clip fades (needs A.b), mixer scene (needs C.d)")
 
 
 # --- refusals for entries this libsonare lacks -------------------------------------------

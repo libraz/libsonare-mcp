@@ -262,15 +262,14 @@ _ANNOTATION_READERS: tuple[tuple[Component, str, str], ...] = (
 def _from_project(tool: str, path: Path, wanted: tuple[Component, ...]) -> Leadsheet:
     loaded = project.load(tool, path)
     out = _maps(loaded.project, wanted)
-    warnings = list(loaded.warnings)
+    missing: list[tuple[str, str]] = []
     for component, name, entry in _ANNOTATION_READERS:
         if component not in wanted:
             continue
         reader = getattr(loaded.project, entry, None)
         if reader is None:
-            warnings.append(
-                project.missing_entry_warning(f"{component} annotations", f"Project.{entry}")
-            )
+            missing.append((f"{component} annotations", f"Project.{entry}"))
         else:
             out[name] = tuple(project.as_record(r) for r in reader())
-    return Leadsheet("project", path, warnings=tuple(warnings), **out)
+    warnings = (*loaded.warnings, *project.missing_entries_warning(missing))
+    return Leadsheet("project", path, warnings=warnings, **out)

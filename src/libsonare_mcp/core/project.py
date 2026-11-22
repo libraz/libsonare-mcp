@@ -18,7 +18,7 @@ its sha256, never stored. Public API:
   ``require_bounce_keyword`` refuses an option this libsonare's ``Project.bounce`` lacks.
 - ``sample_bank``, ``set_clip_source``, ``ppq_to_seconds_fn``, ``seconds_to_ppq_fn``.
 - ``write_scene``, ``read_scene``, ``suggest_mix``: the mixer scene document.
-- ``summary``, ``file_sha256``, ``missing_entry_warning``, ``as_record``.
+- ``summary``, ``file_sha256``, ``missing_entries_warning``, ``as_record``.
 
 Features whose libsonare entry this libsonare lacks raise ``errors.not_supported`` naming
 the entry; nothing is approximated. Tempo segments use ``start_ppq``, ``tempo_bpm`` and an
@@ -116,9 +116,12 @@ def file_sha256(path: Path) -> str:
     )
 
 
-def missing_entry_warning(what: str, entry: str) -> str:
-    """The warning for a part omitted because this libsonare lacks ``entry``."""
-    return f"{what} omitted: needs libsonare {entry}, which this libsonare does not provide"
+def missing_entries_warning(missing: Sequence[tuple[str, str]]) -> list[str]:
+    """One warning naming every ``(part, libsonare entry)`` omitted for a missing entry."""
+    if not missing:
+        return []
+    parts = ", ".join(f"{what} (needs {entry})" for what, entry in missing)
+    return [f"omitted because this libsonare does not provide their reader: {parts}"]
 
 
 def _has_field(record: type, name: str) -> bool:
@@ -782,7 +785,7 @@ def summary(project: libsonare.Project) -> dict[str, Any]:
     Positions are ``*_ppq`` with ``*_sec`` twins on the tempo map. Parts that need a reader
     this libsonare lacks are omitted and named in ``warnings``.
     """
-    warnings: list[str] = []
+    missing: list[tuple[str, str]] = []
     sec = ppq_to_seconds_fn(project)
     clips = project.clips()
     midi_clips: dict[int, list[int]] = {}
@@ -791,13 +794,13 @@ def summary(project: libsonare.Project) -> dict[str, Any]:
             midi_clips.setdefault(clip.track_id, []).append(clip.id)
     read_events = getattr(project, "midi_events", None)
     if read_events is None and midi_clips:
-        warnings.append(missing_entry_warning("instrument program", "Project.midi_events"))
+        missing.append(("instrument program", "Project.midi_events"))
     has_route = _has_field(libsonare.ProjectTrack, "channel_strip_ref")
     if not has_route:
-        warnings.append(missing_entry_warning("track route", "ProjectTrack.channel_strip_ref"))
+        missing.append(("track route", "ProjectTrack.channel_strip_ref"))
     has_fade = _has_field(libsonare.ProjectClip, "fade_in_length_ppq")
     if not has_fade:
-        warnings.append(missing_entry_warning("clip fades", "ProjectClip.fade_in_length_ppq"))
+        missing.append(("clip fades", "ProjectClip.fade_in_length_ppq"))
 
     tracks: list[dict[str, Any]] = []
     for track in project.tracks():
@@ -906,13 +909,13 @@ def summary(project: libsonare.Project) -> dict[str, Any]:
     for key, entry, what in readers:
         reader = getattr(project, entry, None)
         if reader is None:
-            warnings.append(missing_entry_warning(what, f"Project.{entry}"))
+            missing.append((what, f"Project.{entry}"))
         else:
             out[key] = [as_record(r) for r in reader()]
     scene = getattr(project, "mixer_scene", None)
     if scene is None:
-        warnings.append(missing_entry_warning("mixer scene", "Project.mixer_scene"))
+        missing.append(("mixer scene", "Project.mixer_scene"))
     else:
         out["scene"] = scene()
-    out["warnings"] = warnings
+    out["warnings"] = missing_entries_warning(missing)
     return out
