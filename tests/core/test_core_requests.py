@@ -361,3 +361,67 @@ def test_automation_lane_target_kinds(case: str) -> None:
     kinds = typing.get_args(libsonare.ProjectAutomationTargetKind)
     missing = [k for k in AUTOMATION_TARGET_KINDS if k not in kinds]
     assert not missing, f"ProjectAutomationTargetKind lacks {missing}; it is {kinds}"
+
+
+# --- istft and the SoundFont release tail -----------------------------------------------------
+
+ISTFT_FFT = 1024
+ISTFT_HOP = 256
+MAX_ISTFT_ERROR = 1e-4
+
+
+@pytest.mark.parametrize("case", ["c17_istft_round_trip"])
+def test_istft_inverts_stft(case: str) -> None:
+    """``istft(stft(x, sr, n_fft, hop))`` returns ``x`` with the STFT's own phase.
+
+    ``StftResult`` keeps the phase and ``libsonare.istft(result) -> np.ndarray`` resynthesises
+    it, so a mask applied to the magnitude needs no Griffin-Lim estimate.
+    """
+    rate = 22050
+    t = np.arange(rate) / rate
+    x = (0.5 * np.sin(2 * np.pi * 440 * t) + 0.2 * np.sin(2 * np.pi * 1210 * t)).astype(np.float32)
+    istft = getattr(libsonare, "istft", None)
+    assert istft is not None, "libsonare does not provide istft(result: StftResult) -> ndarray"
+    result = libsonare.stft(x, rate, n_fft=ISTFT_FFT, hop_length=ISTFT_HOP)
+    y = np.asarray(istft(result), dtype=np.float32)
+    inner = slice(ISTFT_FFT, len(x) - ISTFT_FFT)
+    error = float(np.max(np.abs(y[: len(x)][inner] - x[inner])))
+    assert error <= MAX_ISTFT_ERROR, f"istft(stft(x)) differs from x by up to {error:.2e}"
+
+
+GM_FALLBACK_PROGRAM = 33
+TAIL_NOTE = 45
+SILENCE_DBFS = -60.0
+MAX_TAIL_OVERHANG_SEC = 0.5
+
+
+@pytest.mark.parametrize("case", ["c18_sf2_bounce_tail"])
+def test_sf2_bounce_ends_with_the_audible_release(case: str) -> None:
+    """A GM-fallback bounce without ``total_frames`` ends where the release falls silent.
+
+    One bass note (program 33, A2, 0.5 s) in a 2 s clip: the bounce length must stay within
+    0.5 s of the last sample above -60 dBFS, not a fixed release tail of tens of seconds.
+    """
+    project = libsonare.Project()
+    project.set_sample_rate(SR)
+    project.set_tempo_segments([{"start_ppq": 0.0, "bpm": 120.0}])
+    track = project.add_track("midi", name="bass")
+    project.set_track_midi_destination(track, track)
+    clip = project.add_clip(track, 0.0, 4.0, is_midi=True)
+    project.set_midi_events(
+        clip,
+        [
+            libsonare.Project.midi_note_on(0.0, 0, 0, TAIL_NOTE, 100),
+            libsonare.Project.midi_note_off(1.0, 0, 0, TAIL_NOTE),
+        ],
+    )
+    project.set_program(clip, GM_FALLBACK_PROGRAM, channel=0)
+    rendered = np.asarray(
+        project.bounce(sf2_instruments=[(track, libsonare.Sf2InstrumentConfig())])
+    )
+    loud = np.flatnonzero(np.abs(rendered).max(axis=1) > 10 ** (SILENCE_DBFS / 20))
+    audible_end = (loud[-1] + 1) / SR if loud.size else 0.0
+    length = rendered.shape[0] / SR
+    assert length - audible_end <= MAX_TAIL_OVERHANG_SEC, (
+        f"the bounce runs {length:.2f} s but the release is silent after {audible_end:.2f} s"
+    )

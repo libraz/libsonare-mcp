@@ -24,6 +24,17 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
+NEEDS_CORE_REASON = "waits on libsonare; delete the needs_core marker once it passes"
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Every ``needs_core`` test is a strict expected failure, so a core change that satisfies it
+    turns the run red as an unexpected pass."""
+    for item in items:
+        if item.get_closest_marker("needs_core") is not None:
+            item.add_marker(pytest.mark.xfail(strict=True, reason=NEEDS_CORE_REASON))
+
+
 class FixtureSet:
     """Generated input files, each created on first access (satisfies ``core.schema.Fixtures``)."""
 

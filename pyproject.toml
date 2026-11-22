@@ -46,7 +46,7 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers --import-mode=importlib"
 pythonpath = ["tests"]
 markers = [
-    "needs_core: needs a libsonare entry or behaviour the installed core does not provide yet",
+    "needs_core: a strict expected failure until libsonare provides the entry or behaviour; delete the marker when it passes",
 ]
 
 [tool.ruff]
