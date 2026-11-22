@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from libsonare_mcp.core import response
+from libsonare_mcp.core import catalog, response
 from libsonare_mcp.core.schema import ToolDef
 from libsonare_mcp.tools import master as master_tools
 from libsonare_mcp.tools import process as process_tools
@@ -217,6 +217,17 @@ async def test_repair_stages_report_repairs(fx, call_tool) -> None:
     assert report["stage"] == "declick"
     assert report["reports"][0]["repaired_runs"] >= 1
     assert Path(data["files"][0]["path"]).exists()
+
+
+def test_repair_presets_are_the_restoration_presets() -> None:
+    restoration = set(catalog.restoration_preset_names())
+    assert set(typing.get_args(repair_tools.RepairPreset)) == restoration
+
+
+async def test_master_sends_restoration_presets_to_repair(fx, call_tool) -> None:
+    _, result = await call_tool("audio_master", {"path": str(fx.sine_440), "preset": "vinyl"})
+    assert result.is_error is True
+    assert "restoration preset; run it with audio_repair" in error_text(result)
 
 
 def test_every_repair_stage_names_its_work_field() -> None:

@@ -150,7 +150,8 @@ def test_every_kind_lists() -> None:
 
 
 def test_names_match_the_libraries() -> None:
-    assert catalog.mastering_preset_names() == libsonare.mastering_preset_names()
+    presets = [*catalog.mastering_preset_names(), *catalog.restoration_preset_names()]
+    assert sorted(presets) == sorted(libsonare.mastering_preset_names())
     assert catalog.synth_preset_names() == libsonare.synth_preset_names()
     assert "acousticPiano" in catalog.synth_preset_names()
     platforms = [e["name"] for e in catalog.list_entries("masteringPlatforms")]

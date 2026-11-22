@@ -114,9 +114,18 @@ def _synth_engine_modes() -> tuple[str, ...]:
     return tuple(libsonare.synth_enum_tables()["engine_modes"])
 
 
+def _preset_names(kind: str) -> list[str]:
+    return [p.name for p in _sonare_catalog().mastering_presets if p.kind == kind]
+
+
 def mastering_preset_names() -> list[str]:
-    """Mastering and restoration preset names (``master_audio_stereo`` ``preset``)."""
-    return list(_sonare_catalog().presets.mastering)
+    """Mastering preset names (``audio_master`` ``preset``)."""
+    return _preset_names("mastering")
+
+
+def restoration_preset_names() -> list[str]:
+    """Restoration preset names (``audio_repair`` ``preset``)."""
+    return _preset_names("restoration")
 
 
 def mastering_platform_names() -> list[str]:

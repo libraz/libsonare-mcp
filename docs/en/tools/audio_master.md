@@ -21,7 +21,7 @@ Masters a track: EQ, compression, saturation, stereo imaging, true-peak limiting
 | `dry_run` | boolean | `false` | Report the resolved output plan and paths without processing or writing. |
 | `output` | string | optional | Output file path. Default: an auto-named new file '&lt;input stem>.&lt;tool>.&lt;ext>' in the output directory. |
 | `path` | string | required | Input audio file to master (mono or stereo). |
-| `preset` | string | optional | Mastering preset (music_catalog kind 'masteringPresets'), e.g. 'pop', 'edm', 'podcast', 'classical'; vinyl / tapeHiss / fieldRecording / voiceMemo / shellac78 are restoration presets. Default: the chain the mastering assistant suggests for this audio. |
+| `preset` | string | optional | Mastering preset (music_catalog kind 'masteringPresets', kind 'mastering'), e.g. 'pop', 'edm', 'podcast', 'classical'. Restoration presets (vinyl, tapeHiss, ...) run in audio_repair. Default: the chain the mastering assistant suggests for this audio. |
 | `target_lufs` | number (≥ -60.0, ≤ 0.0) | optional | Integrated loudness target in LUFS, e.g. -14 for streaming. Default: the reference's loudness, else the platform's, else the preset's. |
 | `ceiling_dbtp` | number (≥ -20.0, ≤ 0.0) | optional | True-peak ceiling in dBTP, e.g. -1. Default: the platform's or preset's. |
 | `platform` | string | optional | Delivery target whose loudness and ceiling to use (music_catalog kind 'masteringPlatforms'): streaming, youtube, broadcast, podcast, audiobook, cinema, club, cd. Explicit target_lufs / ceiling_dbtp win. These are delivery classes, not services: to master for one service, pass the target_lufs and ceiling_dbtp audio_loudness previews for it (spotify, appleMusic, ...). |

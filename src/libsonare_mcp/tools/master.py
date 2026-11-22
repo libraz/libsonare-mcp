@@ -77,10 +77,10 @@ class MasterArgs(AudioWriteArgs, DetailArgs):
     preset: str | None = Field(
         default=None,
         description=(
-            "Mastering preset (music_catalog kind 'masteringPresets'), e.g. 'pop', 'edm', "
-            "'podcast', 'classical'; vinyl / tapeHiss / fieldRecording / voiceMemo / shellac78 "
-            "are restoration presets. Default: the chain the mastering assistant suggests "
-            "for this audio."
+            "Mastering preset (music_catalog kind 'masteringPresets', kind 'mastering'), e.g. "
+            "'pop', 'edm', 'podcast', 'classical'. Restoration presets (vinyl, tapeHiss, ...) "
+            "run in audio_repair. Default: the chain the mastering assistant suggests for "
+            "this audio."
         ),
     )
     target_lufs: float | None = Field(
@@ -131,6 +131,10 @@ class MasterArgs(AudioWriteArgs, DetailArgs):
     @field_validator("preset")
     @classmethod
     def _known_preset(cls, value: str | None) -> str | None:
+        if value in catalog.restoration_preset_names():
+            raise ValueError(
+                f"'{value}' is a restoration preset; run it with audio_repair's 'preset'"
+            )
         return _check_name("mastering preset", value, catalog.mastering_preset_names())
 
     @field_validator("platform")
