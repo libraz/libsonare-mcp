@@ -7,6 +7,7 @@
 | `SONARE_MCP_OUTPUT_DIR` | `./sonare-out/`、無理なら `~/Music/libsonare-mcp/` | 自動命名の出力を書く場所（[ファイルと出力先](files-and-output.md)）。 |
 | `SONARE_MCP_MAX_SECONDS` | `3600` | 受け付ける音声入力の最大の長さ（秒）。 |
 | `SONARE_MCP_MAX_HEAVY_SECONDS` | `900` | 重い処理が受け付ける最大の長さ（秒）（[上限](limits-and-budget.md#入力の上限)）。 |
+| `SONARE_MCP_MAX_OUTPUT_SAMPLES` | `691200000` | ツールが作る音声バッファの最大サイズ（サンプル数 = フレーム数 × チャンネル数）（[出力の大きさ](limits-and-budget.md#出力の大きさ)）。 |
 | `SONARE_MCP_MAX_RESPONSE_CHARS` | `20000` | 一覧を切り詰める前の応答 JSON の大きさ（[応答の上限](limits-and-budget.md#応答の上限)）。 |
 | `SONARE_MCP_CACHE_MB` | `1024` | デコード済み音声に使うメモリ（MiB）。 |
 | `SONARE_MCP_MAX_CONCURRENCY` | `2` | 同時に動くライブラリ呼び出しの数。 |

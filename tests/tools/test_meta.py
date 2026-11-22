@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import libsonare
 import pytest
 from libsonare import _ffi
 
-from libsonare_mcp.core import audio_io, catalog, paths
+from libsonare_mcp.core import audio_io, cache, catalog, jobs, paths, response
 from libsonare_mcp.core.schema import ToolDef
 from libsonare_mcp.tools import meta
 
@@ -57,6 +58,25 @@ async def test_capabilities_fields(call_tool) -> None:
     assert data["abandoned_thread_count"] == 0
     families = [entry["family"] for entry in data["family_guide"]]
     assert families == ["music", "audio", "midi", "project", "theory"]
+
+
+SERVER_ENVS = sorted(
+    value
+    for module in (audio_io, cache, jobs, paths, response)
+    for name, value in vars(module).items()
+    if name.endswith("_ENV") and str(value).startswith("SONARE_MCP_")
+)
+DOCS = Path(__file__).resolve().parents[2] / "docs"
+
+
+async def test_every_server_variable_is_reported_and_documented(call_tool) -> None:
+    data, result = await call_tool("music_capabilities", {})
+    assert result.is_error is False, data
+    reported = {item["env"] for item in data["limits"]}
+    assert set(SERVER_ENVS) <= reported
+    for lang in ("en", "ja"):
+        page = (DOCS / lang / "configuration.md").read_text()
+        assert [env for env in SERVER_ENVS if f"`{env}`" not in page] == [], lang
 
 
 async def test_capabilities_full_detail(call_tool) -> None:

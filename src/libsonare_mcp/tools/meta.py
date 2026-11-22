@@ -134,6 +134,12 @@ def _limits(output_dir: Path) -> list[dict[str, Any]]:
             "meaning": "longest input heavy analyses accept, in seconds",
         },
         {
+            "name": "max_output_samples",
+            "value": audio_io.max_output_samples(),
+            "env": audio_io.MAX_OUTPUT_SAMPLES_ENV,
+            "meaning": "largest buffer a tool produces, in samples (frames x channels)",
+        },
+        {
             "name": "max_file_bytes",
             "value": audio_io.MAX_FILE_BYTES,
             "env": None,

@@ -19,6 +19,10 @@ The heavy limit applies to:
 
 A file over a limit is refused with its actual length and the limit. For the length limits, pass a `range` that fits, or raise the environment variable.
 
+## Output size
+
+Every audio buffer a tool produces is checked against one budget before it is allocated: `SONARE_MCP_MAX_OUTPUT_SAMPLES`, in samples (frames x channels). The default, 691,200,000, is `SONARE_MCP_MAX_SECONDS` of stereo at 96 kHz, so an hour of high-resolution audio fits and an hour at 384 kHz does not. It covers the written file at its final sample rate, and the steps whose size the call decides: `audio_edit` pad, repeat, resample, time stretches, rearrange and mono-to-stereo, `audio_generate` signals, `audio_device` recordings, `audio_process` playback renders and `project_render`. A refusal names the step, the size it would make and the budget. Ask for less, or raise the variable.
+
 ## The response budget
 
 A tool's reply is one JSON text block of at most `SONARE_MCP_MAX_RESPONSE_CHARS` characters (default 20000). Numeric JSON runs at roughly 2.5 to 3 characters per token, so the default is about 7000 to 8000 tokens, inside the size at which Claude Code starts warning about a tool result.

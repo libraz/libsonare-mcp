@@ -7,6 +7,7 @@ The server has no configuration file. Its behavior is set by environment variabl
 | `SONARE_MCP_OUTPUT_DIR` | `./sonare-out/`, else `~/Music/libsonare-mcp/` | Where auto-named outputs are written ([Files and the output directory](files-and-output.md)). |
 | `SONARE_MCP_MAX_SECONDS` | `3600` | Longest audio input accepted, in seconds. |
 | `SONARE_MCP_MAX_HEAVY_SECONDS` | `900` | Longest input the heavy operations accept, in seconds ([Limits](limits-and-budget.md#input-limits)). |
+| `SONARE_MCP_MAX_OUTPUT_SAMPLES` | `691200000` | Largest audio buffer a tool produces, in samples (frames x channels) ([Output size](limits-and-budget.md#output-size)). |
 | `SONARE_MCP_MAX_RESPONSE_CHARS` | `20000` | Size of a reply's JSON before lists are cut ([Response budget](limits-and-budget.md#the-response-budget)). |
 | `SONARE_MCP_CACHE_MB` | `1024` | Memory for decoded audio, in MiB. |
 | `SONARE_MCP_MAX_CONCURRENCY` | `2` | Library calls running at once. |
