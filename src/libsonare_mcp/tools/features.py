@@ -31,6 +31,7 @@ from ..core.schema import (
     ToolContext,
     ToolDef,
     ToolResult,
+    no_repeats,
 )
 from ..core.timefmt import TimeRange
 
@@ -123,12 +124,7 @@ class FeaturesArgs(DetailArgs):
     )
     range: TimeRange | None = Field(default=None, description=audio_io.RANGE_HELP)
 
-    @field_validator("features")
-    @classmethod
-    def _unique(cls, value: list[str]) -> list[str]:
-        if len(set(value)) != len(value):
-            raise ValueError("features must not repeat")
-        return value
+    _unique = field_validator("features")(no_repeats)
 
 
 def _series_key(feature: str) -> str:

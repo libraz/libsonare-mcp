@@ -21,6 +21,7 @@ from pydantic import (
     Field,
     GetCoreSchemaHandler,
     GetJsonSchemaHandler,
+    ValidationInfo,
     model_validator,
 )
 from pydantic_core import core_schema
@@ -231,6 +232,13 @@ class ToolDef:
     read_only: bool
     truncatable: tuple[str, ...]
     budget_probe: Callable[[Fixtures], dict[str, Any]]
+
+
+def no_repeats(value: list[Any] | None, info: ValidationInfo) -> list[Any] | None:
+    """Field validator for a list of choices: each may be named once."""
+    if value is not None and len(set(value)) != len(value):
+        raise ValueError(f"{info.field_name} must not repeat")
+    return value
 
 
 def op_field(name: str) -> Any:

@@ -38,6 +38,7 @@ from ..core.schema import (
     ToolContext,
     ToolDef,
     ToolResult,
+    no_repeats,
 )
 from ..core.timefmt import TimeRange, format_time
 
@@ -247,12 +248,7 @@ class AnalyzeArgs(DetailArgs):
     )
     range: TimeRange | None = Field(default=None, description=audio_io.RANGE_HELP)
 
-    @field_validator("aspects")
-    @classmethod
-    def _unique(cls, value: list[str]) -> list[str]:
-        if len(set(value)) != len(value):
-            raise ValueError("aspects must not repeat")
-        return value
+    _unique = field_validator("aspects")(no_repeats)
 
 
 def _list_field(name: PagedList) -> str:

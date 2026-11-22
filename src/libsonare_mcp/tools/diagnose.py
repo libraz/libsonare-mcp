@@ -15,7 +15,7 @@ from typing import Any, Literal, cast
 
 import libsonare
 import numpy as np
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ..core import audio_io, jobs, metering
 from ..core.response import num
@@ -25,6 +25,7 @@ from ..core.schema import (
     ToolContext,
     ToolDef,
     ToolResult,
+    no_repeats,
 )
 from ..core.timefmt import TimeRange
 
@@ -117,6 +118,8 @@ class DiagnoseArgs(DetailArgs):
         ),
     )
     range: TimeRange | None = Field(default=None, description=audio_io.RANGE_HELP_CLIPPED)
+
+    _unique = field_validator("checks")(no_repeats)
 
 
 _DETECTORS: tuple[tuple[str, Callable[..., Any]], ...] = (

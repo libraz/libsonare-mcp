@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal
 
 import libcantus
 import libsonare
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from ..core import cantus_ops, catalog, jobs, leadsheet, project, project_midi
 from ..core.errors import ToolError, suggest
@@ -45,6 +45,7 @@ from ..core.schema import (
     ToolContext,
     ToolDef,
     ToolResult,
+    no_repeats,
 )
 
 ANALYZE = "theory_analyze"
@@ -317,6 +318,8 @@ class AnalyzeArgs(DetailArgs):
         le=MAX_LIMIT,
         description="Maximum rows per long list (chords, roman, reduction); 1-1000.",
     )
+
+    _unique = field_validator("aspects")(no_repeats)
 
     @model_validator(mode="after")
     def _one_input(self) -> AnalyzeArgs:

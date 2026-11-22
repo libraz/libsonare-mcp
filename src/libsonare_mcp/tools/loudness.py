@@ -29,6 +29,7 @@ from ..core.schema import (
     ToolContext,
     ToolDef,
     ToolResult,
+    no_repeats,
 )
 from ..core.timefmt import TimeRange, format_time
 
@@ -272,12 +273,7 @@ class LoudnessArgs(DetailArgs):
     resolution: Resolution = Field(default="none", description=RESOLUTION_HELP)
     range: TimeRange | None = Field(default=None, description=audio_io.RANGE_HELP)
 
-    @field_validator("platforms")
-    @classmethod
-    def _unique(cls, value: list[str] | None) -> list[str] | None:
-        if value is not None and len(set(value)) != len(value):
-            raise ValueError("platforms must not repeat")
-        return value
+    _unique = field_validator("platforms")(no_repeats)
 
 
 def _preview(buffer: audio_io.AudioBuffer, names: list[str]) -> list[dict[str, Any]]:
