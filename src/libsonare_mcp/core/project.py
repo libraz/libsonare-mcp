@@ -10,16 +10,15 @@ its sha256, never stored. Public API:
   the file changed since it was loaded.
 - ``new_project(sample_rate)``, ``add_track``-side helpers ``add_midi_track``,
   ``add_audio_clip``, ``add_midi_clip_from_smf``, ``import_smf_tracks``.
-- ``inline_parts``, ``build_midi_project``, ``smf_bytes``: inline tracks (or any parts) to a
-  Project / Standard MIDI File with a tempo map and meter.
+- ``project_midi``: ``inline_parts``, ``build_midi_project``, ``smf_bytes`` (inline tracks to a
+  Project / Standard MIDI File) and ``notes``, ``replace_notes``.
 - ``set_tempo_segments_keep_audio``, ``read_tempo``, ``read_time_signatures``.
 - ``bounce(tool, loaded, *, sample_rate=None, instruments=None, options=None) -> ndarray``:
   render-time bindings by destination, GM fallback bank on every other MIDI destination;
   ``require_bounce_keyword`` refuses an option this libsonare's ``Project.bounce`` lacks.
 - ``sample_bank``, ``set_clip_source``, ``ppq_to_seconds_fn``, ``seconds_to_ppq_fn``.
 - ``write_scene``, ``read_scene``, ``suggest_mix``: the mixer scene document.
-- ``summary``, ``notes``, ``replace_notes``, ``file_sha256``, ``missing_entry_warning``,
-  ``as_record``.
+- ``summary``, ``file_sha256``, ``missing_entry_warning``, ``as_record``.
 
 Features whose libsonare entry this libsonare lacks raise ``errors.not_supported`` naming
 the entry; nothing is approximated. Tempo segments use ``start_ppq``, ``tempo_bpm`` and an
@@ -44,25 +43,26 @@ import numpy as np
 from . import audio_io, cache, paths
 from ._tempo_map import core_tempo, ppq_to_seconds_fn, seconds_to_ppq_fn
 from .errors import INTERNAL_FIX, ToolError, not_supported
-from .schema import DRUM_CHANNEL, MAX_NOTES, InlineTrack
+from .project_midi import (
+    DEFAULT_BAR,
+    PROGRAM,
+    UMP_MIDI1,
+    UMP_MIDI2,
+    bar_end_ppq,
+    decode,
+    is_note,
+    require_entry,
+)
 
 PROJECT_SUFFIX = ".sonare.json"
 MIDI_SUFFIXES = (".mid", ".midi")
-DEFAULT_BAR = {"start_ppq": 0.0, "numerator": 4, "denominator": 4}
 DEFAULT_TEMPO_BPM = 120.0
-TICKS_PER_QUARTER = 480
+MAX_TEMPO_BPM = 1000.0
 # The SoundFont player reports a release tail of tens of seconds; a render ends this long
 # after the last clip instead, until the core reports a tail that matches the audible release.
 SF2_TAIL_SEC = 3.0
 
 RefKind = Literal["audio", "midi", "project"]
-
-# UMP message types and channel-voice status nibbles read by the note reader.
-_UMP_MIDI1 = 0x2
-_UMP_MIDI2 = 0x4
-_NOTE_OFF = 0x8
-_NOTE_ON = 0x9
-_PROGRAM = 0xC
 
 _FADE_FIELDS = ("fade_in_length_ppq", "fade_out_length_ppq", "fade_in_curve", "fade_out_curve")
 
@@ -119,16 +119,43 @@ def missing_entry_warning(what: str, entry: str) -> str:
     return f"{what} omitted: needs libsonare {entry}, which this libsonare does not provide"
 
 
-def _entry(tool: str, owner: Any, name: str, what: str) -> Callable[..., Any]:
-    """``owner.<name>``, or the not-supported refusal naming ``Project.<name>``."""
+def _has_field(record: type, name: str) -> bool:
+    return is_dataclass(record) and any(f.name == name for f in fields(record))
+
+
+def project_entry(where: str, name: str, what: str, owner: Any = None) -> Callable[..., Any]:
+    """``Project.<name>`` of the edited project, or the refusal naming it."""
     fn = getattr(owner, name, None)
     if fn is None:
-        raise not_supported(tool, what, f"Project.{name}")
+        raise not_supported(where, what, f"Project.{name}")
     return fn
 
 
-def _has_field(record: type, name: str) -> bool:
-    return is_dataclass(record) and any(f.name == name for f in fields(record))
+def project_stem(path: Path) -> str:
+    name = path.name
+    if name.endswith(PROJECT_SUFFIX):
+        return name[: -len(PROJECT_SUFFIX)] or "project"
+    return path.stem
+
+
+def project_file(path: Path) -> dict[str, Any]:
+    return {"path": str(path), "kind": "project"}
+
+
+def concise_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    """The project summary without the parts a concise response leaves to project_read."""
+    out = {k: v for k, v in summary.items() if k not in ("scene", "warnings")}
+    for key in ("tracks", "clips", "sources", "markers"):
+        out[f"n_{key}"] = len(summary.get(key, []))
+    return out
+
+
+def check_output_name(tool: str, output: str | None) -> None:
+    if output is not None and not is_project_name(paths.expand(tool, output)):
+        raise ToolError(
+            f"{tool}: output {output} does not end in {PROJECT_SUFFIX}. Name project "
+            f"files <name>{PROJECT_SUFFIX} (lowercase)."
+        )
 
 
 def as_record(value: Any) -> dict[str, Any]:
@@ -347,7 +374,7 @@ def set_clip_source(tool: str, project: libsonare.Project, clip_id: int, path: s
     The source keeps the file's absolute path and sha256 and gets its PCM; the clip's length
     follows the new file from the clip's current source offset.
     """
-    add_source = _entry(tool, project, "add_audio_source", "setClipSource")
+    add_source = require_entry(tool, project, "add_audio_source", "setClipSource")
     to_sec, to_ppq = ppq_to_seconds_fn(project), seconds_to_ppq_fn(project)
     clip = _clip(project, clip_id)
     resolved = paths.resolve_input(tool, path)
@@ -400,32 +427,6 @@ def import_smf_tracks(tool: str, project: libsonare.Project, smf_path: str) -> l
     return [t.id for t in created]
 
 
-def _bar_end_ppq(signatures: Sequence[Mapping[str, float | int]], ppq: float) -> float:
-    """The end of the bar containing ``ppq`` on a time-signature map (4/4 when empty)."""
-    segments = sorted(signatures, key=lambda s: float(s["start_ppq"])) or [DEFAULT_BAR]
-    for index, segment in enumerate(segments):
-        last = index == len(segments) - 1
-        if last or ppq <= float(segments[index + 1]["start_ppq"]):
-            start = float(segment["start_ppq"])
-            bar = 4.0 * float(segment["numerator"]) / float(segment["denominator"])
-            bars = max(1, math.ceil((ppq - start) / bar - 1e-9))
-            return start + bars * bar
-    raise AssertionError("unreachable: the last segment always returns")
-
-
-def _decode(event: libsonare.ProjectMidiEvent) -> tuple[int, int, int, int, int]:
-    """``(message type, status nibble, channel, data1, 7-bit data2)`` of a UMP event."""
-    word = event.word0
-    kind = (word >> 28) & 0xF
-    data2 = word & 0x7F if kind == _UMP_MIDI1 else (event.word1 >> 25) & 0x7F
-    return kind, (word >> 20) & 0xF, (word >> 16) & 0xF, (word >> 8) & 0x7F, data2
-
-
-def _is_note(event: libsonare.ProjectMidiEvent) -> bool:
-    kind, status, *_ = _decode(event)
-    return kind in (_UMP_MIDI1, _UMP_MIDI2) and status in (_NOTE_ON, _NOTE_OFF)
-
-
 def add_midi_clip_from_smf(
     tool: str,
     project: libsonare.Project,
@@ -439,7 +440,7 @@ def add_midi_clip_from_smf(
     The clip runs to the end of the bar containing the last event.
     """
     scratch = libsonare.Project()
-    read_events = _entry(tool, scratch, "midi_events", "placing a .mid file as a clip")
+    read_events = require_entry(tool, scratch, "midi_events", "placing a .mid file as a clip")
     resolved = paths.resolve_input(tool, smf_path)
     scratch.import_smf(resolved.read_bytes())
     tracks = scratch.tracks()
@@ -456,107 +457,12 @@ def add_midi_clip_from_smf(
         for c in clips
         for e in read_events(c.id)
     ]
-    if not any(_is_note(e) for e in events):
+    if not any(is_note(e) for e in events):
         raise ToolError(f"{tool}: {resolved.name} has no notes to place. Pass another file.")
-    end = _bar_end_ppq(project.time_signatures(), start_ppq + max(e.ppq for e in events))
+    end = bar_end_ppq(project.time_signatures(), start_ppq + max(e.ppq for e in events))
     clip = project.add_clip(track_id, start_ppq, end - start_ppq, is_midi=True)
     project.set_midi_events(clip, sorted(events, key=lambda e: e.ppq))
     return clip
-
-
-# --- inline tracks to a Project ----------------------------------------------------------
-
-
-@dataclass
-class MidiPart:
-    """One track's notes on one channel; a note row may carry its own ``channel``."""
-
-    name: str
-    channel: int
-    program: int | None
-    notes: list[dict[str, Any]]
-
-
-def inline_parts(tool: str, tracks: Sequence[InlineTrack]) -> list[MidiPart]:
-    """Parts of inline tracks: free channels assigned, notes sorted, rows carry ``channel``."""
-    if sum(len(t.notes) for t in tracks) > MAX_NOTES:
-        raise ToolError(
-            f"{tool}: the inline tracks hold more than {MAX_NOTES} notes. Pass a .mid file or a "
-            "project file."
-        )
-    used = {t.channel for t in tracks if t.channel is not None}
-    parts: list[MidiPart] = []
-    for index, track in enumerate(tracks, start=1):
-        if track.is_drum:
-            channel = DRUM_CHANNEL
-        elif track.channel is not None:
-            channel = track.channel
-        else:
-            channel = next(c for c in range(16) if c != DRUM_CHANNEL and c not in used)
-            used.add(channel)
-        rows = [
-            {
-                "pitch": n.pitch,
-                "start_ppq": n.start_ppq,
-                "length_ppq": n.length_ppq,
-                "velocity": n.velocity,
-                "channel": channel,
-            }
-            for n in sorted(track.notes, key=lambda n: (n.start_ppq, n.pitch))
-        ]
-        parts.append(MidiPart(track.name or f"track {index}", channel, track.program, rows))
-    return parts
-
-
-def _tick(ppq: float) -> int:
-    return round(ppq * TICKS_PER_QUARTER)
-
-
-def build_midi_project(
-    parts: Sequence[MidiPart],
-    tempo: Sequence[Mapping[str, float]],
-    meter: Sequence[Mapping[str, float | int]],
-) -> libsonare.Project:
-    """A Project with the tempo map, the time signatures and one MIDI clip per part.
-
-    A part's ``program`` (when set) is written as a program change at the start; each note
-    plays on its own ``channel`` or, without one, the part's.
-    """
-    scratch = libsonare.Project()
-    scratch.set_tempo_segments(core_tempo(tempo))
-    scratch.set_time_signatures([dict(m) for m in meter])
-    for part in parts:
-        marked: list[tuple[int, int, libsonare.ProjectMidiEvent]] = []
-        if part.program is not None:
-            marked.append(
-                (0, 0, libsonare.Project.midi_program(0.0, 0, part.channel, part.program))
-            )
-        last = 0
-        for n in part.notes:
-            on = _tick(n["start_ppq"])
-            off = max(on + 1, _tick(n["start_ppq"] + n["length_ppq"]))
-            last = max(last, off)
-            channel, pitch = int(n.get("channel", part.channel)), int(n["pitch"])
-            note_on = libsonare.Project.midi_note_on(
-                on / TICKS_PER_QUARTER, 0, channel, pitch, int(n["velocity"])
-            )
-            note_off = libsonare.Project.midi_note_off(off / TICKS_PER_QUARTER, 0, channel, pitch)
-            marked.append((on, 2, note_on))
-            marked.append((off, 1, note_off))
-        marked.sort(key=lambda m: (m[0], m[1]))
-        made = scratch.add_midi_clip(0.0, (last + 1) / TICKS_PER_QUARTER)
-        scratch.rename_track(made.track_id, part.name)
-        scratch.set_midi_events(made.clip_id, [m[2] for m in marked])
-    return scratch
-
-
-def smf_bytes(
-    parts: Sequence[MidiPart],
-    tempo: Sequence[Mapping[str, float]],
-    meter: Sequence[Mapping[str, float | int]],
-) -> bytes:
-    """A Standard MIDI File of ``parts`` (see :func:`build_midi_project`)."""
-    return build_midi_project(parts, tempo, meter).export_smf()
 
 
 # --- tempo -------------------------------------------------------------------------------
@@ -668,7 +574,7 @@ def _bounded_frames(
     end_ppq = max((c.start_ppq + c.length_ppq for c in project.clips()), default=0.0)
     count_in = 0.0
     if count_in_bars:
-        count_in = to_sec(_bar_end_ppq(project.time_signatures(), 0.0) * count_in_bars)
+        count_in = to_sec(bar_end_ppq(project.time_signatures(), 0.0) * count_in_bars)
     rate = sample_rate or round(project.sample_rate)
     return max(1, math.ceil((count_in + to_sec(end_ppq) + SF2_TAIL_SEC) * rate))
 
@@ -793,7 +699,7 @@ def write_scene(tool: str, project: libsonare.Project, scene: Mapping[str, Any])
 
 def read_scene(tool: str, project: libsonare.Project, what: str) -> dict[str, Any]:
     """The project's current mixer scene document, or the refusal naming the reader."""
-    reader = _entry(tool, project, "mixer_scene", what)
+    reader = require_entry(tool, project, "mixer_scene", what)
     return dict(reader())
 
 
@@ -857,10 +763,10 @@ def _program(
 ) -> int | None:
     for clip_id in clip_ids:
         for event in read_events(clip_id):
-            kind, status, _, data1, _ = _decode(event)
-            if status == _PROGRAM and kind == _UMP_MIDI1:
+            kind, status, _, data1, _ = decode(event)
+            if status == PROGRAM and kind == UMP_MIDI1:
                 return data1
-            if status == _PROGRAM and kind == _UMP_MIDI2:
+            if status == PROGRAM and kind == UMP_MIDI2:
                 return (event.word1 >> 24) & 0x7F
     return None
 
@@ -1005,89 +911,3 @@ def summary(project: libsonare.Project) -> dict[str, Any]:
         out["scene"] = scene()
     out["warnings"] = warnings
     return out
-
-
-def _midi_clips(project: libsonare.Project, track_id: int) -> list[libsonare.ProjectClip]:
-    return [c for c in project.clips() if c.track_id == track_id and c.source_kind == "midi"]
-
-
-def notes(tool: str, project: libsonare.Project, track_id: int) -> list[dict[str, Any]]:
-    """The notes of a track's MIDI clips on the project timeline, sorted by start.
-
-    Each note is ``{clip, channel, pitch, start_ppq, length_ppq, velocity}``.
-    """
-    read_events = _entry(tool, project, "midi_events", "reading notes")
-    out: list[dict[str, Any]] = []
-    for clip in _midi_clips(project, track_id):
-        sounding: dict[tuple[int, int], list[tuple[float, int]]] = {}
-        origin = clip.start_ppq - clip.source_offset_ppq
-        for event in sorted(read_events(clip.id), key=lambda e: e.ppq):
-            if not _is_note(event):
-                continue
-            _, status, channel, pitch, velocity = _decode(event)
-            key = (channel, pitch)
-            if status == _NOTE_ON and velocity > 0:
-                sounding.setdefault(key, []).append((event.ppq, velocity))
-            elif sounding.get(key):
-                start, on_velocity = sounding[key].pop(0)
-                out.append(
-                    {
-                        "clip": clip.id,
-                        "channel": channel,
-                        "pitch": pitch,
-                        "start_ppq": origin + start,
-                        "length_ppq": event.ppq - start,
-                        "velocity": on_velocity,
-                    }
-                )
-    return sorted(out, key=lambda n: (n["start_ppq"], n["pitch"]))
-
-
-def replace_notes(
-    tool: str, project: libsonare.Project, track_id: int, new_notes: Sequence[Mapping[str, Any]]
-) -> int:
-    """Replace the notes of a track's single MIDI clip; return that clip's id.
-
-    ``new_notes`` are ``{pitch, start_ppq, length_ppq, velocity[, channel]}`` on the project
-    timeline. Other events (programs, controllers) are kept. A track without a MIDI clip
-    gets one from PPQ 0; the clip grows to the end of the bar holding the last note.
-    """
-    read_events = _entry(tool, project, "midi_events", "replacing notes")
-    clips = _midi_clips(project, track_id)
-    if len(clips) > 1:
-        raise ToolError(
-            f"{tool}: track {track_id} has {len(clips)} MIDI clips. Edit a track with one "
-            "MIDI clip, or remove the extra clips first."
-        )
-    last = max((float(n["start_ppq"]) + float(n["length_ppq"]) for n in new_notes), default=0.0)
-    if clips:
-        clip = clips[0]
-        kept = [e for e in read_events(clip.id) if not _is_note(e)]
-        start, end = clip.start_ppq, clip.start_ppq + clip.length_ppq
-        origin = clip.start_ppq - clip.source_offset_ppq
-    else:
-        kept, start, end, origin = [], 0.0, 0.0, 0.0
-    if any(float(n["start_ppq"]) < start for n in new_notes):
-        raise ToolError(
-            f"{tool}: a note starts before the clip on track {track_id} (start_ppq {start}). "
-            "Move the clip earlier first, or start the notes later."
-        )
-    if last > end or not clips:
-        end = _bar_end_ppq(project.time_signatures(), max(last, start))
-    if not clips:
-        clip_id = project.add_clip(track_id, start, end - start, is_midi=True)
-    else:
-        clip_id = clips[0].id
-        if end > clips[0].start_ppq + clips[0].length_ppq:
-            project.trim_clip(clip_id, start, end - start)
-    events = list(kept)
-    for note in new_notes:
-        channel = int(note.get("channel", 0))
-        on = float(note["start_ppq"]) - origin
-        pitch = int(note["pitch"])
-        events.append(libsonare.Project.midi_note_on(on, 0, channel, pitch, int(note["velocity"])))
-        events.append(
-            libsonare.Project.midi_note_off(on + float(note["length_ppq"]), 0, channel, pitch)
-        )
-    project.set_midi_events(clip_id, sorted(events, key=lambda e: e.ppq))
-    return clip_id

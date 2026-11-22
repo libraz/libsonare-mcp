@@ -31,7 +31,7 @@ from pydantic import Field, field_validator, model_validator
 
 from . import cache, paths
 from .errors import ToolError
-from .schema import StrictModel
+from .schema import DetailArgs, StrictModel, ToolContext
 from .timefmt import TimeRange, check_range
 
 MAX_FILE_BYTES = 500 * 1024 * 1024
@@ -952,3 +952,82 @@ def write_audio_outputs(
     return [
         _entry(path, p, d.shape[1]) for path, d, p in zip(written, resampled, plans, strict=True)
     ]
+
+
+RANGE_HELP = (
+    "Analyse only this window ({start_sec, end_sec}, in seconds); times in the result stay on "
+    "the file's own timeline. Omit for the whole file."
+)
+RANGE_HELP_CLIPPED = (
+    "Analyse only this window ({start_sec, end_sec}, in seconds); an end_sec past the file "
+    "length is clipped. Omit for the whole file."
+)
+
+
+def window_offset(buffer: AudioBuffer) -> float:
+    return buffer.window[0] if buffer.window else 0.0
+
+
+def window_json(buffer: AudioBuffer) -> dict[str, float] | None:
+    if buffer.window is None:
+        return None
+    return {"start_sec": round(buffer.window[0], 3), "end_sec": round(buffer.window[1], 3)}
+
+
+def accept_loaded(
+    ctx: ToolContext, buffer: AudioBuffer, *, multichannel: bool = False, heavy: bool = False
+) -> AudioBuffer:
+    """Check a decoded input's channels and limits, and name the response spill after it."""
+    require_channels(ctx.tool, buffer, allow_multichannel=multichannel)
+    if heavy:
+        check_heavy(ctx.tool, buffer)
+    if buffer.info.path is not None:
+        ctx.stem = buffer.info.path.stem
+    return buffer
+
+
+# --- shared by the tool modules -------------------------------------------------------------
+
+# Tolerance, in seconds, when comparing a time with a boundary of the audio.
+TIME_EPS = 1e-9
+# A detected key, tempo or meter rated below this is reported with a low-confidence warning.
+LOW_CONFIDENCE = 0.5
+CONCISE_ROWS = 20
+FULL_ROWS = 200
+
+RANGE_HELP_CUT = (
+    "Only process this window ({start_sec, end_sec}, in seconds); the output contains just "
+    "the window. Omit for the whole file."
+)
+
+
+def clip_warning(data: np.ndarray, warnings: list[str]) -> None:
+    if float(np.max(np.abs(data), initial=0.0)) > 1.0:
+        warnings.append(
+            "the output has samples above 0 dBFS; integer and lossy formats clip them. Lower "
+            "the gain or use a float32 format"
+        )
+
+
+def input_json(buffer: AudioBuffer) -> dict[str, Any]:
+    return {
+        "format": buffer.info.format,
+        "duration_sec": round(float(buffer.duration), 3),
+        "sample_rate": buffer.sample_rate,
+        "channel_count": buffer.n_channels,
+    }
+
+
+def mono_warning(tool: str, buffer: AudioBuffer, warnings: list[str]) -> None:
+    if buffer.n_channels > 1:
+        warnings.append(f"{tool} works on the mono downmix of the {buffer.n_channels} channels")
+
+
+def limit_rows(data: dict[str, Any], args: DetailArgs) -> None:
+    rows = data.get("notes")
+    limit = FULL_ROWS if args.detail == "full" else CONCISE_ROWS
+    if rows is not None and len(rows) > limit:
+        data["notes"] = rows[:limit]
+        data.setdefault("truncated", []).append(
+            {"field": "notes", "returned": limit, "total": len(rows)}
+        )

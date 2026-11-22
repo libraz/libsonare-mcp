@@ -14,11 +14,17 @@ import pytest
 import soundfile as sf
 
 from libsonare_mcp.core import project
-from libsonare_mcp.tools import vocal
+from libsonare_mcp.tools import separate, transcribe, vocal
 
 pytestmark = pytest.mark.anyio
 
-MODULES = ("libsonare_mcp.tools.vocal", "libsonare_mcp.tools.project")
+MODULES = (
+    "libsonare_mcp.tools.separate",
+    "libsonare_mcp.tools.vocal",
+    "libsonare_mcp.tools.transcribe",
+    "libsonare_mcp.tools.project",
+    "libsonare_mcp.tools.project_edit",
+)
 
 SR = 44100
 NOTE_SEC = 0.6
@@ -498,6 +504,6 @@ async def test_transcribe_rejects(call_tool, melody, fx, extra, needle) -> None:
 def test_registry() -> None:
     from libsonare_mcp.server import TOOL_ORDER
 
-    names = [t.name for t in vocal.tools()]
+    names = [t.name for t in [*separate.tools(), *vocal.tools(), *transcribe.tools()]]
     assert names == ["audio_separate", "audio_vocal", "audio_transcribe"]
     assert set(names) <= set(TOOL_ORDER)

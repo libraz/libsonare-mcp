@@ -30,14 +30,13 @@ from ..core.project import (
     PROJECT_SUFFIX,
     default_meter,
     default_tempo,
-    inline_parts,
     load,
-    notes,
     ppq_to_seconds_fn,
     read_tempo,
     read_time_signatures,
     reference_kind,
 )
+from ..core.project_midi import inline_parts, notes
 from ..core.schema import (
     DRUM_CHANNEL,
     DetailArgs,

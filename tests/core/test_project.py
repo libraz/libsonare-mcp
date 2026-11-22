@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from libsonare_mcp.core import cache
+from libsonare_mcp.core import cache, project_midi
 from libsonare_mcp.core import project as proj
 from libsonare_mcp.core.errors import ToolError
 
@@ -290,10 +290,10 @@ def test_render_of_an_smf_project_ends_a_bounded_tail_after_the_last_note(tmp_pa
         {"pitch": 36, "start_ppq": float(i), "length_ppq": 0.5, "velocity": 90, "channel": 0}
         for i in range(16)
     ]
-    part = proj.MidiPart(name="bass", channel=0, program=33, notes=notes)
+    part = project_midi.MidiPart(name="bass", channel=0, program=33, notes=notes)
     smf = tmp_path / "bass.mid"
     smf.write_bytes(
-        proj.smf_bytes(
+        project_midi.smf_bytes(
             [part],
             [{"start_ppq": 0.0, "tempo_bpm": BPM}],
             [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}],
@@ -408,9 +408,9 @@ def test_note_access_needs_midi_events(fx) -> None:
     skip_if_present("midi_events")
     p = midi_project([([60], 0)]).project
     with pytest.raises(ToolError, match=r"needs libsonare Project\.midi_events"):
-        proj.notes(TOOL, p, 1)
+        project_midi.notes(TOOL, p, 1)
     with pytest.raises(ToolError, match=r"needs libsonare Project\.midi_events"):
-        proj.replace_notes(TOOL, p, 1, [])
+        project_midi.replace_notes(TOOL, p, 1, [])
     with pytest.raises(ToolError, match=r"needs libsonare Project\.midi_events"):
         proj.add_midi_clip_from_smf(TOOL, p, 1, str(fx.smf_two_tracks))
 
@@ -442,7 +442,7 @@ def test_midi_clip_from_smf_runs_to_the_bar_end(fx) -> None:
     clip = proj.add_midi_clip_from_smf(TOOL, p, track, str(fx.smf_two_tracks), 4.0, smf_track=0)
     placed = next(c for c in p.clips() if c.id == clip)
     assert (placed.start_ppq, placed.length_ppq) == (4.0, 12.0)
-    pitches = [n["pitch"] for n in proj.notes(TOOL, p, track)]
+    pitches = [n["pitch"] for n in project_midi.notes(TOOL, p, track)]
     assert pitches == [36, 43, 41, 36, 38, 36, 43]
 
 
@@ -450,8 +450,8 @@ def test_midi_clip_from_smf_runs_to_the_bar_end(fx) -> None:
 def test_replace_notes_round_trips() -> None:
     p = midi_project([([60], 0)]).project
     new = [{"pitch": 62, "start_ppq": 1.0, "length_ppq": 0.5, "velocity": 90, "channel": 0}]
-    proj.replace_notes(TOOL, p, 1, new)
-    assert [{k: n[k] for k in new[0]} for n in proj.notes(TOOL, p, 1)] == new
+    project_midi.replace_notes(TOOL, p, 1, new)
+    assert [{k: n[k] for k in new[0]} for n in project_midi.notes(TOOL, p, 1)] == new
 
 
 def test_suggest_mix_routes_tracks_and_stores_the_scene(tmp_path: Path, fx) -> None:
@@ -482,14 +482,16 @@ def test_inline_parts_assign_channels_and_build_a_project() -> None:
         InlineTrack(is_drum=True, notes=[InlineNote(pitch=36, start_ppq=0.0, length_ppq=0.5)]),
         InlineTrack(name="lead", program=40, notes=[]),
     ]
-    parts = proj.inline_parts(TOOL, tracks)
+    parts = project_midi.inline_parts(TOOL, tracks)
     assert [(p.name, p.channel, p.program) for p in parts] == [
         ("track 1", 0, 0),
         ("track 2", 9, 0),
         ("lead", 1, 40),
     ]
     assert parts[0].notes[0]["velocity"] == 96
-    data = proj.smf_bytes(parts, [{"start_ppq": 0.0, "tempo_bpm": 90.0}], [proj.DEFAULT_BAR])
+    data = project_midi.smf_bytes(
+        parts, [{"start_ppq": 0.0, "tempo_bpm": 90.0}], [project_midi.DEFAULT_BAR]
+    )
     back = libsonare.Project()
     back.import_smf(data)
     assert round(back.tempo_segments()[0]["bpm"], 3) == 90.0

@@ -17,7 +17,7 @@ import math
 import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -182,3 +182,62 @@ def fit_budget(
         ],
     }
     return reduced
+
+
+Resolution = Literal["none", "coarse", "medium", "fine"]
+SeriesResolution = Literal["coarse", "medium", "fine"]
+POINTS_PER_SECOND: dict[str, float] = {"coarse": 0.5, "medium": 1.0, "fine": 4.0}
+DEFAULT_LIMIT = 200
+RESOLUTION_HELP = (
+    "Time-series density: none returns summary statistics only; coarse 0.5, medium 1 and "
+    "fine 4 points per second return a list of points with time_sec and the measured value."
+)
+
+
+def db(power: float) -> float | None:
+    return num(10.0 * math.log10(power), 2) if power > 0 else None
+
+
+def series_grid(times: np.ndarray, resolution: str) -> np.ndarray:
+    """Indices into ``times`` closest to a regular grid at the resolution's rate."""
+    step = 1.0 / POINTS_PER_SECOND[resolution]
+    grid = np.arange(times[0], times[-1] + 1e-9, step)
+    pos = np.interp(grid, times, np.arange(times.size))
+    return np.clip(np.rint(pos).astype(int), 0, times.size - 1)
+
+
+def series_points(
+    times: np.ndarray,
+    values: np.ndarray,
+    resolution: str,
+    offset: float,
+    value_key: str,
+    digits: int = 3,
+) -> list[dict[str, Any]]:
+    """``[{time_sec, <value_key>}]`` resampled to the resolution; ``offset`` moves the time
+    onto the file timeline."""
+    times = np.asarray(times, dtype=float)
+    values = np.asarray(values, dtype=float)
+    if times.size == 0:
+        return []
+    return [
+        {"time_sec": round(float(times[i] + offset), 3), value_key: num(values[i], digits)}
+        for i in series_grid(times, resolution)
+    ]
+
+
+def summary_first(data: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
+    """``data`` with ``summary`` first and ``warnings`` (the caller's, then its own) last."""
+    merged = [*warnings, *data.pop("warnings", [])]
+    out = {"summary": data.pop("summary"), **data}
+    if merged:
+        out["warnings"] = merged
+    return out
+
+
+def round_to(value: float, digits: int = 3) -> float:
+    return round(float(value), digits)
+
+
+def round_or_none(value: float | None, digits: int = 2) -> float | None:
+    return None if value is None else round(float(value), digits)

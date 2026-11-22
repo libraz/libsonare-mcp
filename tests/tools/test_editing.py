@@ -25,11 +25,16 @@ import pytest
 import soundfile as sf
 
 from libsonare_mcp.core import response
-from libsonare_mcp.tools import editing
+from libsonare_mcp.tools import editing, splitting
+from libsonare_mcp.tools import generate as generate_tool
 
 pytestmark = pytest.mark.anyio
 
-MODULES = ("libsonare_mcp.tools.editing",)
+MODULES = (
+    "libsonare_mcp.tools.editing",
+    "libsonare_mcp.tools.splitting",
+    "libsonare_mcp.tools.generate",
+)
 
 
 @pytest.fixture
@@ -1105,7 +1110,9 @@ async def test_generate_rejects(call_tool, args, needle) -> None:
 # --- response budget -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("tool", editing.tools(), ids=lambda t: t.name)
+@pytest.mark.parametrize(
+    "tool", [*editing.tools(), *splitting.tools(), *generate_tool.tools()], ids=lambda t: t.name
+)
 async def test_budget_probe_fits(fx, call_tool, tool) -> None:
     _, result = await call_tool(tool.name, tool.budget_probe(fx))
     ok(result)
@@ -1115,9 +1122,10 @@ async def test_budget_probe_fits(fx, call_tool, tool) -> None:
 
 
 def test_tool_names_and_metadata() -> None:
-    assert [t.name for t in editing.tools()] == ["audio_edit", "audio_split", "audio_generate"]
-    assert editing.tools()[0].title == "Convert or edit audio"
-    assert all(t.read_only is False for t in editing.tools())
+    tools = [*editing.tools(), *splitting.tools(), *generate_tool.tools()]
+    assert [t.name for t in tools] == ["audio_edit", "audio_split", "audio_generate"]
+    assert tools[0].title == "Convert or edit audio"
+    assert all(t.read_only is False for t in tools)
 
 
 async def test_detail_levels_add_the_input_and_signal_facts(fx, call_tool) -> None:

@@ -10,11 +10,15 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from libsonare_mcp.tools import diagnostics
+from libsonare_mcp.tools import compare, diagnose, room
 
 pytestmark = pytest.mark.anyio
 
-MODULES = ("libsonare_mcp.tools.diagnostics",)
+MODULES = (
+    "libsonare_mcp.tools.compare",
+    "libsonare_mcp.tools.diagnose",
+    "libsonare_mcp.tools.room",
+)
 
 
 @pytest.fixture
@@ -43,8 +47,12 @@ def _room_ir(directory: Path, seconds: float = 1.0) -> Path:
     return _write(directory / "room_ir.wav", ir[: int(seconds * 48000) + 1], 48000)
 
 
+def _tools() -> list[Any]:
+    return [*compare.tools(), *diagnose.tools(), *room.tools()]
+
+
 def test_tool_names_and_flags() -> None:
-    defs = diagnostics.tools()
+    defs = _tools()
     assert [t.name for t in defs] == ["audio_compare", "audio_diagnose", "audio_acoustics"]
     assert all(t.read_only for t in defs)
 
@@ -291,7 +299,7 @@ async def test_compare_reference_mode_runs_all_pair_analyses(fx, tmp_path, call_
     assert ref["reference_loudness"]["gain_to_match_db"] == pytest.approx(6.02, abs=0.2)
     assert ref["delay"]["delay_sec"] == pytest.approx(0.1, abs=0.001)
     assert len(ref["tonal_balance"]) == 4
-    assert len(ref["match_eq_curve"]) == diagnostics.EQ_CURVE_POINTS
+    assert len(ref["match_eq_curve"]) == compare.EQ_CURVE_POINTS
 
 
 async def test_compare_concise_reference_omits_the_long_tables(fx, call_tool) -> None:
@@ -352,7 +360,7 @@ async def test_compare_align_places_a_late_take_under_the_reference(
     assert not result.is_error, data
     out = data["alignment"]
     assert out["median_offset_sec"] == pytest.approx(1.0, abs=0.15)
-    assert 2 <= len(out["anchors"]) <= diagnostics.CONCISE_ROWS
+    assert 2 <= len(out["anchors"]) <= compare.CONCISE_ROWS
     assert out["anchor_count"] > len(out["anchors"])
     assert set(out["anchors"][0]) == {"reference_sec", "take_sec"}
     full, _ = await call_tool(
@@ -488,9 +496,9 @@ async def test_acoustics_rejects_bad_band_counts(fx, call_tool, bands) -> None:
 # --- response budget ----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("tool", [t.name for t in diagnostics.tools()])
+@pytest.mark.parametrize("tool", [t.name for t in _tools()])
 async def test_budget_probe_stays_inside_the_budget(fx, call_tool, tool) -> None:
-    definition = next(t for t in diagnostics.tools() if t.name == tool)
+    definition = next(t for t in _tools() if t.name == tool)
     arguments: dict[str, Any] = definition.budget_probe(fx)
     text, result = await call_tool(tool, arguments)
     assert result.is_error is False, text

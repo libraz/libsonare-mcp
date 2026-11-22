@@ -11,11 +11,22 @@ import pytest
 import soundfile as sf
 
 from libsonare_mcp.core import response
-from libsonare_mcp.tools import dsp
+from libsonare_mcp.core.schema import ToolDef
+from libsonare_mcp.tools import master as master_tools
+from libsonare_mcp.tools import process as process_tools
+from libsonare_mcp.tools import repair as repair_tools
 
 pytestmark = pytest.mark.anyio
 
-MODULES = ("libsonare_mcp.tools.dsp",)
+MODULES = (
+    "libsonare_mcp.tools.process",
+    "libsonare_mcp.tools.master",
+    "libsonare_mcp.tools.repair",
+)
+
+
+def _tools() -> list[ToolDef]:
+    return [*process_tools.tools(), *master_tools.tools(), *repair_tools.tools()]
 
 
 @pytest.fixture
@@ -555,13 +566,13 @@ async def test_repair_enum_parameters_take_their_choice_names(fx, call_tool) -> 
 
 
 async def test_module_defines_no_mixing_tool() -> None:
-    assert [t.name for t in dsp.tools()] == ["audio_process", "audio_master", "audio_repair"]
+    assert [t.name for t in _tools()] == ["audio_process", "audio_master", "audio_repair"]
 
 
 # --- response budget ------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("tool", dsp.tools(), ids=lambda t: t.name)
+@pytest.mark.parametrize("tool", _tools(), ids=lambda t: t.name)
 async def test_budget_probe(tool, fx, call_tool) -> None:
     _, result = await call_tool(tool.name, tool.budget_probe(fx))
     ok(result)

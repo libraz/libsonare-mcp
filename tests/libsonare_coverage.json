@@ -35,7 +35,7 @@
   "alias_of": "mastering_assistant_suggest"
  },
  "Audio": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "Audio.analyze": {
   "alias_of": "analyze"
@@ -101,7 +101,7 @@
   "alias_of": "detect_onsets"
  },
  "Audio.duration_sec": {
-  "used_by": "libsonare_mcp.tools.dsp"
+  "used_by": "libsonare_mcp.tools.master"
  },
  "Audio.dynamic_range": {
   "alias_of": "metering_dynamic_range"
@@ -113,7 +113,7 @@
   "alias_of": "decode_channels"
  },
  "Audio.from_buffer": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "Audio.from_file": {
   "alias_of": "decode_channels"
@@ -1375,14 +1375,14 @@
   "alias_of": "decode_channels"
  },
  "PlaybackLoudnessMeter": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "PlaybackLoudnessMeter.close": {
   "excluded": "handleLifecycle",
   "why": "releases the native handle"
  },
  "PlaybackLoudnessMeter.integrated_lufs": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "PlaybackLoudnessMeter.push_interleaved": {
   "alias_of": "PlaybackLoudnessMeter"
@@ -3037,7 +3037,7 @@
   "value": "tuning"
  },
  "extract_notes": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.pitch"
  },
  "extract_percussive_events": {
   "param": "aspects",
@@ -3104,10 +3104,10 @@
   "value": "key"
  },
  "lufs": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "lufs_interleaved": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "lufs_series_interleaved": {
   "param": "resolution",
@@ -3239,7 +3239,7 @@
   "alias_of": "capability_catalog"
  },
  "mastering_repair_analyze": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "mastering_repair_apply": {
   "param": "stages",
@@ -3292,31 +3292,31 @@
   "tool": "audio_repair"
  },
  "mastering_repair_detect_clicks": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "mastering_repair_detect_clipping": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "mastering_repair_detect_crackle": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "mastering_repair_detect_hum": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "mastering_repair_detect_noise_floor": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "mastering_repair_detect_reverb": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "mastering_repair_detect_trim_range": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "mastering_repair_detect_trim_range_stereo": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "mastering_repair_noise_band_bins": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "mastering_repair_trim_silence": {
   "param": "mode",
@@ -3364,22 +3364,22 @@
   "alias_of": "VocalEditSession.begin_edit"
  },
  "metering_crest_factor_db": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "metering_crest_factor_db_stereo": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "metering_dc_offset": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "metering_detect_clipping": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "metering_dynamic_range": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "metering_peak_db": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "metering_phase_scope": {
   "param": "kind",
@@ -3387,10 +3387,10 @@
   "value": "phaseScope"
  },
  "metering_rms_db": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "metering_silence_ratio": {
-  "used_by": "libsonare_mcp.tools.diagnostics"
+  "used_by": "libsonare_mcp.tools.diagnose"
  },
  "metering_spectrum": {
   "param": "features",
@@ -3403,13 +3403,13 @@
   "value": "spectrum"
  },
  "metering_stereo_correlation": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "metering_stereo_width": {
-  "used_by": "libsonare_mcp.tools.analysis"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "metering_true_peak_dbtp": {
-  "used_by": "libsonare_mcp.tools.dsp"
+  "used_by": "libsonare_mcp.core.processing"
  },
  "metering_vectorscope": {
   "param": "kind",
@@ -3847,7 +3847,7 @@
   "value": "tonnetz"
  },
  "transcribe": {
-  "used_by": "libsonare_mcp.tools.vocal"
+  "used_by": "libsonare_mcp.tools.transcribe"
  },
  "trim": {
   "alias_of": "trim_silence"

@@ -29,14 +29,12 @@ from ..core.pitch import PITCH_CLASS_NAMES
 from ..core.project import (
     DEFAULT_TEMPO_BPM,
     PROJECT_SUFFIX,
-    MidiPart,
     default_tempo,
     load,
-    notes,
     reference_kind,
     seconds_to_ppq_fn,
-    smf_bytes,
 )
+from ..core.project_midi import MidiPart, notes, smf_bytes
 from ..core.schema import (
     DEFAULT_VELOCITY,
     DRUM_CHANNEL,

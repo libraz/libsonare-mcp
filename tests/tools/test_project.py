@@ -29,12 +29,13 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from libsonare_mcp.core import project
+from libsonare_mcp.core import project, project_midi
 from libsonare_mcp.tools import project as project_tools
+from libsonare_mcp.tools import project_edit
 
 pytestmark = pytest.mark.anyio
 
-MODULES = ("libsonare_mcp.tools.project",)
+MODULES = ("libsonare_mcp.tools.project", "libsonare_mcp.tools.project_edit")
 
 SONG_TRACK = "song"
 BASS_TRACK = "bass"
@@ -671,8 +672,8 @@ async def test_render_of_a_four_bar_midi_file_is_not_padded(call_tool, tmp_path)
     ]
     smf = tmp_path / "bass.mid"
     smf.write_bytes(
-        project.smf_bytes(
-            [project.MidiPart(name="bass", channel=0, program=33, notes=notes)],
+        project_midi.smf_bytes(
+            [project_midi.MidiPart(name="bass", channel=0, program=33, notes=notes)],
             [{"start_ppq": 0.0, "tempo_bpm": 120.0}],
             [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}],
         )
@@ -724,11 +725,11 @@ async def test_render_refuses_writing_over_a_source(call_tool, fx) -> None:
 def test_registry_and_op_names() -> None:
     from libsonare_mcp.server import TOOL_ORDER
 
-    names = [t.name for t in project_tools.tools()]
-    assert names == ["project_create", "project_read", "project_edit", "project_render"]
+    names = [t.name for t in (*project_tools.tools(), *project_edit.tools())]
+    assert names == ["project_create", "project_read", "project_render", "project_edit"]
     assert set(names) <= set(TOOL_ORDER)
-    assert "setInstrument" in project_tools.OP_NAMES
-    assert len(project_tools.OP_NAMES) == len(set(project_tools.OP_NAMES))
+    assert "setInstrument" in project_edit.OP_NAMES
+    assert len(project_edit.OP_NAMES) == len(set(project_edit.OP_NAMES))
 
 
 # --- project_edit: mixer scene, overlap policy, warp mode ------------------------------------

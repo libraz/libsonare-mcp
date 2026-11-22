@@ -27,7 +27,7 @@ import libcantus
 import libsonare
 from pydantic import Field, model_validator
 
-from ..core import cantus_ops, catalog, jobs, leadsheet, project
+from ..core import cantus_ops, catalog, jobs, leadsheet, project, project_midi
 from ..core.errors import ToolError, suggest
 from ..core.project import DEFAULT_TEMPO_BPM
 from ..core.schema import (
@@ -183,7 +183,7 @@ def _project_notes(
         [
             _cantus_note(n["pitch"], n["start_ppq"], n["length_ppq"], n["velocity"])
             for track_id in track_ids
-            for n in project.notes(tool, source, track_id)
+            for n in project_midi.notes(tool, source, track_id)
             if (n["channel"] == DRUM_CHANNEL) == drums
         ]
     )

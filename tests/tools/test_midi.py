@@ -8,13 +8,18 @@ from typing import Any
 import libsonare
 import pytest
 
-from libsonare_mcp.core.schema import ToolContext
-from libsonare_mcp.tools import midi
+from libsonare_mcp.core import piece as core_piece
+from libsonare_mcp.core.schema import ToolContext, ToolDef
+from libsonare_mcp.tools import midi, midi_edit
 
 pytestmark = pytest.mark.anyio
 
-MODULES = ("libsonare_mcp.tools.midi",)
+MODULES = ("libsonare_mcp.tools.midi", "libsonare_mcp.tools.midi_edit")
 SEC_PER_PPQ = 0.5
+
+
+def _tools() -> list[ToolDef]:
+    return [*midi.tools(), *midi_edit.tools()]
 
 
 def _lacks(entry: str) -> bool:
@@ -59,16 +64,16 @@ def _read_back(path: str | Path, track_index: int = 0) -> list[tuple[int, float,
 
 def _edit_parts(
     tracks: list[dict[str, Any]], ops: list[dict[str, Any]], track: int | str | None = None
-) -> tuple[midi.Piece, midi._State]:
+) -> tuple[core_piece.Piece, midi_edit._State]:
     """Apply ``ops`` to inline ``tracks`` in memory and return the piece and the state."""
-    model = midi.MidiEditInput.model_validate({"source": tracks, "ops": ops, "track": track})
+    model = midi_edit.MidiEditInput.model_validate({"source": tracks, "ops": ops, "track": track})
     ctx = ToolContext("midi_edit")
-    piece = midi.load_piece("midi_edit", model.source)
-    state = midi._apply_all(piece, piece.pick("midi_edit", model.track), list(model.ops), ctx)
+    piece = core_piece.load_piece("midi_edit", model.source)
+    state = midi_edit._apply_all(piece, piece.pick("midi_edit", model.track), list(model.ops), ctx)
     return piece, state
 
 
-def _pitches(piece: midi.Piece, index: int = 0) -> list[int]:
+def _pitches(piece: core_piece.Piece, index: int = 0) -> list[int]:
     return [n["pitch"] for n in piece.parts[index].notes]
 
 
@@ -76,14 +81,14 @@ def _pitches(piece: midi.Piece, index: int = 0) -> list[int]:
 
 
 def test_tools_listed() -> None:
-    defs = {t.name: t for t in midi.tools()}
+    defs = {t.name: t for t in _tools()}
     assert list(defs) == ["midi_read", "midi_write", "midi_edit"]
     assert defs["midi_read"].read_only is True
     assert all(not defs[n].read_only for n in ("midi_write", "midi_edit"))
 
 
 def test_every_field_is_described() -> None:
-    for tool in midi.tools():
+    for tool in _tools():
         schema = tool.input_model.model_json_schema()
         defs = schema.get("$defs", {})
         for name, prop in schema["properties"].items():
@@ -361,7 +366,9 @@ def test_transpose_diatonic_stays_in_key() -> None:
 
 
 def test_transpose_out_of_range_names_the_op() -> None:
-    with pytest.raises(midi.ToolError, match=r"ops\[0\] \(transpose\): pitch 120 would become 130"):
+    with pytest.raises(
+        midi_edit.ToolError, match=r"ops\[0\] \(transpose\): pitch 120 would become 130"
+    ):
         _edit_parts([_lead(120)], [{"op": "transpose", "shift_semitones": 10}])
 
 
@@ -430,7 +437,7 @@ def test_transform_invert_and_retrograde() -> None:
     assert _pitches(piece) == [60, 58, 56]
     piece, _ = _edit_parts([_lead(60, 62, 64)], [{"op": "transform", "kind": "retrograde"}])
     assert _pitches(piece) == [64, 62, 60]
-    with pytest.raises(midi.ToolError, match="outside 0-127"):
+    with pytest.raises(midi_edit.ToolError, match="outside 0-127"):
         _edit_parts([_lead(10, 120)], [{"op": "transform", "kind": "invert", "pivot": 0}])
 
 
@@ -466,7 +473,7 @@ def test_fold_to_range_moves_notes_by_octaves() -> None:
     piece, _ = _edit_parts([_lead(20, 100)], [{"op": "foldToRange", "instrument": "bass4"}])
     low, high = _pitches(piece)
     assert 28 <= low <= 67 and 28 <= high <= 67 and low % 12 == 20 % 12 and high % 12 == 100 % 12
-    with pytest.raises(midi.ToolError, match="unknown instrument 'tuba'"):
+    with pytest.raises(midi_edit.ToolError, match="unknown instrument 'tuba'"):
         _edit_parts([_lead(60)], [{"op": "foldToRange", "instrument": "tuba"}])
 
 
@@ -487,11 +494,11 @@ def test_groove_takes_the_feel_of_another_source() -> None:
     assert len(piece.parts[0].notes) == 8
     assert state.applied[0]["op"] == "groove"
     mismatch = [{"notes": donor[0]["notes"]}]
-    bad_meter = midi.MidiEditInput.model_validate({"source": mismatch, "ops": ops})
-    piece = midi.load_piece("midi_edit", bad_meter.source)
+    bad_meter = midi_edit.MidiEditInput.model_validate({"source": mismatch, "ops": ops})
+    piece = core_piece.load_piece("midi_edit", bad_meter.source)
     piece.meter[0]["numerator"] = 3
-    with pytest.raises(midi.ToolError, match="same time signature"):
-        midi._apply_all(piece, piece.parts, list(bad_meter.ops), ToolContext("midi_edit"))
+    with pytest.raises(midi_edit.ToolError, match="same time signature"):
+        midi_edit._apply_all(piece, piece.parts, list(bad_meter.ops), ToolContext("midi_edit"))
 
 
 def test_track_selection_limits_the_ops() -> None:
@@ -508,15 +515,17 @@ def test_channels_survive_a_libcantus_round_trip() -> None:
             "notes": _notes(60, 62, 64),
         }
     ]
-    piece = midi.load_piece(
+    piece = core_piece.load_piece(
         "midi_edit",
-        midi.MidiEditInput.model_validate({"source": source, "ops": [{"op": "humanize"}]}).source,
+        midi_edit.MidiEditInput.model_validate(
+            {"source": source, "ops": [{"op": "humanize"}]}
+        ).source,
     )
     piece.parts[0].notes[1]["channel"] = 3
-    model = midi.MidiEditInput.model_validate(
+    model = midi_edit.MidiEditInput.model_validate(
         {"source": source, "ops": [{"op": "humanize", "seed": 1}]}
     )
-    midi._apply_all(piece, piece.parts, list(model.ops), ToolContext("midi_edit"))
+    midi_edit._apply_all(piece, piece.parts, list(model.ops), ToolContext("midi_edit"))
     assert sorted((n["pitch"], n["channel"]) for n in piece.parts[0].notes) == [
         (60, 0),
         (62, 3),
@@ -536,9 +545,9 @@ def test_merge_tracks_keeps_the_first_name_channel_and_program() -> None:
     assert lead.program == 80 and {n["channel"] for n in lead.notes} == {0}
     assert sorted(n["pitch"] for n in lead.notes) == [60, 72, 74]
     assert state.restructured and state.applied[0]["tracks"] == ["lead"]
-    with pytest.raises(midi.ToolError, match="mix drum and pitched"):
+    with pytest.raises(midi_edit.ToolError, match="mix drum and pitched"):
         _edit_parts(source, [{"op": "mergeTracks", "tracks": ["lead", "kick"]}])
-    with pytest.raises(midi.ToolError, match="two or more tracks but got 1"):
+    with pytest.raises(midi_edit.ToolError, match="two or more tracks but got 1"):
         _edit_parts(source, [{"op": "mergeTracks", "tracks": [1, "lead"]}])
 
 
@@ -575,15 +584,15 @@ def test_set_tempo_and_program_change_the_piece() -> None:
 
 
 def test_structure_ops_refuse_a_project() -> None:
-    tracks = [midi.Part(1, "lead", 80, _notes(60))]
+    tracks = [core_piece.Part(1, "lead", 80, _notes(60))]
     tempo = [{"start_ppq": 0.0, "tempo_bpm": 120.0}]
     meter = [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]
-    model = midi.MidiEditInput.model_validate(
+    model = midi_edit.MidiEditInput.model_validate(
         {"source": [_lead(60)], "ops": [{"op": "setTempo", "tempo_bpm": 90}]}
     )
-    piece = midi.Piece("project", "song", tracks, tempo, meter)
-    with pytest.raises(midi.ToolError, match="Use project_edit"):
-        midi._apply_all(piece, piece.parts, list(model.ops), ToolContext("midi_edit"))
+    piece = core_piece.Piece("project", "song", tracks, tempo, meter)
+    with pytest.raises(midi_edit.ToolError, match="Use project_edit"):
+        midi_edit._apply_all(piece, piece.parts, list(model.ops), ToolContext("midi_edit"))
 
 
 async def test_edit_structure_ops_write_the_new_tracks(call_tool, tmp_path) -> None:

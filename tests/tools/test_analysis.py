@@ -14,11 +14,16 @@ import soundfile as sf
 
 from libsonare_mcp.core import cache
 from libsonare_mcp.core.leadsheet import derive_leadsheet
-from libsonare_mcp.tools import analysis
+from libsonare_mcp.tools import analysis, features, loudness, pitch
 
 pytestmark = pytest.mark.anyio
 
-MODULES = ("libsonare_mcp.tools.analysis",)
+MODULES = (
+    "libsonare_mcp.tools.analysis",
+    "libsonare_mcp.tools.loudness",
+    "libsonare_mcp.tools.pitch",
+    "libsonare_mcp.tools.features",
+)
 ROOTS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 
@@ -59,12 +64,16 @@ def call_tool(call_tool, module_server):
 # --- tool table ---------------------------------------------------------------------------
 
 
+def _tools() -> list[Any]:
+    return [*loudness.tools(), *analysis.tools(), *pitch.tools(), *features.tools()]
+
+
 def test_tool_names_and_flags() -> None:
-    defs = analysis.tools()
+    defs = _tools()
     assert [t.name for t in defs] == [
         "audio_info",
-        "audio_analyze",
         "audio_loudness",
+        "audio_analyze",
         "audio_pitch",
         "audio_features",
     ]
@@ -412,8 +421,8 @@ async def test_loudness_platform_subset_and_full_detail(fx, call_tool) -> None:
 async def test_loudness_band_balance_sees_high_frequencies() -> None:
     sr = 48000
     t = np.arange(sr * 2) / sr
-    low = analysis.band_balance(np.sin(2 * np.pi * 100 * t), sr)
-    high = analysis.band_balance(np.sin(2 * np.pi * 10000 * t), sr)
+    low = loudness.band_balance(np.sin(2 * np.pi * 100 * t), sr)
+    high = loudness.band_balance(np.sin(2 * np.pi * 10000 * t), sr)
     assert low["low_db"] > -1 and high["high_db"] > -1
     assert high["low_db"] is None or high["low_db"] < -40
 
@@ -817,9 +826,9 @@ async def test_loudness_playback_program_matches_integrated(fx, call_tool) -> No
     assert levels["dynamic_range_db"] is not None
 
 
-@pytest.mark.parametrize("tool", [t.name for t in analysis.tools()])
+@pytest.mark.parametrize("tool", [t.name for t in _tools()])
 async def test_budget_probe_stays_inside_the_budget(fx, call_tool, tool) -> None:
-    definition = next(t for t in analysis.tools() if t.name == tool)
+    definition = next(t for t in _tools() if t.name == tool)
     arguments: dict[str, Any] = definition.budget_probe(fx)
     text, result = await call_tool(tool, arguments)
     assert result.is_error is False, text
