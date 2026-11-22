@@ -270,12 +270,12 @@ async def _refused(call_tool, arguments: dict[str, Any]) -> str:
 @pytest.mark.parametrize(
     ("arguments", "entry"),
     [
-        ({"op": "listDevices"}, "LiveSession.audio_inputs"),
-        ({"op": "record", "duration_sec": 2}, "AudioInputStream"),
-        ({"op": "captureMidi", "duration_sec": 2}, "LiveSession.midi_inputs"),
+        ({"op": "listDevices"}, "LiveSession.audio_devices"),
+        ({"op": "record", "duration_sec": 2}, "LiveSession"),
+        ({"op": "captureMidi", "duration_sec": 2}, "LiveSession"),
         (
             {"op": "liveThrough", "duration_sec": 2, "voice_change": {"preset": "brightIdol"}},
-            "AudioInputStream",
+            "LiveSession",
         ),
     ],
 )
@@ -288,15 +288,15 @@ async def test_each_op_refuses_naming_the_missing_entry(
     assert "Update libsonare." in text
 
 
-async def test_live_through_names_the_output_entry_when_the_input_exists(
+async def test_live_through_names_the_device_list_when_the_session_exists(
     call_tool, monkeypatch
 ) -> None:
-    monkeypatch.setattr(playback, "_has", lambda dotted: dotted == "AudioInputStream")
+    monkeypatch.setattr(playback, "_has", lambda dotted: dotted == "LiveSession")
     text = await _refused(
         call_tool,
         {"op": "liveThrough", "duration_sec": 2, "chain": [{"processor": "eq.parametric"}]},
     )
-    assert "LiveSession.audio_outputs" in text
+    assert "needs libsonare LiveSession.audio_devices," in text
 
 
 async def test_present_entries_do_not_run_silently(call_tool, monkeypatch) -> None:
@@ -314,7 +314,7 @@ async def test_duration_is_bounded(call_tool, no_backend, op, duration) -> None:
 
 async def test_duration_maximum_is_accepted(call_tool, no_backend) -> None:
     text = await _refused(call_tool, {"op": "record", "duration_sec": MAX_SECONDS})
-    assert "needs libsonare AudioInputStream" in text
+    assert "needs libsonare LiveSession," in text
 
 
 @pytest.mark.parametrize("op", ["record", "captureMidi"])

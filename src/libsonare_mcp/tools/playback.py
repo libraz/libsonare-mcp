@@ -377,15 +377,12 @@ def _has(dotted: str) -> bool:
 # Python entries each op needs, in the order they are checked.
 _DEVICE_ENTRIES: dict[str, tuple[tuple[str, ...], str]] = {
     "listDevices": (
-        ("LiveSession.audio_inputs", "LiveSession.audio_outputs", "LiveSession.midi_inputs"),
+        ("LiveSession.audio_devices", "LiveSession.midi_sources"),
         "listing audio and MIDI devices",
     ),
-    "record": (("AudioInputStream", "LiveSession.audio_inputs"), "recording an audio input"),
-    "captureMidi": (("LiveSession.midi_inputs", "LiveSession.open"), "capturing MIDI input"),
-    "liveThrough": (
-        ("AudioInputStream", "LiveSession.audio_outputs", "LiveSession.open"),
-        "live-through processing",
-    ),
+    "record": (("LiveSession", "LiveSession.audio_devices"), "recording an audio input"),
+    "captureMidi": (("LiveSession", "LiveSession.captured_midi"), "capturing MIDI input"),
+    "liveThrough": (("LiveSession", "LiveSession.audio_devices"), "live-through processing"),
 }
 
 
