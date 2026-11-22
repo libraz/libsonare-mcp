@@ -389,10 +389,7 @@ async def test_process_playback_render_folds_surround_to_binaural_stereo(
     assert "bad_key" in error_text(result)
 
 
-DEFAULT_HRTF = Path(libsonare.__file__).resolve().parents[4] / "src" / "playback" / "default.shrf"
-
-
-async def test_process_hrtf_path_selects_the_set(call_tool, tmp_path) -> None:
+async def test_process_hrtf_path_selects_the_set(fx, call_tool, tmp_path) -> None:
     path = tone_file(tmp_path / "surround.wav", 6, seconds=1.0)
     render = {"config": {"target": {"kind": "headphones"}}}
     broken = tmp_path / "broken.shrf"
@@ -403,13 +400,27 @@ async def test_process_hrtf_path_selects_the_set(call_tool, tmp_path) -> None:
     assert error_text(result)
     _, result = await call_tool("audio_process", {"path": path, "hrtf_path": str(broken)})
     assert "playback_render" in error_text(result)
-    if not DEFAULT_HRTF.exists():
-        pytest.skip("no SHRF file next to the libsonare checkout")
+    data, result = await call_tool("audio_process", {"path": path, "playback_render": render})
+    ok(result)
+    built_in, sr = read(data["files"][0]["path"])
+    shrf = fx.hrtf_left_ear
     data, result = await call_tool(
-        "audio_process", {"path": path, "playback_render": render, "hrtf_path": str(DEFAULT_HRTF)}
+        "audio_process", {"path": path, "playback_render": render, "hrtf_path": str(shrf)}
     )
     ok(result)
-    assert read(data["files"][0]["path"])[0].shape[0] == 2
+    chosen, _ = read(data["files"][0]["path"])
+    assert chosen.shape == built_in.shape == (2, sr)
+    assert not np.allclose(chosen, built_in, atol=1e-3)
+    source, _ = sf.read(path, dtype="float32", always_2d=True)
+    with libsonare.HrtfSet.from_bytes(shrf.read_bytes()) as hrtf:
+        direct = libsonare.render_playback(
+            np.ascontiguousarray(source).reshape(-1),
+            num_channels=6,
+            sample_rate=sr,
+            config=render["config"],
+            hrtf=hrtf,
+        )
+    np.testing.assert_allclose(chosen, np.asarray(direct, np.float32).T, atol=1e-4)
 
 
 # --- audio_master: chain document -----------------------------------------------------------

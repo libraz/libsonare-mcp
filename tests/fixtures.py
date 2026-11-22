@@ -8,6 +8,7 @@ its own destination, bounced through the SoundFont-less GM fallback bank.
 from __future__ import annotations
 
 import hashlib
+import struct
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -282,6 +283,23 @@ def project_song(directory: Path) -> Path:
     return path
 
 
+def hrtf_left_ear(directory: Path) -> Path:
+    """``left_ear.shrf``: a SHRF v1 HRTF set that feeds every direction to the left ear only.
+
+    One elevation row of four azimuths, float32, no ITD; each left HRIR is a unit impulse and
+    each right HRIR is silent. Layout as libsonare's ``src/playback/shrf_format.h`` states it.
+    """
+    taps, n_az, n_el = 32, 4, 1
+    header = struct.pack(
+        "<4sHBBIHHHHffff", b"SHRF", 1, 0, 0, SR, taps, n_az, n_el, 0, 360.0 / n_az, 0.0, 10.0, 1.0
+    )
+    hrir = np.zeros((n_el, n_az, 2, taps), dtype="<f4")
+    hrir[:, :, 0, 0] = 1.0
+    path = directory / "left_ear.shrf"
+    path.write_bytes(header + np.zeros(n_el * n_az, dtype="<f4").tobytes() + hrir.tobytes())
+    return path
+
+
 GENERATORS: dict[str, Callable[[Path], Path]] = {
     "sine_440": sine_440,
     "clicks_120": clicks_120,
@@ -293,4 +311,5 @@ GENERATORS: dict[str, Callable[[Path], Path]] = {
     "song_3min": song_3min,
     "smf_two_tracks": smf_two_tracks,
     "project_song": project_song,
+    "hrtf_left_ear": hrtf_left_ear,
 }
