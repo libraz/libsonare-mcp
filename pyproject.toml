@@ -56,7 +56,7 @@ dependencies = [
     "pillow>=13",
     "pydantic>=2.14",
     "anyio>=4.16",
-    "libcantus>=1.4,<2",
+    "libcantus>=1.4.3,<2",
 ]
 
 [project.urls]

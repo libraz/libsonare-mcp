@@ -442,11 +442,6 @@ async def test_analyze_inline_velocity_is_optional(call_tool) -> None:
     assert result.is_error is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="libcantus gives a lone sounding pitch class no chord segment, so V to a held tonic "
-    "loses its authentic cadence; delete this marker once a libcantus that cadences it is locked",
-)
 async def test_a_dominant_resolving_to_a_held_tonic_is_an_authentic_cadence(call_tool) -> None:
     notes = [
         *[{"pitch": p, "start_ppq": 0, "length_ppq": 4} for p in (60, 64, 67)],

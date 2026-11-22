@@ -318,12 +318,12 @@ wheels = [
 
 [[package]]
 name = "libcantus"
-version = "1.4.2"
+version = "1.4.3"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/36/3e/b289cdcd9c76be46dd58524fef82c590e8713a53bfd9abdaaf4363b98d1c/libcantus-1.4.2-py3-none-macosx_26_0_arm64.whl", hash = "sha256:48ee06a50325829bdc7ff1cacbfaa70faa7279f1035e1b1b7712eb7895d4a770", size = 2363144, upload-time = "2026-11-22T11:15:36.656Z" },
-    { url = "https://files.pythonhosted.org/packages/e3/50/2b85aeba0ab0e2d9d9c7cde3ab3a5044dac34852bc4b6c20479d48459d0c/libcantus-1.4.2-py3-none-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c17a5069a2e781033faed89d31641600d770a1485943d4235a56e0638a9ab7f2", size = 3175315, upload-time = "2026-11-22T11:15:38.289Z" },
-    { url = "https://files.pythonhosted.org/packages/5e/a6/23c89ad7063c7a2d98bb6a98ea29e75e90d9f8d91a899f3c577384d8cac6/libcantus-1.4.2-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:58efba582abfcc67d11c841055c5bf700e1e005742dc24de172b3f25235a185f", size = 3624544, upload-time = "2026-11-22T11:15:44.986Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/4e/90367c5d7074aa8857d029d2aa610fd4185c5a6f27b59bab122fbc3ea33b/libcantus-1.4.3-py3-none-macosx_26_0_arm64.whl", hash = "sha256:4c423c9c613dd6793660010a492caee8e1bb3f5ca859f21de131ef9386ce59d4", size = 2364078, upload-time = "2026-11-22T15:06:33.059Z" },
+    { url = "https://files.pythonhosted.org/packages/69/01/6cf638899f72b21a5dcf4894060820dd9ffb2873a5d52421d76dcdd3c151/libcantus-1.4.3-py3-none-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:fa3331abda5efab1c92ad40d4f166f1ee857335bfbfde49c5d3de74eb71e7fee", size = 3176587, upload-time = "2026-11-22T15:06:34.899Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/0a/935990f1482b058c0cec73fa3233d4dcba6d29d9cb4aea6b54872bba15d2/libcantus-1.4.3-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c4d8926f95a08fbeb5add63513ef1f14b3da0aab981dd34a8b957cf96f035401", size = 3625967, upload-time = "2026-11-22T15:06:36.827Z" },
 ]
 
 [[package]]
@@ -383,7 +383,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "anyio", specifier = ">=4.16" },
-    { name = "libcantus", specifier = ">=1.4,<2" },
+    { name = "libcantus", specifier = ">=1.4.3,<2" },
     { name = "libsonare", editable = "../libsonare/bindings/python" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "numpy", specifier = ">=2.4" },
