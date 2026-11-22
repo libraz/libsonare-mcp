@@ -77,7 +77,6 @@ packages = ["src/libsonare_mcp"]
 allow-direct-references = true
 
 [tool.uv.sources]
-libcantus = { path = "../libcantus/bindings/python" }
 libsonare = { path = "../libsonare/bindings/python", editable = true }
 
 [dependency-groups]

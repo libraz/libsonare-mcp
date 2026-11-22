@@ -319,7 +319,12 @@ wheels = [
 [[package]]
 name = "libcantus"
 version = "1.4.1"
-source = { directory = "../libcantus/bindings/python" }
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/45/fb/8861012db826518062233fa090796db6437b149292b8591f84ca281b7d01/libcantus-1.4.1-py3-none-macosx_26_0_arm64.whl", hash = "sha256:bb870405fc1ba47d9f0a06a0e195c8567d70581d9629874703263b056bda1c98", size = 2363110, upload-time = "2026-11-03T20:38:28.994Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/4d/e93b990e9af5bfdbc38c56e507a5d02fe24dd36f40600b5c38e37fe6b0a2/libcantus-1.4.1-py3-none-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ee4900e937d05381daf32aeabaf767b86914c9c0cc249f7d7cbe48df1e7faa27", size = 3175322, upload-time = "2026-11-03T20:38:30.864Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/b7/ef0adb8a52f485dee8ad518b3c91dc8ae7abe59b0b796507df7fc7303638/libcantus-1.4.1-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:82ff81ef2f225ea904cd18a8758719b73a3831272c4b005992d71d354cad2a49", size = 3624543, upload-time = "2026-11-03T20:38:33.005Z" },
+]
 
 [[package]]
 name = "libsonare"
@@ -345,12 +350,17 @@ dev = [
     { name = "h5py", specifier = ">=3.12" },
     { name = "mypy", specifier = ">=1.13" },
     { name = "pytest", specifier = ">=9.0.2" },
-    { name = "ruff", specifier = ">=0.8" },
+    { name = "ruff", specifier = ">=0.17.6" },
     { name = "sounddevice", specifier = ">=0.5" },
 ]
 lint = [
     { name = "clang-format", specifier = "==18.1.8" },
-    { name = "ruff", specifier = ">=0.8" },
+    { name = "ruff", specifier = ">=0.17.6" },
+]
+test = [{ name = "pytest", specifier = ">=9.0.2" }]
+wheel = [
+    { name = "auditwheel", specifier = ">=6" },
+    { name = "wheel", specifier = ">=0.45" },
 ]
 
 [[package]]
@@ -379,7 +389,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "anyio", specifier = ">=4.16" },
-    { name = "libcantus", directory = "../libcantus/bindings/python" },
+    { name = "libcantus", specifier = ">=1.4,<2" },
     { name = "libsonare", editable = "../libsonare/bindings/python" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "numpy", specifier = ">=2.4" },
