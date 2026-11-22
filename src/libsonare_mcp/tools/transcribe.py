@@ -150,11 +150,14 @@ def _transcribe_blocking(
             samples, sr, tempo_bpm=args.tempo_bpm, polyphonic=args.polyphonic
         )
         scratch.set_midi_events(clip, result.events)
+        note_count = result.note_count
     else:
-        scratch.transcribe_to_clip(clip, samples, sr, polyphonic=args.polyphonic)
+        note_count = scratch.transcribe_to_clip(clip, samples, sr, polyphonic=args.polyphonic)
     if args.quantize_ppq is not None:
         scratch.bake_midi_fx(clip, {"quantizePpq": args.quantize_ppq, "quantizeStrength": 1.0})
     data = scratch.export_smf()
+    # A clip without notes exports no MIDI-bearing track for the reader to open.
+    targets = libsonare.note_targets_from_smf(data) if note_count else []
     rows = [
         {
             "pitch": round(t.target_midi),
@@ -162,7 +165,7 @@ def _transcribe_blocking(
             "start_sec": round_or_none(t.start_sec, 3),
             "end_sec": round_or_none(t.end_sec, 3),
         }
-        for t in libsonare.note_targets_from_smf(data)
+        for t in targets
     ]
     return data, rows, origin, warnings
 

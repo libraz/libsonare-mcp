@@ -440,6 +440,16 @@ async def test_transcribe_with_context_uses_its_tempo_map(call_tool, melody, fx,
     assert note_starts(data) == pytest.approx(expected, abs=0.06)
 
 
+@pytest.mark.parametrize("tempo", [{"tempo_bpm": 120.0}, {}], ids=["given", "derived"])
+async def test_transcribe_of_silence_writes_an_empty_file(call_tool, tmp_path, tempo) -> None:
+    path = write_wav(tmp_path / "quiet.wav", np.zeros(SR * 3))
+    out = tmp_path / "quiet.mid"
+    data, result = await call_tool("audio_transcribe", {"path": path, "output": str(out), **tempo})
+    ok(result)
+    assert data["note_count"] == 0 and data["notes"] == []
+    assert "No notes were found" in data["summary"] and out.exists()
+
+
 async def test_transcribe_range_keeps_file_times(call_tool, melody) -> None:
     window = {"start_sec": 2 * NOTE_SEC, "end_sec": 4 * NOTE_SEC}
     data, result = await call_tool(

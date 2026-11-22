@@ -14,7 +14,11 @@ from libsonare_mcp.tools import diagnose
 
 pytestmark = pytest.mark.anyio
 
-MODULES = ("libsonare_mcp.tools.loudness",)
+MODULES = (
+    "libsonare_mcp.tools.diagnose",
+    "libsonare_mcp.tools.loudness",
+    "libsonare_mcp.tools.repair",
+)
 
 SR = 48000
 QUIET_DBFS = -150.0
@@ -103,3 +107,17 @@ async def test_band_balance_is_null_only_without_energy(call_tool, tmp_path, sig
     else:
         assert bands["mid_db"] == pytest.approx(0.0, abs=0.01)
         assert all(v is not None for v in bands.values())
+
+
+# The core's repair analysis reads a silent file's integrated loudness (null on its wire) as a
+# float and fails; audio_diagnose and audio_repair auto both go through it.
+@pytest.mark.needs_core
+@pytest.mark.parametrize(
+    ("tool", "extra"),
+    [("audio_diagnose", {}), ("audio_repair", {"auto": True, "dry_run": True})],
+    ids=["diagnose", "repair"],
+)
+async def test_silence_is_analyzed_not_refused(call_tool, tmp_path, tool, extra) -> None:
+    path = _write(tmp_path / "silence.wav", *SIGNALS["silence"](_tone()))
+    data, result = await call_tool(tool, {"path": str(path), **extra})
+    assert result.is_error is False, data
