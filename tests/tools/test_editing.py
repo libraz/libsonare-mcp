@@ -356,6 +356,15 @@ async def test_pitch_shift_to_key_takes_the_shortest_move(fx, call_tool) -> None
     assert data["applied"][0]["pitch_semitones"] == 2
 
 
+async def test_pitch_shift_reads_the_key_audio_analyze_reports(fx, call_tool) -> None:
+    """song_am is A minor; the plain chroma ranking reads its relative major."""
+    data, _, _ = await run_ops(
+        call_tool, fx.song_am, [{"op": "pitchShift", "to_key": "B minor"}], bit_depth="float32"
+    )
+    step = data["applied"][0]
+    assert (step["detected_key"], step["pitch_semitones"]) == ("A minor", 2)
+
+
 async def test_stereo_pitch_shift_warns_about_phase(fx, call_tool) -> None:
     data, _, _ = await run_ops(
         call_tool,

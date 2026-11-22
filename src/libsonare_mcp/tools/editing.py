@@ -24,7 +24,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import audio_io, jobs
+from ..core import audio_io, jobs, leadsheet
 from ..core.audio_io import (
     LOW_CONFIDENCE,
     TIME_EPS,
@@ -733,10 +733,12 @@ def _trim_silence(state: _Edit, op: TrimSilenceOp) -> None:
 
 
 def _detect_key(state: _Edit) -> tuple[int, str, float]:
-    found = libsonare.detect_key(
-        cast(Any, audio_io.mono(state.channels)), state.sample_rate, modes=["major", "minor"]
-    )
-    return int(found.root), str(found.mode), float(found.confidence)
+    """The key audio_analyze reports for the audio at this point, as major or minor."""
+    mono = audio_io.mono(state.channels)
+    analysis = leadsheet.full_analysis(mono, state.sample_rate)
+    ranked = leadsheet.ranked_keys(mono, state.sample_rate, analysis)
+    best = next(k for k in ranked if k["mode"] in ("major", "minor"))
+    return int(best["tonic_pc"]), str(best["mode"]), float(best["confidence"])
 
 
 def _shortest(semitones: int) -> int:
