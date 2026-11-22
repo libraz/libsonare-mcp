@@ -16,8 +16,7 @@ from pydantic import Field, field_validator
 
 from ..core import audio_io, jobs, leadsheet, metering
 from ..core.errors import ToolError
-from ..core.metering import HIGH_BAND_HZ, LOW_BAND_HZ
-from ..core.response import db, num
+from ..core.response import num
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -53,24 +52,6 @@ NAMING_ALLOW: dict[str, str] = {
     "key_confidence": "estimator score in [0, 1]",
     "stereo_correlation": "correlation coefficient in [-1, 1]",
 }
-
-
-def band_balance(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
-    """Spectral power below 250 Hz, 250 Hz-4 kHz and above 4 kHz, in dB of the total."""
-    freqs, power = metering.average_spectrum(
-        mono, sample_rate, 4096 if sample_rate >= 32000 else 2048
-    )
-    masks = {
-        "low": freqs < LOW_BAND_HZ,
-        "mid": (freqs >= LOW_BAND_HZ) & (freqs <= HIGH_BAND_HZ),
-        "high": freqs > HIGH_BAND_HZ,
-    }
-    total = float(power.sum())
-    out: dict[str, Any] = {"low_band_max_hz": LOW_BAND_HZ, "high_band_min_hz": HIGH_BAND_HZ}
-    for name, mask in masks.items():
-        part = float(power[mask].sum())
-        out[f"{name}_db"] = db(part / total) if total > 0 else None
-    return out
 
 
 CompareMode = Literal["summary", "reference", "align", "similarity"]
@@ -183,7 +164,10 @@ def _input_row(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     meters = audio_io.cached(buffer, "audio_compare.meters", {}, lambda: _meters(buffer))
     music = audio_io.cached(buffer, "audio_compare.music", {}, lambda: _music(buffer))
     balance = audio_io.cached(
-        buffer, "audio_compare.bands", {}, lambda: band_balance(buffer.mono(), buffer.sample_rate)
+        buffer,
+        "audio_compare.bands",
+        {},
+        lambda: metering.band_balance(buffer.mono(), buffer.sample_rate),
     )
     return {
         "path": str(buffer.info.path),
@@ -277,7 +261,7 @@ def _pair_row(
         "true_peak_diff_db": _diff(row["true_peak_dbtp"], base_row["true_peak_dbtp"]),
         "band_diff_db": {
             f"{k}_db": _diff(row["band_balance"][f"{k}_db"], base_row["band_balance"][f"{k}_db"])
-            for k in ("low", "mid", "high")
+            for k in ("low", "mid", "high", "tilt")
         },
         "tempo_diff_bpm": _diff(row["tempo_bpm"], base_row["tempo_bpm"]),
         "key_match": (

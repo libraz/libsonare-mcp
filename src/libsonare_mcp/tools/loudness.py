@@ -285,42 +285,6 @@ class LoudnessArgs(DetailArgs):
         return value
 
 
-def band_balance(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
-    """Share of spectral power below 250 Hz, 250 Hz-4 kHz and above 4 kHz, in dB of the total.
-
-    Measured with a Hann STFT at the file's own sample rate, so content above 11 kHz counts.
-    """
-    n_fft = 4096 if sample_rate >= 32000 else 2048
-    x = np.asarray(mono, dtype=np.float32)
-    if x.size < n_fft:
-        x = np.pad(x, (0, n_fft - x.size))
-    window = np.hanning(n_fft).astype(np.float32)
-    freqs = np.fft.rfftfreq(n_fft, 1.0 / sample_rate)
-    masks = {
-        "low": freqs < metering.LOW_BAND_HZ,
-        "mid": (freqs >= metering.LOW_BAND_HZ) & (freqs <= metering.HIGH_BAND_HZ),
-        "high": freqs > metering.HIGH_BAND_HZ,
-    }
-    frames = np.lib.stride_tricks.sliding_window_view(x, n_fft)[:: n_fft // 2]
-    power = {k: 0.0 for k in masks}
-    for i in range(0, frames.shape[0], 256):
-        spec = np.abs(np.fft.rfft(frames[i : i + 256] * window, axis=1)) ** 2
-        for name, mask in masks.items():
-            power[name] += float(spec[:, mask].sum(dtype=np.float64))
-    total = sum(power.values())
-    out: dict[str, Any] = {
-        "low_band_max_hz": metering.LOW_BAND_HZ,
-        "high_band_min_hz": metering.HIGH_BAND_HZ,
-    }
-    for name, value in power.items():
-        out[f"{name}_db"] = (
-            num(10 * math.log10(value / total), 2) if total > 0 and value > 0 else None
-        )
-    if out["low_db"] is not None and out["high_db"] is not None:
-        out["tilt_db"] = num(out["high_db"] - out["low_db"], 2)
-    return out
-
-
 def _preview(buffer: audio_io.AudioBuffer, names: list[str]) -> list[dict[str, Any]]:
     table = [
         libsonare.StreamingPlatform(
@@ -395,7 +359,7 @@ def _measure_loudness(buffer: audio_io.AudioBuffer, names: list[str]) -> dict[st
         levels["stereo_width"] = num(libsonare.metering_stereo_width(left, right, sr))
     return {
         "levels": levels,
-        "band_balance": band_balance(mono, sr),
+        "band_balance": metering.band_balance(mono, sr),
         "platforms": _preview(buffer, names),
         "momentary": list(series.momentary_lufs),
         "short_term": list(series.short_term_lufs),

@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from libsonare_mcp.core import cache
+from libsonare_mcp.core import cache, metering
 from libsonare_mcp.core.leadsheet import derive_leadsheet
 from libsonare_mcp.tools import analysis, features, loudness, pitch
 
@@ -421,8 +421,8 @@ async def test_loudness_platform_subset_and_full_detail(fx, call_tool) -> None:
 async def test_loudness_band_balance_sees_high_frequencies() -> None:
     sr = 48000
     t = np.arange(sr * 2) / sr
-    low = loudness.band_balance(np.sin(2 * np.pi * 100 * t), sr)
-    high = loudness.band_balance(np.sin(2 * np.pi * 10000 * t), sr)
+    low = metering.band_balance(np.sin(2 * np.pi * 100 * t), sr)
+    high = metering.band_balance(np.sin(2 * np.pi * 10000 * t), sr)
     assert low["low_db"] > -1 and high["high_db"] > -1
     assert high["low_db"] is None or high["low_db"] < -40
 

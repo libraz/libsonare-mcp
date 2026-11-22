@@ -75,7 +75,7 @@ async def test_master_reaches_target_and_ceiling(fx, call_tool) -> None:
     assert peak <= -1.0
     assert data["target_lufs"] == -14 and data["ceiling_dbtp"] == -1
     assert data["before"]["integrated_lufs"] < data["after"]["integrated_lufs"]
-    assert set(data["change"]["band_balance"]) == {"low_db", "mid_db", "high_db"}
+    assert set(data["change"]["band_balance"]) == {"low_db", "mid_db", "high_db", "tilt_db"}
 
 
 async def test_master_preset_on_range(fx, call_tool) -> None:
@@ -586,3 +586,40 @@ async def test_budget_probe(tool, fx, call_tool) -> None:
     _, result = await call_tool(tool.name, tool.budget_probe(fx))
     ok(result)
     assert len(result.content[0].text) <= response.DEFAULT_MAX_CHARS
+
+
+async def test_every_band_balance_reads_the_same(fx) -> None:
+    import json
+
+    from mcp import Client, types
+
+    from libsonare_mcp.server import build_server
+
+    server = build_server(
+        modules=(*MODULES, "libsonare_mcp.tools.loudness", "libsonare_mcp.tools.compare")
+    )
+    path = str(fx.song_am)
+    calls = {
+        "audio_loudness": {"path": path},
+        "audio_compare": {"paths": [path, str(fx.lowpassed)]},
+        "audio_process": {"path": path, "chain": []},
+        "audio_master": {"path": path, "target_lufs": -14},
+        "audio_repair": {"path": path, "stages": [{"stage": "declick"}]},
+    }
+    seen = {}
+    for name, arguments in calls.items():
+        async with Client(server) as client:
+            result = await client.call_tool(name, arguments)
+        ok(result)
+        data = json.loads(next(b.text for b in result.content if isinstance(b, types.TextContent)))
+        if name == "audio_loudness":
+            seen[name] = data["band_balance"]
+        elif name == "audio_compare":
+            seen[name] = data["inputs"][0]["band_balance"]
+        else:
+            seen[name] = data["before"]["band_balance"]
+    keys = ("low_db", "mid_db", "high_db", "tilt_db")
+    reference = seen["audio_loudness"]
+    for name, balance in seen.items():
+        assert balance == pytest.approx(reference, abs=1e-9), name
+        assert all(balance[k] is not None for k in keys), name

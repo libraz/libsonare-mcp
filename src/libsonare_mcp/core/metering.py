@@ -1,10 +1,14 @@
 """Measurement conventions the tools report against.
 
-The BS.1770 meter windows and the edges of the low / mid / high band balance. Every tool
-that reports a momentary or short-term level, or a band balance, uses these values.
+The BS.1770 meter windows and the low / mid / high band balance. Every tool that reports
+a momentary or short-term level uses these windows, and every band balance comes from
+``band_balance``.
 """
 
 from __future__ import annotations
+
+import math
+from typing import Any
 
 import numpy as np
 
@@ -28,3 +32,35 @@ def average_spectrum(
     for i in range(0, frames.shape[0], 256):
         power += (np.abs(np.fft.rfft(frames[i : i + 256] * window, axis=1)) ** 2).sum(axis=0)
     return np.fft.rfftfreq(n_fft, 1.0 / sample_rate), power / frames.shape[0]
+
+
+BAND_EDGE_KEYS = ("low_band_max_hz", "high_band_min_hz")
+
+
+def _share_db(part: float, total: float) -> float | None:
+    return round(10.0 * math.log10(part / total), 2) if total > 0 and part > 0 else None
+
+
+def band_balance(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
+    """The low / mid / high band balance every tool reports.
+
+    ``low_db``, ``mid_db`` and ``high_db`` are each band's share of the total spectral power
+    in dB: below ``LOW_BAND_HZ``, from ``LOW_BAND_HZ`` to ``HIGH_BAND_HZ`` inclusive, and above
+    ``HIGH_BAND_HZ``. The power is the Hann STFT average at the file's own sample rate
+    (4096-point frames from 32 kHz up, 2048 below, half overlap), so content above 11 kHz
+    counts. ``tilt_db`` is ``high_db - low_db``. A band with no power reads ``None``, and so
+    does a tilt that needs it.
+    """
+    freqs, power = average_spectrum(mono, sample_rate, 4096 if sample_rate >= 32000 else 2048)
+    total = float(power.sum())
+    low = _share_db(float(power[freqs < LOW_BAND_HZ].sum()), total)
+    mid = _share_db(float(power[(freqs >= LOW_BAND_HZ) & (freqs <= HIGH_BAND_HZ)].sum()), total)
+    high = _share_db(float(power[freqs > HIGH_BAND_HZ].sum()), total)
+    return {
+        "low_band_max_hz": LOW_BAND_HZ,
+        "high_band_min_hz": HIGH_BAND_HZ,
+        "low_db": low,
+        "mid_db": mid,
+        "high_db": high,
+        "tilt_db": None if low is None or high is None else round(high - low, 2),
+    }

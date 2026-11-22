@@ -15,13 +15,10 @@ import libsonare
 import numpy as np
 from pydantic import Field
 
-from . import audio_io
+from . import audio_io, metering
 from .audio_io import AudioBuffer, AudioWriteArgs
-from .metering import HIGH_BAND_HZ, LOW_BAND_HZ
 from .schema import ToolContext
 from .timefmt import TimeRange
-
-BAND_FRAME = 8192
 
 RANGE_FIELD = Field(
     default=None,
@@ -50,27 +47,6 @@ def r(value: float | None, digits: int = 2) -> float | None:
     return None if value is None else round(float(value), digits)
 
 
-def _band_balance(mono: np.ndarray, sample_rate: int) -> dict[str, float | None]:
-    """Share of spectral power below 250 Hz, 250 Hz..4 kHz and above 4 kHz, in dB."""
-    frames = max(1, len(mono) // BAND_FRAME)
-    padded = np.zeros(frames * BAND_FRAME, dtype=np.float64)
-    usable = min(len(mono), padded.size)
-    padded[:usable] = mono[:usable]
-    blocks = padded.reshape(frames, BAND_FRAME) * np.hanning(BAND_FRAME)
-    power = (np.abs(np.fft.rfft(blocks, axis=1)) ** 2).sum(axis=0)
-    freqs = np.fft.rfftfreq(BAND_FRAME, 1.0 / sample_rate)
-    total = float(power.sum())
-    bands = {
-        "low": power[freqs < LOW_BAND_HZ].sum(),
-        "mid": power[(freqs >= LOW_BAND_HZ) & (freqs <= HIGH_BAND_HZ)].sum(),
-        "high": power[freqs > HIGH_BAND_HZ].sum(),
-    }
-    return {
-        f"{name}_db": (r(10 * np.log10(value / total)) if total > 0 and value > 0 else None)
-        for name, value in bands.items()
-    }
-
-
 def measure(data: np.ndarray, sample_rate: int) -> dict[str, Any]:
     """Integrated LUFS (BS.1770 channel sum), true peak, LRA and band balance."""
     data = np.atleast_2d(np.asarray(data, dtype=np.float32))
@@ -81,13 +57,15 @@ def measure(data: np.ndarray, sample_rate: int) -> dict[str, Any]:
         "integrated_lufs": r(loud.integrated_lufs),
         "true_peak_dbtp": r(peak),
         "loudness_range_lu": r(loud.loudness_range_lu),
-        "band_balance": _band_balance(audio_io.mono(data), sample_rate),
+        "band_balance": metering.band_balance(audio_io.mono(data), sample_rate),
     }
 
 
 def _diff(after: Any, before: Any) -> Any:
     if isinstance(after, dict) and isinstance(before, dict):
-        return {k: _diff(after[k], before.get(k)) for k in after}
+        return {
+            k: _diff(after[k], before.get(k)) for k in after if k not in metering.BAND_EDGE_KEYS
+        }
     if isinstance(after, int | float) and isinstance(before, int | float):
         return round(after - before, 2)
     return None
