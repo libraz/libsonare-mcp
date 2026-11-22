@@ -57,6 +57,14 @@ def num(value: Any, digits: int = 3) -> Reported:
     return round(number, digits) if math.isfinite(number) else None
 
 
+def diff(a: Reported, b: Reported, digits: int = 2) -> Reported:
+    """``a - b`` of two reported numbers: a silent side makes it silent (null), and an
+    unmeasured side leaves it unmeasured."""
+    if isinstance(a, Absent) or isinstance(b, Absent):
+        return ABSENT
+    return None if a is None or b is None else num(a - b, digits)
+
+
 def page(
     items: list[Any], offset: int, limit: int, field: str, truncated: list[dict[str, Any]]
 ) -> list[Any]:
@@ -79,7 +87,7 @@ def max_chars() -> int:
 
 
 def sanitize(value: Any, warnings: list[str], where: str = "") -> Any:
-    """Convert to JSON-native values; NaN/Inf become ``None`` with one warning per field."""
+    """Convert to JSON-native values; a non-finite number follows :func:`num` with a warning."""
     if isinstance(value, Mapping):
         out = {
             str(k): sanitize(v, warnings, f"{where}.{k}" if where else str(k))
@@ -92,19 +100,30 @@ def sanitize(value: Any, warnings: list[str], where: str = "") -> Any:
     if isinstance(value, np.ndarray):
         return sanitize(value.tolist(), warnings, where)
     if isinstance(value, list | tuple):
-        items = [sanitize(v, warnings, where) for v in value]
-        return [None if isinstance(v, Absent) else v for v in items]
+        # A list keeps its positions, so an unmeasured item stays as a null placeholder.
+        return [_item(v, warnings, where) for v in value]
     if isinstance(value, np.generic):
         return sanitize(value.item(), warnings, where)
     if isinstance(value, Path):
         return str(value)
     if isinstance(value, float) and not math.isfinite(value):
-        shown = "left out" if math.isnan(value) else "returned as null"
-        note = f"{where or 'a value'} was not finite ({value}) and is {shown}"
-        if note not in warnings:
-            warnings.append(note)
+        _warn(warnings, where, value, "left out" if math.isnan(value) else "returned as null")
         return num(value)
     return value
+
+
+def _item(value: Any, warnings: list[str], where: str) -> Any:
+    if isinstance(value, float) and math.isnan(value):
+        _warn(warnings, where, value, "returned as null")
+        return None
+    out = sanitize(value, warnings, where)
+    return None if isinstance(out, Absent) else out
+
+
+def _warn(warnings: list[str], where: str, value: float, shown: str) -> None:
+    note = f"{where or 'a value'} was not finite ({value}) and is {shown}"
+    if note not in warnings:
+        warnings.append(note)
 
 
 def dumps(data: Mapping[str, Any]) -> str:

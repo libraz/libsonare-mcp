@@ -17,7 +17,7 @@ from pydantic import Field
 
 from . import audio_io, metering
 from .audio_io import AudioBuffer, AudioWriteArgs
-from .response import num, stated
+from .response import ABSENT, diff, num, stated
 from .schema import ToolContext
 from .timefmt import TimeRange
 
@@ -59,13 +59,13 @@ def measure(data: np.ndarray, sample_rate: int) -> dict[str, Any]:
 
 
 def _diff(after: Any, before: Any) -> Any:
-    if isinstance(after, dict) and isinstance(before, dict):
+    if isinstance(after, dict):
         return {
-            k: _diff(after[k], before.get(k)) for k in after if k not in metering.BAND_EDGE_KEYS
+            k: _diff(after[k], before.get(k, ABSENT))
+            for k in after
+            if k not in metering.BAND_EDGE_KEYS
         }
-    if isinstance(after, int | float) and isinstance(before, int | float):
-        return round(after - before, 2)
-    return None
+    return diff(after, before)
 
 
 def report(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:

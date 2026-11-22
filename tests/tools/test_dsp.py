@@ -156,6 +156,20 @@ async def test_window_is_reported_to_the_millisecond(fx, call_tool) -> None:
     assert data["window"] == {"start_sec": 1.012, "end_sec": 2.5}
 
 
+@pytest.mark.parametrize(
+    ("tool", "extra"),
+    [
+        ("audio_process", {"chain": []}),
+        ("audio_master", {"dry_run": True}),
+        ("audio_repair", {"stages": [{"stage": "declick"}], "dry_run": True}),
+    ],
+)
+async def test_a_whole_file_leaves_the_window_out(fx, call_tool, tool, extra) -> None:
+    data, result = await call_tool(tool, {"path": str(fx.sine_440), **extra})
+    ok(result)
+    assert "window" not in data, data
+
+
 async def test_process_mono_input_and_empty_chain_with_range(fx, call_tool) -> None:
     data, result = await call_tool(
         "audio_process",

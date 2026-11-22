@@ -19,7 +19,7 @@ PACKAGE = "libsonare_mcp"
 CORE_IMPORTS: dict[str, frozenset[str]] = {
     "_tempo_map": frozenset({"errors"}),
     "acoustics": frozenset(),
-    "audio_io": frozenset({"cache", "errors", "paths", "schema", "timefmt"}),
+    "audio_io": frozenset({"cache", "errors", "paths", "response", "schema", "timefmt"}),
     "cache": frozenset(),
     "cantus_ops": frozenset(),
     "catalog": frozenset({"cantus_ops", "errors", "schema"}),

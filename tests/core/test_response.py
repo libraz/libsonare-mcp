@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from libsonare_mcp.core import response
 
@@ -36,6 +37,25 @@ def test_sanitize_dataclass_records() -> None:
     data = response.sanitize({"r": _Record("x", _Inner(float("nan")), (1.0, 2.0))}, warnings)
     assert data == {"r": {"name": "x", "inner": {}, "values": [1.0, 2.0]}}
     assert warnings == ["r.inner.gain_db was not finite (nan) and is left out"]
+
+
+def test_sanitize_keeps_a_list_position_as_null() -> None:
+    warnings: list[str] = []
+    data = response.sanitize({"v": [1.0, float("nan"), float("-inf")]}, warnings)
+    assert data == {"v": [1.0, None, None]}
+    assert warnings == [
+        "v was not finite (nan) and is returned as null",
+        "v was not finite (-inf) and is returned as null",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [(1.0, 0.25, 0.75), (None, 1.0, None), (1.0, None, None), (response.ABSENT, None, "absent")],
+)
+def test_diff_keeps_the_three_states(a, b, expected) -> None:
+    got = response.diff(a, b)
+    assert got is response.ABSENT if expected == "absent" else got == expected
 
 
 def test_under_budget_is_untouched() -> None:

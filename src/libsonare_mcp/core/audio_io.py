@@ -31,6 +31,7 @@ from pydantic import Field, field_validator, model_validator
 
 from . import cache, paths
 from .errors import ToolError
+from .response import ABSENT, Absent
 from .schema import DetailArgs, StrictModel, ToolContext
 from .timefmt import TimeRange, check_range
 
@@ -1037,9 +1038,10 @@ def window_offset(buffer: AudioBuffer) -> float:
     return buffer.window[0] if buffer.window else 0.0
 
 
-def window_json(buffer: AudioBuffer) -> dict[str, float] | None:
+def window_json(buffer: AudioBuffer) -> dict[str, float] | Absent:
+    """The analysed range on the file timeline; left out when the whole file was read."""
     if buffer.window is None:
-        return None
+        return ABSENT
     return {"start_sec": round(buffer.window[0], 3), "end_sec": round(buffer.window[1], 3)}
 
 

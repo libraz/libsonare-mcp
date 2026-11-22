@@ -16,7 +16,7 @@ from pydantic import Field, field_validator
 
 from ..core import audio_io, jobs, leadsheet, metering
 from ..core.errors import ToolError
-from ..core.response import ABSENT, Absent, Reported, num, stated
+from ..core.response import ABSENT, Reported, diff, num, stated
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -187,14 +187,6 @@ _CONCISE_DROP = (
 )
 
 
-def _diff(a: Reported, b: Reported, digits: int = 2) -> Reported:
-    """A difference of two reported numbers: a silent side makes it silent (null), and an
-    unmeasured side leaves it unmeasured."""
-    if isinstance(a, Absent) or isinstance(b, Absent):
-        return ABSENT
-    return None if a is None or b is None else num(a - b, digits)
-
-
 def _delay_samples(
     source: np.ndarray, reference: np.ndarray, sr: int, ref_sr: int, max_offset_sec: float
 ) -> int:
@@ -259,13 +251,13 @@ def _pair_row(
     return {
         "path": row["path"],
         "vs": base_row["path"],
-        "loudness_diff_lu": _diff(row["integrated_lufs"], base_row["integrated_lufs"]),
-        "true_peak_diff_db": _diff(row["true_peak_dbtp"], base_row["true_peak_dbtp"]),
+        "loudness_diff_lu": diff(row["integrated_lufs"], base_row["integrated_lufs"]),
+        "true_peak_diff_db": diff(row["true_peak_dbtp"], base_row["true_peak_dbtp"]),
         "band_diff_db": {
-            f"{k}_db": _diff(row["band_balance"][f"{k}_db"], base_row["band_balance"][f"{k}_db"])
+            f"{k}_db": diff(row["band_balance"][f"{k}_db"], base_row["band_balance"][f"{k}_db"])
             for k in ("low", "mid", "high", "tilt")
         },
-        "tempo_diff_bpm": _diff(row["tempo_bpm"], base_row["tempo_bpm"]),
+        "tempo_diff_bpm": diff(row["tempo_bpm"], base_row["tempo_bpm"]),
         "key_match": (
             None if row["key"] is None or base_row["key"] is None else row["key"] == base_row["key"]
         ),
@@ -589,8 +581,8 @@ def _compare_summary(args: CompareArgs, out: dict[str, Any], rows: list[dict[str
     if args.mode == "reference":
         # The all-channel integrated loudness, as inputs reports it; the pair analyses
         # measure mono downmixes.
-        diff = out["differences"][0]
-        lu = diff["loudness_diff_lu"]
+        pair = out["differences"][0]
+        lu = pair["loudness_diff_lu"]
         level = (
             f"{names[1]} is {lu:+.1f} LU relative to the reference {names[0]} "
             f"({rows[1]['integrated_lufs']} vs {rows[0]['integrated_lufs']} LUFS)"
@@ -599,7 +591,7 @@ def _compare_summary(args: CompareArgs, out: dict[str, Any], rows: list[dict[str
             f"({stated(rows[1]['integrated_lufs'], 'LUFS')} vs "
             f"{stated(rows[0]['integrated_lufs'], 'LUFS')})"
         )
-        return f"{level}; its content is {diff['offset']['offset_sec']} s later than the reference."
+        return f"{level}; its content is {pair['offset']['offset_sec']} s later than the reference."
     loud = [
         f"{n} {d['loudness_diff_lu']:+.1f} LU"
         for n, d in zip(names[1:], out["differences"], strict=True)
