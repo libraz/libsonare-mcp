@@ -22,7 +22,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, model_validator
 
-from ..core import audio_io, jobs, paths, render
+from ..core import audio_io, jobs, metering, paths, render
 from ..core.catalog import cantus
 from ..core.errors import ToolError, unknown_name_message
 from ..core.metering import METER_HOP_SEC, MOMENTARY_WINDOW_SEC, SHORT_TERM_WINDOW_SEC
@@ -415,7 +415,8 @@ def _cqt(view: _View) -> tuple[bytes, dict[str, Any], str]:
                 gamma,
             )
         mag = np.asarray(res.magnitude, dtype=np.float32)
-        return 20.0 * np.log10(np.maximum(mag, 1e-6)), list(res.frequencies)
+        db = metering.grid_db(mag, power=False, top_db=render.DB_RANGE)
+        return db, list(res.frequencies)
 
     db, freqs = view.cached("cqt", {"hop": hop, "bins": bins, "gamma": gamma}, compute)
     axis = render.YAxis("notes", float(freqs[0]), float(freqs[-1]), "pitch (log frequency)")
@@ -640,8 +641,7 @@ def _reassigned(view: _View) -> tuple[bytes, dict[str, Any], str]:
             range=((0.0, math.log2(hi / LOG_FMIN_HZ)), (0.0, view.buffer.duration)),
             weights=power[ok],
         )
-        db = 10.0 * np.log10(np.maximum(grid, 1e-12))
-        return (db - db.max()).astype(np.float32)
+        return metering.grid_db(grid, power=True, top_db=render.DB_RANGE)
 
     db = view.cached("reassigned", {"hop": hop}, compute)
     axis = render.YAxis("hz_log", LOG_FMIN_HZ, hi, "frequency (Hz, log scale)")
@@ -690,7 +690,9 @@ def _scope(view: _View) -> tuple[bytes, dict[str, Any], str]:
             "max_radius": round(float(report.max_radius), 3),
         }
     counts, _, _ = np.histogram2d(y, x, bins=SCOPE_CELLS, range=(y_range, x_range))
-    density = 10.0 * np.log10(np.maximum(counts / max(counts.max(), 1.0), 1e-12))
+    density = metering.grid_db(
+        counts, power=True, top_db=render.DB_RANGE, ref=max(float(counts.max()), 1.0)
+    )
     png, meta = view.draw(
         render.heatmap,
         density,

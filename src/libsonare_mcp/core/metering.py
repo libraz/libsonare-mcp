@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import libsonare
 import numpy as np
 
 from . import audio_io
@@ -18,6 +19,14 @@ SHORT_TERM_WINDOW_SEC = 3.0
 METER_HOP_SEC = 0.1
 LOW_BAND_HZ = 250.0
 HIGH_BAND_HZ = 4000.0
+
+
+def grid_db(values: np.ndarray, *, power: bool, top_db: float, ref: float = 1.0) -> np.ndarray:
+    """A power or magnitude grid of any shape in dB through the library's conversion."""
+    grid = np.asarray(values, dtype=np.float32)
+    convert = libsonare.power_to_db if power else libsonare.amplitude_to_db
+    flat = convert(grid.ravel(), ref=ref, top_db=top_db)
+    return np.asarray(flat, dtype=np.float32).reshape(grid.shape)
 
 
 def average_spectrum(

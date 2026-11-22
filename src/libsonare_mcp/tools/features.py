@@ -17,7 +17,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator
 
-from ..core import audio_io, jobs, paths
+from ..core import audio_io, jobs, metering, paths, render
 from ..core.pitch import PITCH_CLASS_NAMES
 from ..core.response import (
     SeriesResolution,
@@ -95,7 +95,8 @@ class FeaturesArgs(DetailArgs):
             "mfccDelta, chroma, chromaCqt, chromaCens, nnlsChroma, bassChroma, tonnetz, "
             "onsetStrength, onsetStrengthMulti, spectralFlux, poly, plp, tempogram, "
             "fourierTempogram, cyclicTempogram, tempogramRatio, spectrum (octave-band level in "
-            "dB over time). Defaults to centroid, bandwidth, rolloff, flatness, zcr, rms."
+            f"dB over time, floored {render.DB_RANGE:g} dB below its loudest cell like the mel "
+            "view). Defaults to centroid, bandwidth, rolloff, flatness, zcr, rms."
         ),
     )
     tempogram_mode: libsonare.TempogramMode | None = Field(
@@ -142,7 +143,10 @@ def _matrix(values: Any) -> np.ndarray:
 
 
 def _spectrum_bands(buffer: audio_io.AudioBuffer) -> tuple[np.ndarray, list[str]]:
-    """Octave-band levels in dB (rows) of each ``HOP`` frame, from ``metering_spectrum``."""
+    """Octave-band levels in dB (rows) of each ``HOP`` frame, from ``metering_spectrum``.
+
+    The scale is the mel view's: dB re 1, floored ``render.DB_RANGE`` below the loudest cell.
+    """
     sr = buffer.sample_rate
     mono = np.pad(np.ascontiguousarray(buffer.mono(), dtype=np.float32), (0, SPECTRUM_N_FFT))
     edges = [e for e in (SPECTRUM_FIRST_BAND_HZ * 2.0**i for i in range(16)) if e < sr / 2]
@@ -163,8 +167,9 @@ def _spectrum_bands(buffer: audio_io.AudioBuffer) -> tuple[np.ndarray, list[str]
     rows = []
     for low, high in itertools.pairwise(bounds):
         band = power[:, (freqs >= low) & (freqs < high)].sum(axis=1)
-        rows.append(10.0 * np.log10(np.maximum(band, 1e-12)))
-    return np.asarray(rows, dtype=np.float32), [f"band_{e:g}_hz" for e in edges]
+        rows.append(band)
+    db = metering.grid_db(np.asarray(rows), power=True, top_db=render.DB_RANGE)
+    return db, [f"band_{e:g}_hz" for e in edges]
 
 
 def _feature_matrix(

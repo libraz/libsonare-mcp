@@ -33,6 +33,8 @@ MAX_SIDE = 1400
 MAX_BYTES = 400 * 1024
 DEFAULT_WIDTH = 1200
 DEFAULT_HEIGHT = 480
+# dB a spectral display keeps below its maximum: the library's stft and mel views clip there.
+DB_RANGE = 80.0
 MIN_WIDTH = 240
 MIN_HEIGHT = 160
 
@@ -471,7 +473,7 @@ def heatmap(
     """Draw a (rows, cols) matrix as a colour map with a colour bar.
 
     Columns span ``x_range`` (seconds); rows follow ``y_axis``. Without ``value_range``
-    the colour scale is [max - 80, max] clipped to the data minimum. Large matrices are
+    the colour scale is [max - DB_RANGE, max] clipped to the data minimum. Large matrices are
     mean-pooled to the pixel grid. ``square`` fits a square plot (similarity matrices).
     """
     m = _finite_array("matrix", matrix, 2).astype(np.float32)
@@ -490,7 +492,7 @@ def heatmap(
         raise ToolError("matrix has no finite values. Pass analyzed data for a non-silent range")
     if value_range is None:
         vmax = float(m[finite].max())
-        vmin = max(float(m[finite].min()), vmax - 80.0)
+        vmin = max(float(m[finite].min()), vmax - DB_RANGE)
     else:
         vmin, vmax = float(value_range[0]), float(value_range[1])
     if vmax <= vmin:
