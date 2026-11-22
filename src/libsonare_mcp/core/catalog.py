@@ -31,9 +31,12 @@ CatalogKind = Literal[
     "processor",
     "masteringPresets",
     "masteringPlatforms",
+    "ampPresets",
     "mixerPresets",
+    "mixSourceClasses",
     "synthPresets",
     "synthEngine",
+    "gsRhythmSets",
     "voicePresets",
     "gmPrograms",
     "gmDrums",
@@ -60,12 +63,12 @@ DRUM_STYLES: tuple[str, ...] = (
     "synthpop",
 )
 
-# Instrument names theory_check accepts, mapped to libcantus profile constants.
+# Instrument names theory_check accepts (lowerCamel tokens), mapped to libcantus profile constants.
 PLAYABILITY_PROFILES: dict[str, str] = {
     "bass4": "BASS_4_STRING",
     "bass5": "BASS_5_STRING",
     "guitar": "GUITAR_STANDARD",
-    "guitar_drop_d": "GUITAR_DROP_D",
+    "guitarDropD": "GUITAR_DROP_D",
     "drums": "DRUM_KIT",
 }
 
@@ -332,6 +335,7 @@ def _processor_summary(p: Mapping[str, Any]) -> dict[str, Any]:
         "kind": p["kind"],
         "stereo_only": p["stereo_only"],
         "param_count": len(p["params"]),
+        **{k: p[k] for k in ("latency_samples", "tail_samples") if p.get(k) is not None},
     }
 
 
@@ -340,8 +344,6 @@ def _processor_detail(pid: str) -> dict[str, Any]:
     return {
         **_processor_summary(p),
         "channel_policy": p["channel_policy"],
-        "latency_samples": p["latency_samples"],
-        "tail_samples": p["tail_samples"],
         "usable_in_chain": p["kind"] != "pair",
         "params": [_compact_param(d) for d in p["params"]],
     }
@@ -422,6 +424,29 @@ def _mixer_presets() -> list[dict[str, Any]]:
     return items
 
 
+def _amp_presets() -> list[dict[str, Any]]:
+    return [{"index": e.index, "name": e.name} for e in libsonare.mastering_amp_preset_catalog()]
+
+
+def _gs_rhythm_sets() -> list[dict[str, Any]]:
+    items = []
+    for program in range(128):
+        name = libsonare.synth_gs_drum_kit_name(program)
+        if name is not None:
+            voiced = libsonare.synth_gs_drum_kit_is_voiced_apart(program)
+            items.append({"program": program, "name": name, "voiced_apart_from_standard": voiced})
+    return items
+
+
+def _gs_voiced_banks(program: int) -> list[int]:
+    """GS variation banks of melodic ``program`` that sound apart from its capital tone."""
+    return [
+        bank
+        for bank in range(1, 128)
+        if libsonare.synth_gs_variation_is_voiced_apart(bank, program)
+    ]
+
+
 def _theory_ops() -> list[dict[str, Any]]:
     cantus()
     from . import cantus_ops
@@ -444,12 +469,17 @@ _LISTERS: dict[str, Callable[[], list[dict[str, Any]]]] = {
         dataclasses.asdict(p) for p in _sonare_catalog().mastering_presets
     ],
     "masteringPlatforms": lambda: [{"name": n} for n in mastering_platform_names()],
+    "ampPresets": _amp_presets,
     "mixerPresets": _mixer_presets,
+    "mixSourceClasses": lambda: [
+        {"name": n} for n in libsonare.mixing_assistant_source_class_names()
+    ],
     "synthPresets": lambda: [
         {"name": n, "engine_mode": libsonare.synth_preset_patch(n).engine_mode}
         for n in synth_preset_names()
     ],
     "synthEngine": lambda: [{"name": m} for m in _synth_engine_modes()],
+    "gsRhythmSets": _gs_rhythm_sets,
     "voicePresets": _voice_presets,
     "gmPrograms": _gm_programs,
     "gmDrums": _gm_drums,
@@ -470,6 +500,7 @@ _ID_FIELDS = {
     "processor": "id",
     "gmPrograms": "program",
     "gmDrums": "pitch",
+    "gsRhythmSets": "program",
     "theoryOps": "op",
 }
 
@@ -489,6 +520,11 @@ def _detail(kind: str, entry: dict[str, Any]) -> dict[str, Any]:
         return _processor_detail(entry["id"])
     if kind == "masteringPresets":
         return {**entry, "document": dict(libsonare.mastering_preset_params(name))}
+    if kind == "ampPresets":
+        rig = libsonare.mastering_amp_preset_catalog()[entry["index"]]
+        return {**entry, "params": dict(rig.params)}
+    if kind == "gmPrograms":
+        return {**entry, "voiced_variation_banks": _gs_voiced_banks(entry["program"])}
     if kind == "mixerPresets":
         return {**entry, "document": dict(libsonare.mixing_scene_preset(name))}
     if kind == "synthPresets":

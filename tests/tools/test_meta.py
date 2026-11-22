@@ -44,7 +44,7 @@ async def test_capabilities_fields(call_tool) -> None:
     assert sonare["library_path"] == _ffi.resolved_library_path()
     assert sonare["abi_version"] == f"{libsonare.abi_version():#010x}"
     assert sonare["abi_version"] in data["summary"]
-    assert "features" not in sonare and "write_notes" not in data["formats"]
+    assert not {"features", "abi", "system"} & set(sonare) and "write_notes" not in data["formats"]
     assert data["libcantus"]["available"] is True and data["libcantus"]["version"]
     assert {"wav", "mp3", "flac"} <= set(data["formats"]["readable"])
     assert {"wav", "mp3", "flac"} <= set(data["formats"]["writable"])
@@ -64,7 +64,14 @@ async def test_capabilities_full_detail(call_tool) -> None:
     assert result.is_error is False, data
     sonare = data["libsonare"]
     assert sonare["features"]["project"] is True and "builtin" in sonare["decode"]
-    assert set(sonare["abi"]) == {"project", "engine"}
+    assert sonare["abi"] == {
+        "project": libsonare.project_abi_version(),
+        "engine": libsonare.engine_abi_version(),
+        "voice_changer": libsonare.voice_changer_abi_version(),
+        "vocal_edit": libsonare.vocal_edit_abi_version(),
+    }
+    system = sonare["system"]
+    assert system["cpu"]["logical_cores"] >= 1 and "memory" in system and "parallel" in system
     assert data["formats"]["write_notes"]["pcm_formats"]
 
 
@@ -140,6 +147,29 @@ async def test_mixer_presets_name_their_strips(call_tool) -> None:
     assert result.is_error is False, data
     first = data["items"][0]
     assert first["strips"] and "master" in first["buses"]
+
+
+async def test_processor_listing_carries_latency_and_tail(call_tool) -> None:
+    data, result = await call_tool("music_catalog", {"kind": "processors", "limit": 1000})
+    assert result.is_error is False, data
+    by_id = {item["id"]: item for item in data["items"]}
+    limiter = by_id["dynamics.brickwallLimiter"]
+    assert limiter["latency_samples"] == 48 and limiter["tail_samples"] == 0
+    assert by_id["effects.reverb.convolution"]["tail_samples"] == 72000
+
+
+async def test_new_kinds_list_and_look_up(call_tool) -> None:
+    amps, _ = await call_tool("music_catalog", {"kind": "ampPresets"})
+    rig, _ = await call_tool("music_catalog", {"kind": "ampPresets", "id": "cleanCombo"})
+    assert amps["total"] >= 1 and rig["entry"]["params"]["drive"] == 0.25
+    classes, _ = await call_tool("music_catalog", {"kind": "mixSourceClasses"})
+    assert {"kick", "vocal"} <= {item["name"] for item in classes["items"]}
+    kits, _ = await call_tool("music_catalog", {"kind": "gsRhythmSets", "query": "room"})
+    assert [item["program"] for item in kits["items"]] == [8]
+    kit, _ = await call_tool("music_catalog", {"kind": "gsRhythmSets", "id": "8"})
+    assert kit["entry"]["name"] == "Room"
+    piano, _ = await call_tool("music_catalog", {"kind": "gmPrograms", "id": "0"})
+    assert piano["entry"]["voiced_variation_banks"]
 
 
 async def test_full_detail_lists_detailed_entries(call_tool) -> None:

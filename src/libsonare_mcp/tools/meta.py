@@ -36,6 +36,13 @@ NAMING_ALLOW: dict[str, str] = {
     "highest_pitch": "a MIDI note number, like pitch",
     "tuning": "open-string MIDI note numbers, like pitch",
     "degrees": "scale degrees of a progression (1-7), an ordinal with no unit",
+    "voice_changer": "ABI version number, like abi.project and abi.engine",
+    "vocal_edit": "ABI version number, like abi.project and abi.engine",
+    "logical_cores": "host core count as libsonare.system_info reports it",
+    "physical_cores": "host core count as libsonare.system_info reports it",
+    "total_gb": "host memory in gigabytes as libsonare.system_info reports it",
+    "available_gb": "host memory in gigabytes as libsonare.system_info reports it",
+    "workers": "parallel worker count as libsonare.system_info reports it",
 }
 
 _FAMILIES: dict[str, str] = {
@@ -174,7 +181,12 @@ def _libsonare_status(full: bool) -> dict[str, Any]:
         "platform": caps.platform,
     }
     if full:
-        status["abi"] = dataclasses.asdict(caps.abi)
+        status["abi"] = {
+            **dataclasses.asdict(caps.abi),
+            "voice_changer": libsonare.voice_changer_abi_version(),
+            "vocal_edit": libsonare.vocal_edit_abi_version(),
+        }
+        status["system"] = libsonare.system_info()
         status["simd"] = caps.simd
         status["features"] = dataclasses.asdict(caps.features)
         status["decode"] = dataclasses.asdict(caps.decode)
@@ -229,12 +241,15 @@ class CatalogInput(DetailArgs):
 
     kind: catalog.CatalogKind = Field(
         description=(
-            "What to list: processors (audio_process / audio_master chain steps), processor "
-            "(one processor's parameters; needs id), mastering_presets, mastering_platforms, "
-            "mixer_presets (mixer scenes with their strip ids, for project_edit setMixerScene "
-            "and setTrackRoute), synth_presets, synth_engine, voice_presets, gm_programs, "
-            "gm_drums, progression_styles, drum_styles, bass_styles, instruments, scales, "
-            "chord_qualities or theory_ops (the libcantus functions theory_lookup calls)."
+            "What to list: processors (audio_process / audio_master chain steps, each with its "
+            "latency and tail in samples), processor (one processor's parameters; needs id), "
+            "masteringPresets, masteringPlatforms, ampPresets (amp-sim rigs for "
+            "saturation.ampSim), mixerPresets (mixer scenes with their strip ids, for "
+            "project_edit setMixerScene and setTrackRoute), mixSourceClasses (what "
+            "project_edit suggestMix can call a track), synthPresets, synthEngine, "
+            "gsRhythmSets (GS drum kits by program), voicePresets, gmPrograms, gmDrums, "
+            "progressionStyles, drumStyles, bassStyles, instruments, scales, chordQualities "
+            "or theoryOps (the libcantus functions theory_lookup calls)."
         )
     )
     id: str | None = Field(
@@ -308,7 +323,9 @@ def tools() -> list[ToolDef]:
                 "first when a file will not open, an output format is refused, a result "
                 "looks cut off, or you need to know where files are written. Not for "
                 "names of processors, presets or scales (use music_catalog). detail 'full' "
-                "adds the build features and decoders. Example: {}."
+                "adds the build features, decoders, every ABI version and the host's CPU "
+                "cores, memory and parallel workers (check it before a heavy job). "
+                "Example: {}."
             ),
             input_model=CapabilitiesInput,
             handler=_capabilities,
@@ -321,9 +338,10 @@ def tools() -> list[ToolDef]:
             title="Catalog of processors, presets, scales and styles",
             description=(
                 "Lists the names other tools accept: audio processors and their parameters, "
-                "mastering presets and delivery platforms, mixer scene presets, synth and "
-                "voice presets, General MIDI programs and drums, progression, drum and bass "
-                "styles, instruments, scales, chord qualities and the libcantus functions "
+                "mastering presets and delivery platforms, amp rigs, mixer scene presets, "
+                "mix source classes, synth and voice presets, General MIDI programs and "
+                "drums, GS drum kits, progression, drum and bass styles, instruments, "
+                "scales, chord qualities and the libcantus functions "
                 "theory_lookup calls, with paging and a text filter. Use it to find the "
                 "exact processor id or preset name before audio_process, audio_master, "
                 "audio_repair or project_edit, or kind 'processor' with an id to get every "

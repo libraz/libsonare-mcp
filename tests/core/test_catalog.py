@@ -125,9 +125,12 @@ def test_every_kind_lists() -> None:
         "processors": 94,
         "masteringPresets": 30,
         "masteringPlatforms": 8,
+        "ampPresets": 5,
         "mixerPresets": 3,
+        "mixSourceClasses": 10,
         "synthPresets": 70,
         "synthEngine": 16,
+        "gsRhythmSets": 10,
         "voicePresets": 12,
         "gmPrograms": 128,
         "gmDrums": 47,
@@ -165,6 +168,45 @@ def test_names_match_the_libraries() -> None:
     assert dom7["intervals_semitones"] == [0, 4, 7, 10]
     for mode in (e["name"] for e in catalog.list_entries("synthEngine")):
         libsonare.synth_engine_param_info(mode)
+
+
+def test_new_kinds_follow_the_library() -> None:
+    amps = catalog.list_entries("ampPresets")
+    assert [e["name"] for e in amps] == [e.name for e in libsonare.mastering_amp_preset_catalog()]
+    rig = catalog.lookup("t", "ampPresets", amps[0]["name"])
+    assert rig["params"] and rig["index"] == 0
+    classes = [e["name"] for e in catalog.list_entries("mixSourceClasses")]
+    assert classes == libsonare.mixing_assistant_source_class_names()
+    kits = {e["program"]: e for e in catalog.list_entries("gsRhythmSets")}
+    assert kits[0]["name"] == libsonare.synth_gs_drum_kit_name(0) == "Standard"
+    assert kits[8]["voiced_apart_from_standard"] is libsonare.synth_gs_drum_kit_is_voiced_apart(8)
+    piano = catalog.lookup("t", "gmPrograms", "0")
+    assert piano["voiced_variation_banks"] == [
+        b for b in range(1, 128) if libsonare.synth_gs_variation_is_voiced_apart(b, 0)
+    ]
+    assert piano["voiced_variation_banks"]
+
+
+def test_processor_entries_carry_latency_and_tail() -> None:
+    summary = next(
+        e for e in catalog.list_entries("processors") if e["id"] == "dynamics.brickwallLimiter"
+    )
+    assert summary["latency_samples"] == 48 and summary["tail_samples"] == 0
+    detail = catalog.lookup("t", "processor", "effects.reverb.convolution")
+    assert detail["latency_samples"] == 256 and detail["tail_samples"] == 72000
+
+
+def test_playability_instrument_tokens_are_lower_camel() -> None:
+    assert list(catalog.PLAYABILITY_PROFILES) == [
+        "bass4",
+        "bass5",
+        "guitar",
+        "guitarDropD",
+        "drums",
+    ]
+    assert catalog.instrument_profile("t", "guitarDropD") == dict(libcantus.GUITAR_DROP_D)
+    with pytest.raises(ToolError, match="unknown instrument 'guitar_drop_d'"):
+        catalog.instrument_profile("t", "guitar_drop_d")
 
 
 def test_drum_styles_match_generate_drums() -> None:
