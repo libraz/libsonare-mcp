@@ -6,7 +6,7 @@
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Creates a project file (.sonare.json): the workspace that carries one song between tools. Each audio input becomes an audio track, each .mid input its tracks; 'overlay' starts all inputs together, 'sequence' plays them in turn with an optional crossfade. 'analyze' derives tempo, meter, key, chords and sections from an audio input into the project's tempo map and annotations, and the response lists the tempo candidates. Use it as the first step of arranging, mixing or rendering a song. Do not use it to edit an existing project (project_edit). Example: {"inputs": [{"path": "song.wav"}], "analyze": ["tempo", "key", "chords"]}.
+Creates a project file (.sonare.json): the workspace that carries one song between tools. Each audio input becomes an audio track, each .mid input its tracks; 'overlay' starts all inputs together, 'sequence' plays them in turn with an optional crossfade. 'analyze' derives tempo, meter, key, chords and sections from an audio input into the project's tempo map and annotations, and the response lists the tempo candidates. Without 'analyze' the tempo map and meter come from the first .mid input; every .mid input adds its tracks under the project's maps. Use it as the first step of arranging, mixing or rendering a song. Do not use it to edit an existing project (project_edit). Example: {"inputs": [{"path": "song.wav"}], "analyze": ["tempo", "key", "chords"]}.
 
 ## Parameters
 

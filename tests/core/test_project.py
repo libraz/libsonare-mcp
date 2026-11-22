@@ -232,15 +232,17 @@ def test_add_midi_track_routes_to_its_own_destination() -> None:
     assert [t.midi_destination_id for t in loaded.project.tracks()] == ids
 
 
-def test_import_smf_tracks_keeps_the_tempo_map_and_splits_destinations(fx) -> None:
+def test_import_smf_tracks_keeps_the_maps_and_splits_destinations(fx) -> None:
     loaded = proj.new_project(SR)
     p = loaded.project
     p.set_tempo_segments([{"start_ppq": 0.0, "bpm": 100.0}])
+    p.set_time_signatures([{"start_ppq": 0.0, "numerator": 6, "denominator": 8}])
     audio = p.add_track("audio")
     created = proj.import_smf_tracks(TOOL, p, str(fx.smf_two_tracks))
     assert audio not in created and len(created) == 2
     assert [t.midi_destination_id for t in p.tracks() if t.id in created] == created
     assert proj.read_tempo(p) == [{"start_ppq": 0.0, "tempo_bpm": 100.0}]
+    assert proj.read_time_signatures(p) == [{"start_ppq": 0.0, "numerator": 6, "denominator": 8}]
 
 
 def test_import_smf_tracks_into_an_empty_map_takes_the_file_tempo(fx) -> None:

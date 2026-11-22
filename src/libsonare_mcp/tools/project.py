@@ -762,7 +762,9 @@ def tools() -> list[ToolDef]:
                 "tracks; 'overlay' starts all inputs together, 'sequence' plays them in turn "
                 "with an optional crossfade. 'analyze' derives tempo, meter, key, chords and "
                 "sections from an audio input into the project's tempo map and annotations, and "
-                "the response lists the tempo candidates. Use it as the first step of arranging, "
+                "the response lists the tempo candidates. Without 'analyze' the tempo map and "
+                "meter come from the first .mid input; every .mid input adds its tracks under "
+                "the project's maps. Use it as the first step of arranging, "
                 "mixing or rendering a song. Do not use it to edit an existing project "
                 "(project_edit). Example: "
                 '{"inputs": [{"path": "song.wav"}], "analyze": ["tempo", "key", "chords"]}.'
