@@ -43,7 +43,8 @@ dev-dependencies = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+addopts = "-ra --strict-markers --import-mode=importlib"
+pythonpath = ["tests"]
 markers = [
     "needs_core: needs a libsonare entry or behaviour the installed core does not provide yet",
 ]

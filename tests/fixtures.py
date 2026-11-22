@@ -179,11 +179,16 @@ def song_am(directory: Path, first_beat_sec: float = 0.0, bars: int = 16) -> Pat
     ``first_beat_sec`` of silence precede the first beat; the beat grid is
     :func:`song_am_beats`. Stereo 48 kHz, ``bars`` * 2 s + ``first_beat_sec`` + 0.5 s tail.
     """
+    name = "song_am.wav" if first_beat_sec == 0.0 else f"song_am_{first_beat_sec:.2f}s.wav"
+    if bars != 16:
+        name = name.replace(".wav", f"_{bars}bars.wav")
+    path = directory / name
+    # project_song references this file by hash, so an existing copy is never rewritten.
+    if path.exists():
+        return path
     at_ppq = first_beat_sec / SEC_PER_PPQ
     parts = [_bass_part(_AM_F_C_G, bars, at_ppq), _pad_part(_AM_F_C_G, bars, at_ppq)]
     audio = _bounce(parts, first_beat_sec + bars * BAR_PPQ * SEC_PER_PPQ + TAIL_SEC)
-    name = "song_am.wav" if first_beat_sec == 0.0 else f"song_am_{first_beat_sec:.2f}s.wav"
-    path = directory / name
     sf.write(path, audio, SR, subtype="FLOAT")
     return path
 
