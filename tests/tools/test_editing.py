@@ -1118,6 +1118,10 @@ async def test_generate_from_features_rejects(tmp_path, call_tool) -> None:
     [
         ({"kind": "tone"}, "needs 'duration_sec'"),
         ({"kind": "click"}, "needs 'bar_count' or 'duration_sec'"),
+        (
+            {"kind": "click", "tempo_bpm": 20, "bar_count": 10000},
+            "10000 bars of 4/4 at 20 BPM last 120000 s, over the 600 s limit",
+        ),
         ({"kind": "tone", "duration_sec": 1, "frequency_hz": 30000}, "Nyquist"),
         ({"kind": "chirp", "duration_sec": 1, "fmin_hz": 5000, "fmax_hz": 100}, "below fmax_hz"),
         ({"kind": "tone", "duration_sec": 1, "tempo_bpm": 100}, "applies only to kind click"),

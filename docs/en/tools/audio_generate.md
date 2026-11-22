@@ -29,7 +29,7 @@ Synthesizes audio from scratch: a sine tone, a frequency sweep (chirp), white or
 | `linear` | boolean | optional | chirp: linear sweep when true, logarithmic when false (default). |
 | `color` | one of `"white"`, `"pink"` | optional | noise: 'white' (default) or 'pink' (1/f). |
 | `seed` | integer (≥ 0, ≤ 4294967295) | optional | noise, roomIr: random seed 0..4294967295 (default 0); the same seed gives the same audio. |
-| `tempo_bpm` | number (≥ 20, ≤ 400) | optional | click: tempo in quarter notes per minute (default 120). |
+| `tempo_bpm` | number (> 0, ≤ 1000.0) | optional | click: tempo in quarter notes per minute (default 120). |
 | `time_signature` | [TimeSignature](#timesignature) | optional | click: the meter; one click per beat unit, accented on each downbeat, so 6/8 clicks eighth notes in bars of six (default 4/4). |
 | `bar_count` | integer (≥ 1, ≤ 10000) | optional | click: number of bars (default: fill duration_sec). |
 | `accent_db` | number (≥ 0, ≤ 12) | optional | click: extra level in dB on the first beat of each bar (default 6). |

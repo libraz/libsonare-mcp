@@ -19,6 +19,7 @@ from ..core.audio_io import (
     AudioWriteArgs,
 )
 from ..core.errors import ToolError, library_message
+from ..core.project import MAX_TEMPO_BPM
 from ..core.response import round_to
 from ..core.schema import (
     DetailArgs,
@@ -32,6 +33,7 @@ from ..core.schema import (
 GENERATE = "audio_generate"
 
 MAX_GENERATE_SECONDS = 600.0
+DEFAULT_CLICK_BPM = 120.0
 CLICK_SECONDS = 0.05
 CLICK_HZ = 1000.0
 CLICK_LEVEL = 0.5
@@ -155,9 +157,9 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
     )
     tempo_bpm: float | None = Field(
         default=None,
-        ge=20,
-        le=400,
-        description="click: tempo in quarter notes per minute (default 120).",
+        gt=0,
+        le=MAX_TEMPO_BPM,
+        description=f"click: tempo in quarter notes per minute (default {DEFAULT_CLICK_BPM:g}).",
     )
     time_signature: TimeSignature | None = Field(
         default=None,
@@ -274,8 +276,17 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
         nyquist = rate / 2
         if self.kind in ("tone", "chirp", "noise", "silence") and self.duration_sec is None:
             raise ValueError(f"kind '{self.kind}' needs 'duration_sec'")
-        if self.kind == "click" and self.duration_sec is None and self.bar_count is None:
-            raise ValueError("kind 'click' needs 'bar_count' or 'duration_sec'")
+        if self.kind == "click" and self.duration_sec is None:
+            if self.bar_count is None:
+                raise ValueError("kind 'click' needs 'bar_count' or 'duration_sec'")
+            tempo, meter, period = _click_grid(self)
+            seconds = self.bar_count * meter.numerator * period
+            if seconds > MAX_GENERATE_SECONDS:
+                raise ValueError(
+                    f"{self.bar_count} bars of {meter.numerator}/{meter.denominator} at "
+                    f"{tempo:g} BPM last {seconds:g} s, over the {MAX_GENERATE_SECONDS:g} s "
+                    "limit; pass fewer bars or a faster tempo"
+                )
         if self.frequency_hz is not None and self.frequency_hz >= nyquist:
             raise ValueError(f"frequency_hz must be below Nyquist ({nyquist:g} Hz at {rate} Hz)")
         fmin, fmax = self.fmin_hz or CHIRP_FMIN_HZ, self.fmax_hz or CHIRP_FMAX_HZ
@@ -338,12 +349,17 @@ def _pink(rng: np.random.Generator, count: int) -> np.ndarray:
     return np.fft.irfft(spectrum * shaping, count)
 
 
-def _click_track(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, Any]]:
-    tempo = args.tempo_bpm or 120.0
+def _click_grid(args: GenerateArgs) -> tuple[float, TimeSignature, float]:
+    """The click's tempo, meter and seconds between clicks (one per beat unit)."""
+    tempo = args.tempo_bpm or DEFAULT_CLICK_BPM
     meter = args.time_signature or TimeSignature(numerator=4, denominator=4)
+    return tempo, meter, 60.0 / tempo * 4 / meter.denominator
+
+
+def _click_track(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, Any]]:
+    tempo, meter, period = _click_grid(args)
     numerator = meter.numerator
     accent = 6.0 if args.accent_db is None else args.accent_db
-    period = 60.0 / tempo * 4 / meter.denominator
     if args.bar_count is not None:
         beats = args.bar_count * numerator
         seconds = args.duration_sec if args.duration_sec is not None else beats * period
