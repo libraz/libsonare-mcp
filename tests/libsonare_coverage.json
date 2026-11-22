@@ -1353,7 +1353,7 @@
   "alias_of": "pitch_pyin"
  },
  "PitchTargetMode": {
-  "param": "target_note",
+  "param": "target_midi",
   "tool": "audio_vocal"
  },
  "PlanarChannels": {
@@ -3525,7 +3525,7 @@
   "alias_of": "pitch_pyin"
  },
  "pitch_correct_timevarying": {
-  "param": "target_note",
+  "param": "target_midi",
   "tool": "audio_vocal"
  },
  "pitch_correct_to_midi": {

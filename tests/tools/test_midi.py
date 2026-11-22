@@ -527,6 +527,87 @@ def test_channels_survive_a_libcantus_round_trip() -> None:
     ]
 
 
+def test_merge_tracks_keeps_the_first_name_channel_and_program() -> None:
+    source = [
+        _lead(72, 74),
+        {"name": "pad", "program": 88, "channel": 2, "notes": _notes(60)},
+        {"name": "kick", "is_drum": True, "notes": _notes(36)},
+    ]
+    piece, state = _edit_parts(source, [{"op": "mergeTracks"}])
+    assert [p.name for p in piece.parts] == ["lead", "kick"]
+    lead = piece.parts[0]
+    assert lead.program == 80 and {n["channel"] for n in lead.notes} == {0}
+    assert sorted(n["pitch"] for n in lead.notes) == [60, 72, 74]
+    assert state.restructured and state.applied[0]["tracks"] == ["lead"]
+    with pytest.raises(midi.ToolError, match="mix drum and pitched"):
+        _edit_parts(source, [{"op": "mergeTracks", "tracks": ["lead", "kick"]}])
+    with pytest.raises(midi.ToolError, match="two or more tracks but got 1"):
+        _edit_parts(source, [{"op": "mergeTracks", "tracks": [1, "lead"]}])
+
+
+def test_split_by_pitch_adds_a_high_track() -> None:
+    piece, _ = _edit_parts([_lead(48, 60, 72)], [{"op": "splitByPitch", "pitch": 60}])
+    assert [(p.id, p.name) for p in piece.parts] == [(1, "lead low"), (2, "lead high")]
+    assert _pitches(piece, 0) == [48] and _pitches(piece, 1) == [60, 72]
+    assert piece.parts[1].program == 80
+
+
+def test_retime_scales_notes_and_maps_only_for_every_track() -> None:
+    source = [_lead(60, 62), {"name": "bass", "notes": _notes(36)}]
+    piece, state = _edit_parts(source, [{"op": "retime", "factor_ratio": 2}])
+    assert [(n["start_ppq"], n["length_ppq"]) for n in piece.parts[0].notes] == [
+        (0.0, 2.0),
+        (2.0, 2.0),
+    ]
+    assert not state.warnings
+    piece, state = _edit_parts(source, [{"op": "retime", "factor_ratio": 0.5}], track="bass")
+    assert (
+        piece.parts[1].notes[0]["length_ppq"] == 0.5 and piece.parts[0].notes[1]["start_ppq"] == 1
+    )
+    assert "only the selected tracks" in state.warnings[0]
+
+
+def test_set_tempo_and_program_change_the_piece() -> None:
+    source = [_lead(60), {"name": "kick", "is_drum": True, "notes": _notes(36)}]
+    piece, state = _edit_parts(
+        source, [{"op": "setTempo", "tempo_bpm": 90}, {"op": "setProgram", "program": 33}]
+    )
+    assert piece.tempo == [{"start_ppq": 0.0, "tempo_bpm": 90.0}]
+    assert piece.parts[0].program == 33 and piece.parts[1].program == 0
+    assert "setProgram skipped the drum track 'kick'" in state.warnings
+
+
+def test_structure_ops_refuse_a_project() -> None:
+    tracks = [midi.Part(1, "lead", 80, _notes(60))]
+    tempo = [{"start_ppq": 0.0, "tempo_bpm": 120.0}]
+    meter = [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]
+    model = midi.MidiEditInput.model_validate(
+        {"source": [_lead(60)], "ops": [{"op": "setTempo", "tempo_bpm": 90}]}
+    )
+    piece = midi.Piece("project", "song", tracks, tempo, meter)
+    with pytest.raises(midi.ToolError, match="Use project_edit"):
+        midi._apply_all(piece, piece.parts, list(model.ops), ToolContext("midi_edit"))
+
+
+async def test_edit_structure_ops_write_the_new_tracks(call_tool, tmp_path) -> None:
+    out = tmp_path / "split.mid"
+    data, result = await call_tool(
+        "midi_edit",
+        {
+            "source": [_lead(48, 72)],
+            "ops": [
+                {"op": "splitByPitch", "pitch": 60},
+                {"op": "setTempo", "tempo_bpm": 60},
+            ],
+            "output": str(out),
+        },
+    )
+    assert result.is_error is False, data
+    assert [t["name"] for t in data["tracks"]] == ["lead low", "lead high"]
+    assert [p for p, *_ in _read_back(out, 0)] == [48]
+    assert [(p, s) for p, s, _ in _read_back(out, 1)] == [(72, 1.0)]
+
+
 # --- midi_edit: tool --------------------------------------------------------------------
 
 

@@ -9,13 +9,15 @@ approximated.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import os
 import re
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal, cast, get_args
 
 import libsonare
 import numpy as np
@@ -24,7 +26,16 @@ from pydantic import Field, field_validator, model_validator
 from ..core import audio_io, catalog, jobs, leadsheet, paths, project
 from ..core.audio_io import AudioWriteArgs
 from ..core.errors import ToolError, not_supported
-from ..core.schema import DetailArgs, Fixtures, OneOf, StrictModel, ToolContext, ToolDef, ToolResult
+from ..core.schema import (
+    DetailArgs,
+    Fixtures,
+    OneOf,
+    PpqRange,
+    StrictModel,
+    ToolContext,
+    ToolDef,
+    ToolResult,
+)
 
 CREATE = "project_create"
 READ = "project_read"
@@ -43,6 +54,9 @@ DEFAULT_SAMPLE_RATE = 48000
 GAIN_DB_MIN = -120.0
 GAIN_DB_MAX = 24.0
 DEFAULT_TRACK_LUFS = -18.0
+MAX_ZONES = 128
+MAX_SCENE_ITEMS = 64
+MAX_DELAY_SAMPLES = 192000
 AUTO_TAG = "project"
 PROJECT_EXT = project.PROJECT_SUFFIX.lstrip(".")
 
@@ -55,6 +69,7 @@ NAMING_ALLOW: dict[str, str] = {
     "key": "the 0-1 confidence of the derived key inside derived_from.confidence",
     "chords": "the mean 0-1 confidence of the derived chords inside derived_from.confidence",
     "smf_track": "a 0-based track index inside a .mid file, an ordinal rather than a quantity",
+    "count_in_bars": "a count whose unit is the bar of the project's meter, named in the key",
     "analyze_input": "a 0-based index into 'inputs', an ordinal rather than a quantity",
     "tempo_candidate": "a 0-based tempo candidate index (primary, half, double)",
     "value": "an automation value whose unit is the lane target's (dB or pan)",
@@ -100,7 +115,10 @@ FadeCurve = Literal["linear", "equalPower", "exponential", "logarithmic"]
 LoopMode = Literal["off", "loop"]
 KeyMode = Literal["major", "minor", "dorian", "phrygian", "lydian", "mixolydian", "locrian"]
 MarkerKind = Literal["marker", "text", "cuePoint"]
-AutomationTarget = Literal["trackFaderDb", "trackPan"]
+AutomationTarget = Literal["trackFaderDb", "trackPan", "sendDb", "width", "insertParam"]
+# Scene pan-law tokens; the core's 'const4.5Db' is not a valid token name here.
+PanLaw = Literal["const3Db", "const4p5Db", "const6Db", "linear0Db"]
+_PAN_LAW = {"const4p5Db": "const4.5Db"}
 AutomationCurve = Literal["linear", "exponential", "hold", "sCurve"]
 PartRigMode = Literal["bank", "none", "chain"]
 ListName = Literal[
@@ -364,7 +382,7 @@ class SetTrackRouteOp(StrictModel):
 
 
 class SetClipOp(StrictModel):
-    """Set a clip's gain, fades or loop; omitted fields keep their value."""
+    """Set a clip's gain, fades, loop or warp mode; omitted fields keep their value."""
 
     op: Literal["setClip"] = _op_field("setClip")
     clip: ItemRef = _clip_field()
@@ -377,6 +395,11 @@ class SetClipOp(StrictModel):
     loop_length_ppq: float | None = Field(default=None, gt=0, description="Loop length.")
     loop_crossfade_ppq: float | None = Field(
         default=None, ge=0, description="Crossfade at the loop point."
+    )
+    warp_mode: libsonare.ProjectWarpMode | None = Field(
+        default=None,
+        description="How an audio clip follows the tempo map: 'off', 'repitch', 'tempoSync' or "
+        "'timeStretch'.",
     )
 
     def fades(self) -> tuple[Any, ...]:
@@ -392,7 +415,8 @@ class SetClipOp(StrictModel):
 
     @model_validator(mode="after")
     def _some(self) -> SetClipOp:
-        if self.gain_db is None and all(v is None for v in (*self.fades(), *self.loop())):
+        rest = (self.gain_db, self.warp_mode, *self.fades(), *self.loop())
+        if all(v is None for v in rest):
             raise ValueError("setClip needs at least one field besides clip")
         return self
 
@@ -403,11 +427,47 @@ class GmDefaultInstrument(StrictModel):
     kind: Literal["gmDefault"] = Field(description="'gmDefault'.")
 
 
+PATCH_HELP = (
+    "SynthPatch fields by their snake_case name (music_catalog kind 'synthPresets' shows a "
+    'preset\'s full patch), e.g. {"waveform": "saw", "cutoff_hz": 2000, '
+    '"amp_release_ms": 300}; given fields override the preset.'
+)
+
+
 class SynthInstrument(StrictModel):
-    """A libsonare synth preset."""
+    """A libsonare synth: a preset, a patch, or a preset with patch overrides."""
 
     kind: Literal["synth"] = Field(description="'synth'.")
-    preset: str = Field(description="Synth preset name (music_catalog kind 'synthPresets').")
+    preset: str | None = Field(
+        default=None,
+        description="Synth preset name (music_catalog kind 'synthPresets'). Default: the "
+        "plain patch.",
+    )
+    patch: dict[str, Any] | None = Field(default=None, description=PATCH_HELP)
+    controller_profile: str | None = Field(
+        default=None,
+        description="How performance controllers drive the synth: 'gm', 'breath', "
+        "'breathAftertouch' or 'mpe'.",
+    )
+    articulation: libsonare.Articulation | None = Field(
+        default=None,
+        description="Voice allocation: 'poly', 'monoRetrigger' or 'monoLegato'.",
+    )
+
+
+class BuiltinInstrument(StrictModel):
+    """The core's simple built-in oscillator synth."""
+
+    kind: Literal["builtin"] = Field(description="'builtin'.")
+    waveform: libsonare.SynthWaveform = Field(
+        default="sine", description="Oscillator: sine, saw, sawtooth, square or triangle."
+    )
+    gain_db: float = _gain_db_field("Output gain (default 0)", default=0.0)
+    attack_ms: float | None = Field(default=None, ge=0, le=10000, description="Attack in ms.")
+    decay_ms: float | None = Field(default=None, ge=0, le=10000, description="Decay in ms.")
+    sustain: float | None = Field(default=None, ge=0, le=1, description="Sustain level, 0-1.")
+    release_ms: float | None = Field(default=None, ge=0, le=10000, description="Release in ms.")
+    polyphony: int | None = Field(default=None, ge=1, le=256, description="Voices, 1-256.")
 
 
 class Sf2Instrument(StrictModel):
@@ -417,11 +477,64 @@ class Sf2Instrument(StrictModel):
     sound_font_path: str = Field(description="The .sf2 file path.")
     bank_msb: int | None = Field(default=None, ge=0, le=127, description="Bank select MSB.")
     bank_lsb: int | None = Field(default=None, ge=0, le=127, description="Bank select LSB.")
-    program: int = Field(ge=0, le=127, description="Program number, 0-127.")
+    program: int | None = Field(
+        default=None,
+        ge=0,
+        le=127,
+        description="Program number, 0-127. Default: the programs the clips already carry.",
+    )
+    gs_efx_realization: libsonare.GsEfxRealization = Field(
+        default="modern",
+        description="How GS insertion effects are realized: 'modern' or 'classic'.",
+    )
+
+
+class SampleZone(StrictModel):
+    """One audio file mapped onto a key and velocity range."""
+
+    path: str = Field(description="Audio file of the sample; its mono downmix is played.")
+    root_key: int = Field(
+        default=60, ge=0, le=127, description="MIDI note that plays the file unshifted."
+    )
+    key_lo: int = Field(default=0, ge=0, le=127, description="Lowest MIDI note of the zone.")
+    key_hi: int = Field(default=127, ge=0, le=127, description="Highest MIDI note of the zone.")
+    vel_lo: int = Field(default=1, ge=1, le=127, description="Lowest velocity of the zone.")
+    vel_hi: int = Field(default=127, ge=1, le=127, description="Highest velocity of the zone.")
+    tune_cents: float = Field(default=0.0, ge=-1200, le=1200, description="Fine tune in cents.")
+    gain_db: float = _gain_db_field("Zone gain (default 0)", default=0.0)
+    loop_mode: libsonare.SampleDescLoopMode = Field(
+        default="none",
+        description="'none' plays once, 'continuous' loops, 'keyDown' loops while held.",
+    )
+    loop_start: int = Field(default=0, ge=0, description="Loop start, in samples of the file.")
+    loop_end: int = Field(
+        default=0, ge=0, description="Loop end, in samples of the file; used when looping."
+    )
+
+    @model_validator(mode="after")
+    def _ranges(self) -> SampleZone:
+        if self.key_lo > self.key_hi or self.vel_lo > self.vel_hi:
+            raise ValueError("key_lo/vel_lo must not be above key_hi/vel_hi")
+        if self.loop_mode != "none" and self.loop_end <= self.loop_start:
+            raise ValueError("a looping zone needs loop_end after loop_start")
+        return self
+
+
+class SamplerInstrument(StrictModel):
+    """A synth whose oscillator plays audio files mapped onto keys."""
+
+    kind: Literal["sampler"] = Field(description="'sampler'.")
+    zones: list[SampleZone] = Field(
+        min_length=1, max_length=MAX_ZONES, description=f"1-{MAX_ZONES} sample zones."
+    )
+    patch: dict[str, Any] | None = Field(
+        default=None, description="Envelope and filter overrides. " + PATCH_HELP
+    )
 
 
 Instrument = Annotated[
-    GmDefaultInstrument | SynthInstrument | Sf2Instrument, Field(discriminator="kind")
+    GmDefaultInstrument | SynthInstrument | BuiltinInstrument | Sf2Instrument | SamplerInstrument,
+    Field(discriminator="kind"),
 ]
 
 
@@ -496,6 +609,148 @@ class SuggestMixOp(StrictModel):
         le=0,
         description=f"Loudness each track is balanced toward (default {DEFAULT_TRACK_LUFS:g}).",
     )
+
+
+SceneId = Annotated[str, Field(min_length=1, max_length=64)]
+STRIP_HELP = (
+    "A strip id of the project's mixer scene; a track routed with setTrackRoute plays "
+    "through the strip of that id."
+)
+SCENE_HELP = "Needs the current scene: put setMixerScene or suggestMix earlier in the same batch."
+
+
+class SurroundPan(StrictModel):
+    """Surround position of a strip."""
+
+    azimuth: float = Field(
+        default=0.0, ge=-180, le=180, description="Direction in degrees, 0 = front centre."
+    )
+    divergence: float = Field(default=0.0, ge=0, le=1, description="Spread to other speakers.")
+    lfe: float = Field(default=0.0, ge=0, le=1, description="Level sent to the LFE channel.")
+
+
+class DualPan(StrictModel):
+    """Positions of the left and right input in panMode 'dualPan'."""
+
+    left: float = Field(ge=-1, le=1, description="Left input position, -1 (left) to 1.")
+    right: float = Field(ge=-1, le=1, description="Right input position, -1 (left) to 1.")
+
+
+class SetStripOp(StrictModel):
+    """Add a mixer-scene strip or change one; omitted fields keep their value."""
+
+    op: Literal["setStrip"] = _op_field("setStrip")
+    strip: SceneId = Field(description=STRIP_HELP + " A new id adds a strip. " + SCENE_HELP)
+    fader_db: float | None = _gain_db_field("Fader", default=None)
+    input_trim_db: float | None = _gain_db_field("Input trim", default=None)
+    vca_offset_db: float | None = _gain_db_field("Offset on top of the VCA group", default=None)
+    pan: float | None = Field(default=None, ge=-1, le=1, description="Pan, -1 (left) to 1.")
+    pan_mode: libsonare.PanMode | None = Field(
+        default=None, description="'balance', 'stereoPan' or 'dualPan'."
+    )
+    pan_law: PanLaw | None = Field(
+        default=None,
+        description="Centre attenuation: 'const3Db', 'const4p5Db' (4.5 dB), 'const6Db' or "
+        "'linear0Db'.",
+    )
+    dual_pan: DualPan | None = Field(default=None, description="Positions for panMode 'dualPan'.")
+    width: float | None = Field(
+        default=None, ge=0, le=2, description="Stereo width, 0 (mono) to 2; 1 keeps it."
+    )
+    surround_pan: SurroundPan | None = Field(default=None, description="Surround position.")
+    polarity_invert_left: bool | None = Field(default=None, description="Invert the left input.")
+    polarity_invert_right: bool | None = Field(default=None, description="Invert the right input.")
+    channel_delay_samples: int | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_DELAY_SAMPLES,
+        description=f"Delay of the strip in samples, 0-{MAX_DELAY_SAMPLES}.",
+    )
+    muted: bool | None = Field(default=None, description="Mute the strip.")
+    soloed: bool | None = Field(default=None, description="Solo the strip.")
+    solo_safe: bool | None = Field(default=None, description="Keep it audible when others solo.")
+    output_bus: SceneId | None = Field(
+        default=None, description="Bus the strip feeds (addBus), or 'master'."
+    )
+
+
+class AddBusOp(StrictModel):
+    """Add a bus to the mixer scene."""
+
+    op: Literal["addBus"] = _op_field("addBus")
+    bus: SceneId = Field(description="New bus id, unique among buses. " + SCENE_HELP)
+    role: libsonare.MixBusRole = Field(
+        default="aux", description="'aux' (send return), 'submix' (group) or 'master'."
+    )
+    output_bus: SceneId | None = Field(
+        default=None, description="Bus this bus feeds. Default: master."
+    )
+
+
+class RemoveBusOp(StrictModel):
+    """Remove a bus, its connections and the sends to it."""
+
+    op: Literal["removeBus"] = _op_field("removeBus")
+    bus: SceneId = Field(description="The bus id. " + SCENE_HELP)
+
+
+class AddSendOp(StrictModel):
+    """Send a strip to a bus."""
+
+    op: Literal["addSend"] = _op_field("addSend")
+    strip: SceneId = Field(description="The sending strip. " + SCENE_HELP)
+    send: SceneId = Field(description="New send id, unique on the strip.")
+    bus: SceneId = Field(description="The destination bus id.")
+    send_db: float = _gain_db_field("Send level (default 0)", default=0.0)
+    timing: libsonare.SendTiming = Field(
+        default="postFader", description="'preFader' or 'postFader' (default)."
+    )
+
+
+class RemoveSendOp(StrictModel):
+    """Remove a send from a strip."""
+
+    op: Literal["removeSend"] = _op_field("removeSend")
+    strip: SceneId = Field(description="The sending strip. " + SCENE_HELP)
+    send: SceneId = Field(description="The send id.")
+
+
+class AddVcaGroupOp(StrictModel):
+    """Add a VCA group: one gain that offsets the faders of its member strips."""
+
+    op: Literal["addVcaGroup"] = _op_field("addVcaGroup")
+    group: SceneId = Field(description="New group id. " + SCENE_HELP)
+    gain_db: float = _gain_db_field("Group gain (default 0)", default=0.0)
+    members: list[SceneId] = Field(
+        min_length=1, max_length=MAX_SCENE_ITEMS, description="Member strip ids."
+    )
+
+
+class RemoveVcaGroupOp(StrictModel):
+    """Remove a VCA group."""
+
+    op: Literal["removeVcaGroup"] = _op_field("removeVcaGroup")
+    group: SceneId = Field(description="The group id. " + SCENE_HELP)
+
+
+class SetSidechainOp(StrictModel):
+    """Key an insert of a strip or bus from another strip or bus (ducking, gating)."""
+
+    op: Literal["setSidechain"] = _op_field("setSidechain")
+    strip: SceneId = Field(description="Strip or bus holding the insert. " + SCENE_HELP)
+    insert_index: int = Field(
+        ge=0, lt=MAX_SCENE_ITEMS, description="0-based index into its inserts."
+    )
+    source: SceneId | None = Field(
+        description="Strip or bus id whose signal keys the insert; null removes the key."
+    )
+
+
+class SetOverlapPolicyOp(StrictModel):
+    """Choose whether clips on one track may overlap."""
+
+    op: Literal["setOverlapPolicy"] = _op_field("setOverlapPolicy")
+    policy: libsonare.ProjectOverlapPolicy = Field(description="'disallow' or 'allow'.")
 
 
 class TempoSegment(StrictModel):
@@ -627,11 +882,15 @@ class AutomationPoint(StrictModel):
     value: float = Field(
         ge=GAIN_DB_MIN,
         le=GAIN_DB_MAX,
-        description="dB for a trackFaderDb lane, -1 to 1 for a trackPan lane.",
+        description="dB for a trackFaderDb or sendDb lane, -1 to 1 for a trackPan lane, 0-2 for "
+        "a width lane, the parameter's own unit for insertParam.",
     )
     curve_to_next: AutomationCurve = Field(
         default="linear", description="Curve to the next point: linear, exponential, hold, sCurve."
     )
+
+
+TARGET_HELP = "'trackFaderDb', 'trackPan', 'sendDb', 'width' or 'insertParam'."
 
 
 class AddAutomationLaneOp(StrictModel):
@@ -639,7 +898,7 @@ class AddAutomationLaneOp(StrictModel):
 
     op: Literal["addAutomationLane"] = _op_field("addAutomationLane")
     track: TrackRef = _track_field()
-    target: AutomationTarget = Field(description="'trackFaderDb' or 'trackPan'.")
+    target: AutomationTarget = Field(description=TARGET_HELP)
     points: list[AutomationPoint] = Field(min_length=1, description="Breakpoints, 1 or more.")
 
     @model_validator(mode="after")
@@ -670,6 +929,32 @@ class RemoveAutomationLaneOp(StrictModel):
     lane: LaneRef = Field(description=LANE_HELP)
 
 
+class AutomationFromMidiCcOp(StrictModel):
+    """Turn a MIDI clip's controller moves into an automation lane of a track."""
+
+    op: Literal["automationFromMidiCc"] = _op_field("automationFromMidiCc")
+    track: TrackRef = _track_field()
+    target: AutomationTarget = Field(description=TARGET_HELP)
+    clip: ItemRef = Field(
+        description="The MIDI clip whose controller events are read. " + CLIP_HELP
+    )
+    kind: libsonare.ProjectMidiCcBindingKind = Field(
+        default="controlChange7",
+        description="'controlChange7', 'controlChange14' (MSB + LSB pair), 'rpn' or 'nrpn'.",
+    )
+    cc_number: int = Field(ge=0, le=127, description="Controller number (the MSB for 14-bit).")
+    cc_lsb_number: int = Field(
+        default=0, ge=0, le=127, description="LSB controller number for 'controlChange14'."
+    )
+    selector_msb: int = Field(default=0, ge=0, le=127, description="RPN / NRPN number MSB.")
+    selector_lsb: int = Field(default=0, ge=0, le=127, description="RPN / NRPN number LSB.")
+    channel: int | None = Field(
+        default=None, ge=0, le=15, description="MIDI channel 0-15. Default: any channel."
+    )
+    min_value: float = Field(description="Lane value at controller 0 (dB or pan).")
+    max_value: float = Field(description="Lane value at the controller's maximum.")
+
+
 EditOp = Annotated[
     AddTrackOp
     | RemoveTrackOp
@@ -691,6 +976,15 @@ EditOp = Annotated[
     | SetPartRigOp
     | SetMixerSceneOp
     | SuggestMixOp
+    | SetStripOp
+    | AddBusOp
+    | RemoveBusOp
+    | AddSendOp
+    | RemoveSendOp
+    | AddVcaGroupOp
+    | RemoveVcaGroupOp
+    | SetSidechainOp
+    | SetOverlapPolicyOp
     | SetTempoSegmentsOp
     | SetTimeSignaturesOp
     | AnnotateKeysOp
@@ -699,7 +993,8 @@ EditOp = Annotated[
     | SetMarkerOp
     | AddAutomationLaneOp
     | EditAutomationLaneOp
-    | RemoveAutomationLaneOp,
+    | RemoveAutomationLaneOp
+    | AutomationFromMidiCcOp,
     Field(discriminator="op"),
 ]
 
@@ -732,6 +1027,7 @@ class _Batch:
     lanes: dict[int, tuple[int, str]] = field(default_factory=dict)
     records: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    scene: dict[str, Any] | None = None
 
     @property
     def project(self) -> libsonare.Project:
@@ -806,10 +1102,6 @@ def _entry(where: str, name: str, what: str, owner: Any = None) -> Callable[...,
     if fn is None:
         raise not_supported(where, what, f"Project.{name}")
     return fn
-
-
-def _interleaved(buffer: audio_io.AudioBuffer) -> np.ndarray:
-    return np.ascontiguousarray(buffer.channels.T).ravel()
 
 
 def _tonic_pc(text: str) -> int:
@@ -892,31 +1184,10 @@ def _add_midi_clip(where: str, i: int, op: AddMidiClipOp, b: _Batch) -> None:
 
 
 def _set_clip_source(where: str, i: int, op: SetClipSourceOp, b: _Batch) -> None:
-    p = b.project
-    add_source = _entry(where, "add_audio_source", "setClipSource", p)
-    to_sec = _entry(where, "ppq_to_seconds", "setClipSource", p)
-    to_ppq = _entry(where, "seconds_to_ppq", "setClipSource", p)
     clip = _clip(where, i, op.clip, b)
     if clip.source_kind != "audio":
         raise ToolError(f"{where}: clip {clip.id} is a MIDI clip; setClipSource needs audio.")
-    resolved = paths.resolve_input(where, op.path)
-    buffer = audio_io.load_audio(where, str(resolved))
-    start_sec = float(to_sec(clip.start_ppq))
-    offset_sec = float(to_sec(clip.start_ppq + clip.source_offset_ppq)) - start_sec
-    remaining = buffer.duration - offset_sec
-    if remaining <= 0:
-        raise ToolError(
-            f"{where}: the clip's source offset is past the end of {resolved.name} "
-            f"({buffer.duration:.3f} s). Trim the clip first, or pass a longer file."
-        )
-    source = int(add_source(str(resolved)))
-    p.set_audio_source_metadata(
-        source, content_hash=project.file_sha256(resolved), external_stem_role=None
-    )
-    p.set_source_audio(source, _interleaved(buffer), buffer.n_channels, buffer.sample_rate)
-    p.set_clip_source(clip.id, source)
-    length = float(to_ppq(start_sec + remaining)) - clip.start_ppq
-    p.trim_clip(clip.id, clip.start_ppq, length)
+    project.set_clip_source(where, b.project, clip.id, op.path)
 
 
 def _relink_source(where: str, i: int, op: RelinkSourceOp, b: _Batch) -> None:
@@ -1028,27 +1299,59 @@ def _set_clip(where: str, i: int, op: SetClipOp, b: _Batch) -> None:
             op.loop_length_ppq if op.loop_length_ppq is not None else clip.loop_length_ppq,
             crossfade,
         )
+    if op.warp_mode is not None:
+        p.set_clip_warp_mode(clip.id, op.warp_mode)
+
+
+_PATCH_FIXED = ("preset", "sample_bank", "sample_set", "mod_routings")
+
+
+def _patch(where: str, preset: str | None, overrides: dict[str, Any] | None, **fixed: Any) -> Any:
+    """A synth preset name, or a SynthPatch of the preset with ``overrides`` and ``fixed``."""
+    if preset is not None:
+        preset = catalog.require_name(where, "synth preset", preset, catalog.synth_preset_names())
+    given = dict(overrides or {})
+    allowed = {f.name for f in dataclasses.fields(libsonare.SynthPatch)} - set(_PATCH_FIXED)
+    unknown = sorted(set(given) - allowed)
+    if unknown:
+        raise ToolError(
+            f"{where}: patch has no field '{unknown[0]}'. Use SynthPatch field names such as "
+            f"waveform, cutoff_hz or amp_release_ms ({', '.join(_PATCH_FIXED)} are not set here)."
+        )
+    if preset is not None and not given and not fixed:
+        return preset
+    return libsonare.SynthPatch(preset=preset, **given, **fixed)
+
+
+def _instrument_config(where: str, spec: Any, stack: ExitStack) -> Any:
+    """The core config one instrument spec binds; a sample bank is closed by ``stack``."""
+    if isinstance(spec, GmDefaultInstrument):
+        return libsonare.Sf2InstrumentConfig()
+    if isinstance(spec, SynthInstrument):
+        return _patch(where, spec.preset, spec.patch)
+    if isinstance(spec, BuiltinInstrument):
+        return libsonare.BuiltinSynthConfig(
+            waveform=spec.waveform,
+            gain=_gain(spec.gain_db),
+            attack_ms=spec.attack_ms,
+            decay_ms=spec.decay_ms,
+            sustain=spec.sustain,
+            release_ms=spec.release_ms,
+            polyphony=spec.polyphony,
+        )
+    if isinstance(spec, Sf2Instrument):
+        return libsonare.Sf2InstrumentConfig(gs_efx_realization=spec.gs_efx_realization)
+    assert isinstance(spec, SamplerInstrument)
+    zones = [{**z.model_dump(exclude={"gain_db"}), "gain": _gain(z.gain_db)} for z in spec.zones]
+    bank = stack.enter_context(project.sample_bank(where, zones))
+    return _patch(where, None, spec.patch, engine_mode="sample", sample_set=0, sample_bank=bank)
 
 
 def _set_instrument(where: str, i: int, op: SetInstrumentOp, b: _Batch) -> None:
     bind = _entry(where, "set_destination_instrument", "setInstrument", b.project)
     destination = _midi_track(where, _track(where, i, op.track, b))
-    spec = op.instrument
-    config: Any
-    if isinstance(spec, GmDefaultInstrument):
-        config = libsonare.Sf2InstrumentConfig()
-    elif isinstance(spec, SynthInstrument):
-        config = catalog.require_name(
-            where, "synth preset", spec.preset, catalog.synth_preset_names()
-        )
-    else:
-        config = {
-            "sound_font_uri": str(paths.resolve_input(where, spec.sound_font_path)),
-            "bank_msb": spec.bank_msb,
-            "bank_lsb": spec.bank_lsb,
-            "program": spec.program,
-        }
-    bind(destination, config)
+    with ExitStack() as stack:
+        bind(destination, _instrument_config(where, op.instrument, stack))
 
 
 def _set_program(where: str, i: int, op: SetProgramOp, b: _Batch) -> None:
@@ -1068,13 +1371,200 @@ def _set_part_rig(where: str, i: int, op: SetPartRigOp, b: _Batch) -> None:
 
 
 def _set_mixer_scene(where: str, i: int, op: SetMixerSceneOp, b: _Batch) -> None:
-    set_scene = _entry(where, "set_mixer_scene", "setMixerScene", b.project)
     name = catalog.require_name(where, "mixer preset", op.preset, catalog.mixing_scene_names())
-    set_scene(libsonare.mixing_scene_preset(name))
+    b.scene = copy.deepcopy(dict(libsonare.mixing_scene_preset(name)))
+    _store_scene(where, b)
 
 
 def _suggest_mix(where: str, i: int, op: SuggestMixOp, b: _Batch) -> None:
-    project.suggest_mix(where, b.loaded, op.target_track_lufs)
+    result, warnings = project.suggest_mix(where, b.loaded, op.target_track_lufs)
+    b.scene = copy.deepcopy(dict(result.scene))
+    b.warnings += warnings
+
+
+def _scene(where: str, b: _Batch) -> dict[str, Any]:
+    if b.scene is None:
+        b.scene = project.read_scene(
+            where, b.project, "editing the stored mixer scene (start the batch with setMixerScene)"
+        )
+    return b.scene
+
+
+def _store_scene(where: str, b: _Batch) -> None:
+    b.warnings += project.write_scene(where, b.project, cast(dict[str, Any], b.scene))
+
+
+def _rows(scene: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    return cast(list[dict[str, Any]], scene.setdefault(key, []))
+
+
+def _row(where: str, scene: dict[str, Any], key: str, ident: str, what: str) -> dict[str, Any]:
+    found = next((r for r in _rows(scene, key) if r.get("id") == ident), None)
+    if found is None:
+        ids = ", ".join(str(r.get("id")) for r in _rows(scene, key)) or "none"
+        raise ToolError(
+            f"{where}: the mixer scene has no {what} '{ident}' ({key}: {ids}). Pass one of "
+            "those ids, or add it earlier in the batch."
+        )
+    return found
+
+
+def _no_row(where: str, scene: dict[str, Any], key: str, ident: str, what: str) -> None:
+    if any(r.get("id") == ident for r in _rows(scene, key)):
+        raise ToolError(f"{where}: the mixer scene already has a {what} '{ident}'. Pick a new id.")
+
+
+def _connect(where: str, scene: dict[str, Any], source: str, bus: str) -> None:
+    _row(where, scene, "buses", bus, "bus")
+    kept = [c for c in _rows(scene, "connections") if c.get("source") != source]
+    scene["connections"] = [*kept, {"source": source, "destination": bus}]
+
+
+_STRIP_KEYS = {
+    "fader_db": "faderDb",
+    "input_trim_db": "inputTrimDb",
+    "vca_offset_db": "vcaOffsetDb",
+    "pan": "pan",
+    "pan_mode": "panMode",
+    "width": "width",
+    "polarity_invert_left": "polarityInvertLeft",
+    "polarity_invert_right": "polarityInvertRight",
+    "channel_delay_samples": "channelDelaySamples",
+    "muted": "muted",
+    "soloed": "soloed",
+    "solo_safe": "soloSafe",
+}
+
+
+def _set_strip(where: str, i: int, op: SetStripOp, b: _Batch) -> None:
+    scene = _scene(where, b)
+    strips = _rows(scene, "strips")
+    row: dict[str, Any] | None = next((s for s in strips if s.get("id") == op.strip), None)
+    if row is None:
+        row = {"id": op.strip}
+        strips.append(row)
+    for name, key in _STRIP_KEYS.items():
+        value = getattr(op, name)
+        if value is not None:
+            row[key] = value
+    if op.pan_law is not None:
+        row["panLaw"] = _PAN_LAW.get(op.pan_law, op.pan_law)
+    if op.dual_pan is not None:
+        row["dualPanLeft"], row["dualPanRight"] = op.dual_pan.left, op.dual_pan.right
+    if op.surround_pan is not None:
+        row["surroundPan"] = op.surround_pan.model_dump()
+    if op.output_bus is not None:
+        _connect(where, scene, op.strip, op.output_bus)
+    _store_scene(where, b)
+
+
+def _add_bus(where: str, i: int, op: AddBusOp, b: _Batch) -> None:
+    scene = _scene(where, b)
+    _no_row(where, scene, "buses", op.bus, "bus")
+    _rows(scene, "buses").append({"id": op.bus, "role": op.role, "inserts": []})
+    output = op.output_bus
+    if output is None and op.role != "master":
+        output = next((r["id"] for r in _rows(scene, "buses") if r.get("role") == "master"), None)
+    if output is not None:
+        _connect(where, scene, op.bus, output)
+    _store_scene(where, b)
+
+
+def _remove_bus(where: str, i: int, op: RemoveBusOp, b: _Batch) -> None:
+    scene = _scene(where, b)
+    bus = _row(where, scene, "buses", op.bus, "bus")
+    if bus.get("role") == "master":
+        raise ToolError(
+            f"{where}: '{op.bus}' is the master bus, which the scene needs. Remove another bus."
+        )
+    scene["buses"] = [r for r in _rows(scene, "buses") if r is not bus]
+    scene["connections"] = [
+        c
+        for c in _rows(scene, "connections")
+        if op.bus not in (c.get("source"), c.get("destination"))
+    ]
+    for strip in _rows(scene, "strips"):
+        strip["sends"] = [s for s in strip.get("sends", []) if s.get("destinationBusId") != op.bus]
+    _store_scene(where, b)
+
+
+def _add_send(where: str, i: int, op: AddSendOp, b: _Batch) -> None:
+    scene = _scene(where, b)
+    strip = _row(where, scene, "strips", op.strip, "strip")
+    _row(where, scene, "buses", op.bus, "bus")
+    sends = cast(list[dict[str, Any]], strip.setdefault("sends", []))
+    if any(s.get("id") == op.send for s in sends):
+        raise ToolError(
+            f"{where}: strip '{op.strip}' already has a send '{op.send}'. Pick a new id."
+        )
+    sends.append(
+        {"id": op.send, "destinationBusId": op.bus, "sendDb": op.send_db, "timing": op.timing}
+    )
+    _store_scene(where, b)
+
+
+def _remove_send(where: str, i: int, op: RemoveSendOp, b: _Batch) -> None:
+    scene = _scene(where, b)
+    strip = _row(where, scene, "strips", op.strip, "strip")
+    sends = [s for s in strip.get("sends", []) if s.get("id") != op.send]
+    if len(sends) == len(strip.get("sends", [])):
+        raise ToolError(
+            f"{where}: strip '{op.strip}' has no send '{op.send}'. Pass the id of one of its sends."
+        )
+    strip["sends"] = sends
+    _store_scene(where, b)
+
+
+def _add_vca_group(where: str, i: int, op: AddVcaGroupOp, b: _Batch) -> None:
+    scene = _scene(where, b)
+    _no_row(where, scene, "vcaGroups", op.group, "VCA group")
+    for member in op.members:
+        _row(where, scene, "strips", member, "strip")
+    _rows(scene, "vcaGroups").append(
+        {"id": op.group, "gainDb": op.gain_db, "members": list(op.members)}
+    )
+    _store_scene(where, b)
+
+
+def _remove_vca_group(where: str, i: int, op: RemoveVcaGroupOp, b: _Batch) -> None:
+    scene = _scene(where, b)
+    group = _row(where, scene, "vcaGroups", op.group, "VCA group")
+    scene["vcaGroups"] = [g for g in _rows(scene, "vcaGroups") if g is not group]
+    _store_scene(where, b)
+
+
+def _set_sidechain(where: str, i: int, op: SetSidechainOp, b: _Batch) -> None:
+    scene = _scene(where, b)
+    ids = {r.get("id") for r in [*_rows(scene, "strips"), *_rows(scene, "buses")]}
+    owner = next(
+        (r for r in [*_rows(scene, "strips"), *_rows(scene, "buses")] if r.get("id") == op.strip),
+        None,
+    )
+    if owner is None:
+        raise ToolError(
+            f"{where}: the mixer scene has no strip or bus '{op.strip}'. Pass a strip or bus "
+            "id of the scene."
+        )
+    inserts = owner.get("inserts", [])
+    if op.insert_index >= len(inserts):
+        raise ToolError(
+            f"{where}: '{op.strip}' has {len(inserts)} insert(s); insert_index "
+            f"{op.insert_index} does not exist. Pass 0..{max(len(inserts) - 1, 0)}."
+        )
+    if op.source is None:
+        inserts[op.insert_index].pop("sidechainKey", None)
+    elif op.source not in ids or op.source == op.strip:
+        raise ToolError(
+            f"{where}: source '{op.source}' is not another strip or bus of the mixer scene. "
+            "Pass a different strip or bus id."
+        )
+    else:
+        inserts[op.insert_index]["sidechainKey"] = op.source
+    _store_scene(where, b)
+
+
+def _set_overlap_policy(where: str, i: int, op: SetOverlapPolicyOp, b: _Batch) -> None:
+    b.project.set_overlap_policy(op.policy)
 
 
 def _set_tempo(where: str, i: int, op: SetTempoSegmentsOp, b: _Batch) -> None:
@@ -1128,15 +1618,67 @@ def _lane_records(where: str, what: str, b: _Batch, track_id: int) -> list[dict[
     return [r for r in rows if r.get("track_id") == track_id]
 
 
-def _add_lane(where: str, i: int, op: AddAutomationLaneOp, b: _Batch) -> None:
-    track = _track(where, i, op.track, b)
-    lanes = _lane_records(where, "addAutomationLane", b, track.id)
+def _require_target(where: str, target: str) -> None:
+    if target not in get_args(libsonare.ProjectAutomationTargetKind):
+        raise not_supported(
+            where, f"automation target '{target}'", f"ProjectAutomationTargetKind '{target}'"
+        )
+
+
+def _new_lane(
+    where: str, i: int, b: _Batch, track_id: int, target: str, what: str
+) -> tuple[int, Callable[[Sequence[libsonare.AutomationPoint]], None]]:
+    """The next lane id of a track and the call that adds the lane with its points."""
+    lanes = _lane_records(where, what, b, track_id)
     lane = 1 + max((int(r["target_param_id"]) for r in lanes), default=0)
-    b.project.add_automation_lane(
-        track.id, lane, _points(op.points), target_kind=cast(Any, op.target)
+
+    def add(points: Sequence[libsonare.AutomationPoint]) -> None:
+        b.project.add_automation_lane(track_id, lane, points, target_kind=cast(Any, target))
+        b.lanes[i] = (track_id, target)
+        b.record(i, "lane", lane, track=track_id)
+
+    return lane, add
+
+
+def _add_lane(where: str, i: int, op: AddAutomationLaneOp, b: _Batch) -> None:
+    _require_target(where, op.target)
+    track = _track(where, i, op.track, b)
+    _, add = _new_lane(where, i, b, track.id, op.target, "addAutomationLane")
+    add(_points(op.points))
+
+
+def _lane_from_cc(where: str, i: int, op: AutomationFromMidiCcOp, b: _Batch) -> None:
+    _require_target(where, op.target)
+    track = _track(where, i, op.track, b)
+    clip = _clip(where, i, op.clip, b)
+    if clip.source_kind != "midi":
+        raise ToolError(f"{where}: clip {clip.id} is an audio clip; pass a MIDI clip.")
+    read_events = _entry(where, "midi_events", "automationFromMidiCc", b.project)
+    lane, add = _new_lane(where, i, b, track.id, op.target, "automationFromMidiCc")
+    binding = libsonare.MidiCcBinding(
+        cc_number=op.cc_number,
+        channel=op.channel,
+        kind=op.kind,
+        cc_lsb_number=op.cc_lsb_number,
+        selector_msb=op.selector_msb,
+        selector_lsb=op.selector_lsb,
+        param_id=lane,
+        min_value=op.min_value,
+        max_value=op.max_value,
     )
-    b.lanes[i] = (track.id, op.target)
-    b.record(i, "lane", lane, track=track.id)
+    origin = clip.start_ppq - clip.source_offset_ppq
+    points = []
+    for event in sorted(read_events(clip.id), key=lambda e: e.ppq):
+        point = libsonare.Project.midi_cc_to_breakpoint([binding], event)
+        if point is not None:
+            points.append(dataclasses.replace(point, ppq=origin + point.ppq))
+    if not points:
+        raise ToolError(
+            f"{where}: clip {clip.id} has no {op.kind} events of controller {op.cc_number}"
+            f"{'' if op.channel is None else f' on channel {op.channel}'}. Check cc_number, "
+            "kind and channel against midi_read."
+        )
+    add(points)
 
 
 def _lane(
@@ -1191,6 +1733,15 @@ _OPS: dict[str, OpFn] = {
     "setPartRig": _set_part_rig,
     "setMixerScene": _set_mixer_scene,
     "suggestMix": _suggest_mix,
+    "setStrip": _set_strip,
+    "addBus": _add_bus,
+    "removeBus": _remove_bus,
+    "addSend": _add_send,
+    "removeSend": _remove_send,
+    "addVcaGroup": _add_vca_group,
+    "removeVcaGroup": _remove_vca_group,
+    "setSidechain": _set_sidechain,
+    "setOverlapPolicy": _set_overlap_policy,
     "setTempoSegments": _set_tempo,
     "setTimeSignatures": _set_meter,
     "annotateKeys": _annotate_keys,
@@ -1200,6 +1751,7 @@ _OPS: dict[str, OpFn] = {
     "addAutomationLane": _add_lane,
     "editAutomationLane": _edit_lane,
     "removeAutomationLane": _remove_lane,
+    "automationFromMidiCc": _lane_from_cc,
 }
 OP_NAMES: tuple[str, ...] = tuple(_OPS)
 
@@ -1713,6 +2265,15 @@ def _create_probe(fx: Fixtures) -> dict[str, Any]:
 # --- project_render -------------------------------------------------------------------------
 
 
+class RenderInstrument(StrictModel):
+    """The instrument one MIDI track plays for this render."""
+
+    track: TrackId | TrackName = Field(
+        description="The MIDI track: its id (integer >= 1) or its unique name."
+    )
+    instrument: Instrument = Field(description="What the track plays in this render.")
+
+
 class RenderArgs(AudioWriteArgs, DetailArgs):
     """Arguments of project_render."""
 
@@ -1720,6 +2281,30 @@ class RenderArgs(AudioWriteArgs, DetailArgs):
         description="A project file (.sonare.json) or a .mid file (rendered through the "
         "General MIDI bank)."
     )
+    instruments: list[RenderInstrument] = Field(
+        default_factory=list,
+        max_length=MAX_OPS,
+        description="Instruments for this render only, one entry per MIDI track; the file is "
+        "not changed. Other MIDI tracks play the General MIDI bank. A SoundFont applies to "
+        "every track that plays one, so all sf2 entries must name the same file.",
+    )
+    metronome: bool = Field(default=False, description="Mix a metronome click into the render.")
+    count_in_bars: int | None = Field(
+        default=None, ge=1, le=16, description="Bars of click before the project starts, 1-16."
+    )
+    range: PpqRange | None = Field(
+        default=None,
+        description="Keep only this window ({start_ppq, end_ppq}, quarter notes). Default: the "
+        "whole timeline.",
+    )
+
+    @field_validator("instruments")
+    @classmethod
+    def _one_each(cls, value: list[RenderInstrument]) -> list[RenderInstrument]:
+        tracks = [v.track for v in value]
+        if len(set(tracks)) != len(tracks):
+            raise ValueError("each track may appear once in instruments")
+        return value
 
 
 def _render_source(args: RenderArgs, *, full: bool) -> project.LoadedProject:
@@ -1733,6 +2318,90 @@ def _render_source(args: RenderArgs, *, full: bool) -> project.LoadedProject:
     loaded = project.new_project(args.sample_rate or DEFAULT_SAMPLE_RATE)
     project.import_smf_tracks(RENDER, loaded.project, str(path))
     return loaded
+
+
+def _render_options(args: RenderArgs) -> dict[str, Any]:
+    """Further ``Project.bounce`` keywords; refuses the ones this libsonare lacks."""
+    options: dict[str, Any] = {}
+    if args.metronome:
+        project.require_bounce_keyword(RENDER, "metronome", "metronome")
+        options["metronome"] = True
+    if args.count_in_bars is not None:
+        project.require_bounce_keyword(RENDER, "count_in_bars", "count_in_bars")
+        options["count_in_bars"] = args.count_in_bars
+    for entry in args.instruments:
+        spec = entry.instrument
+        if isinstance(spec, SynthInstrument) and spec.controller_profile is not None:
+            catalog.require_name(
+                RENDER,
+                "controller profile",
+                spec.controller_profile,
+                libsonare.controller_profile_names(),
+            )
+            project.require_bounce_keyword(RENDER, "controller_profile", "controller_profiles")
+        if isinstance(spec, SynthInstrument) and spec.articulation is not None:
+            project.require_bounce_keyword(RENDER, "articulation", "articulations")
+    return options
+
+
+def _render_track(p: libsonare.Project, ref: int | str) -> libsonare.ProjectTrack:
+    tracks = p.tracks()
+    found = [t for t in tracks if (t.id if isinstance(ref, int) else t.name) == ref]
+    if len(found) != 1:
+        what = "track" if not found else f"{len(found)} tracks"
+        raise ToolError(
+            f"{RENDER}: instruments: {what} '{ref}' "
+            + ("does not exist" if not found else "share that name; pass the id")
+            + ". Use an id or unique name from project_read list 'tracks'."
+        )
+    if found[0].kind != "midi":
+        raise ToolError(f"{RENDER}: instruments: track '{ref}' is not a MIDI track.")
+    return found[0]
+
+
+def _bind_instruments(
+    args: RenderArgs,
+    p: libsonare.Project,
+    stack: ExitStack,
+    options: dict[str, Any],
+    warnings: list[str],
+) -> dict[int, Any]:
+    """Destination -> config for ``args.instruments``; loads the SoundFont and programs.
+
+    Controller profiles and articulations go into ``options`` by destination.
+    """
+    bound: dict[int, Any] = {}
+    fonts = {
+        paths.resolve_input(RENDER, e.instrument.sound_font_path)
+        for e in args.instruments
+        if isinstance(e.instrument, Sf2Instrument)
+    }
+    if len(fonts) > 1:
+        raise ToolError(
+            f"{RENDER}: instruments name {len(fonts)} SoundFont files; one render loads one. "
+            "Use one .sf2 file for every sf2 entry."
+        )
+    if fonts:
+        p.load_sound_font(next(iter(fonts)).read_bytes())
+        warnings.append("the SoundFont also voices every MIDI track without an instrument")
+    for entry in args.instruments:
+        track = _render_track(p, entry.track)
+        spec = entry.instrument
+        if isinstance(spec, Sf2Instrument) and spec.program is not None:
+            for clip in p.clips():
+                if clip.track_id == track.id and clip.source_kind == "midi":
+                    p.set_program(
+                        clip.id, spec.program, bank_msb=spec.bank_msb, bank_lsb=spec.bank_lsb
+                    )
+        destination = track.midi_destination_id
+        bound[destination] = _instrument_config(RENDER, spec, stack)
+        if isinstance(spec, SynthInstrument) and spec.controller_profile is not None:
+            options.setdefault("controller_profiles", []).append(
+                (destination, spec.controller_profile)
+            )
+        if isinstance(spec, SynthInstrument) and spec.articulation is not None:
+            options.setdefault("articulations", []).append((destination, spec.articulation))
+    return bound
 
 
 def _check_not_a_source(args: RenderArgs, p: libsonare.Project) -> None:
@@ -1750,6 +2419,7 @@ def _check_not_a_source(args: RenderArgs, p: libsonare.Project) -> None:
 
 
 def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
+    options = _render_options(args)
     loaded = _render_source(args, full=not args.dry_run)
     p = loaded.project
     _check_not_a_source(args, p)
@@ -1774,7 +2444,24 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
             "warnings": warnings,
         }
     ctx.progress_from_thread(0.1, "render")
-    audio = project.bounce(RENDER, loaded)
+    with ExitStack() as stack:
+        instruments = _bind_instruments(args, p, stack, options, warnings)
+        try:
+            audio = project.bounce(RENDER, loaded, instruments=instruments, options=options)
+        except libsonare.SonareError as exc:
+            raise ToolError(
+                f"{RENDER}: libsonare refused the render: {exc}. Check the instruments and "
+                "their patch fields."
+            ) from exc
+    if args.range is not None:
+        sec = project.ppq_to_seconds_fn(p)
+        first, last = (round(sec(x) * rate) for x in (args.range.start_ppq, args.range.end_ppq))
+        if first >= audio.shape[0]:
+            raise ToolError(
+                f"{RENDER}: range starts at {sec(args.range.start_ppq):.3f} s, after the end of "
+                f"the render ({audio.shape[0] / rate:.3f} s). Pass an earlier start_ppq."
+            )
+        audio = audio[first:last]
     channels = np.ascontiguousarray(audio.T, dtype=np.float32)
     ctx.progress_from_thread(0.8, "encode")
     entry = audio_io.write_audio_output(
@@ -1850,11 +2537,13 @@ def tools() -> list[ToolDef]:
                 "Applies a batch of ops to a project file: tracks (addTrack, removeTrack, "
                 "renameTrack, setTrack, setTrackRoute, setInstrument, setPartRig), clips "
                 "(addAudioClip, addMidiClip, setClipSource, moveClip, trimClip, splitClip, "
-                "duplicateClip, removeClip, setClip, setProgram), sources (relinkSource), mix "
-                "(setMixerScene, suggestMix), tempo and meter (setTempoSegments, "
-                "setTimeSignatures), annotations (annotateKeys, annotateChords, "
-                "annotateSections, setMarker) and automation (addAutomationLane, "
-                "editAutomationLane, removeAutomationLane). All ops succeed or nothing is "
+                "duplicateClip, removeClip, setClip, setProgram, setOverlapPolicy), sources "
+                "(relinkSource), the mixer scene (setMixerScene, suggestMix, setStrip, addBus, "
+                "removeBus, addSend, removeSend, addVcaGroup, removeVcaGroup, setSidechain), "
+                "tempo and meter (setTempoSegments, setTimeSignatures), annotations "
+                "(annotateKeys, annotateChords, annotateSections, setMarker) and automation "
+                "(addAutomationLane, editAutomationLane, removeAutomationLane, "
+                "automationFromMidiCc). All ops succeed or nothing is "
                 'written; an op can address what an earlier op created as {"op": n}, and the '
                 "response lists created ids. The file is updated in place; pass 'output' or "
                 "'dry_run' to keep it. Notes are written with the midi_ tools, not here. "
@@ -1873,11 +2562,14 @@ def tools() -> list[ToolDef]:
             title="Render a project or MIDI file to audio",
             description=(
                 "Renders a project file, or a .mid file through the General MIDI bank, to a "
-                "stereo audio file. MIDI tracks without an instrument play the General MIDI "
-                "bank. Use it to hear a project, or before audio_master and the audio_ "
-                "measuring tools. It does not master (audio_master) and always renders the "
-                "whole timeline; look at a part with start_sec / end_sec on the result. "
-                'Example: {"source": "song.sonare.json", "format": "wav"}.'
+                "stereo audio file. 'instruments' plays chosen MIDI tracks through a synth "
+                "preset or patch, the built-in oscillator synth, a SoundFont program or a "
+                "sampler built from audio files, for this render only; other MIDI tracks play "
+                "the General MIDI bank. 'range' keeps one window in quarter notes. Use it to "
+                "hear a project, or before audio_master and the audio_ measuring tools. It "
+                "does not master (audio_master). Example: "
+                '{"source": "song.sonare.json", "instruments": [{"track": "bass", '
+                '"instrument": {"kind": "synth", "preset": "subBass"}}], "format": "wav"}.'
             ),
             input_model=RenderArgs,
             handler=_render,

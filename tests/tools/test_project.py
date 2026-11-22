@@ -16,13 +16,16 @@ The 31 generated rows cover every pair of values (133 of 133 tuples, coverage 1.
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
 import math
 import shutil
+import typing
 from pathlib import Path
 from typing import Any
 
 import libsonare
+import numpy as np
 import pytest
 import soundfile as sf
 
@@ -401,8 +404,6 @@ async def test_edit_tempo_on_a_midi_only_project(call_tool, fx, tmp_path) -> Non
             "Project.set_destination_instrument",
             libsonare.Project,
         ),
-        ({"op": "setMixerScene", "preset": "x"}, "Project.set_mixer_scene", libsonare.Project),
-        ({"op": "suggestMix"}, "Project.set_mixer_scene", libsonare.Project),
         ({"op": "relinkSource", "source": 1, "path": "x.wav"}, "Project.relink_source", None),
         (
             {"op": "setClipSource", "clip": AUDIO_CLIP, "path": "x.wav"},
@@ -553,7 +554,7 @@ async def test_create_tempo_bpm_and_dry_run(call_tool, fx, output_dir) -> None:
     args = {"inputs": [{"path": str(fx.smf_two_tracks)}], "tempo_bpm": 96.0, "dry_run": True}
     data, result = await call_tool("project_create", args)
     ok(result)
-    assert data["project"]["tempo"] == [{"start_ppq": 0.0, "tempo_bpm": 96.0}]
+    assert data["project"]["tempo"] == [{"start_ppq": 0.0, "tempo_bpm": 96.0, "start_sec": 0.0}]
     assert not data.get("files")
     assert not output_dir.exists() or not list(output_dir.iterdir())
 
@@ -596,7 +597,7 @@ async def test_read_overview(call_tool, fx) -> None:
     ok(result)
     assert (data["n_tracks"], data["n_clips"], data["n_sources"]) == (2, 2, 2)
     assert [t["name"] for t in data["tracks"]] == [SONG_TRACK, BASS_TRACK]
-    assert data["tempo"] == [{"start_ppq": 0.0, "tempo_bpm": 120.0}]
+    assert data["tempo"] == [{"start_ppq": 0.0, "tempo_bpm": 120.0, "start_sec": 0.0}]
 
 
 async def test_read_list_pages(call_tool, fx) -> None:
@@ -675,3 +676,433 @@ def test_registry_and_op_names() -> None:
     assert set(names) <= set(TOOL_ORDER)
     assert "setInstrument" in project_tools.OP_NAMES
     assert len(project_tools.OP_NAMES) == len(set(project_tools.OP_NAMES))
+
+
+# --- project_edit: mixer scene, overlap policy, warp mode ------------------------------------
+
+SCENE_PRESET = "vocalReverbSend"
+PRESET_STRIP = "vocal"
+
+
+def stored(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_bytes())
+
+
+def scene_of(path: Path) -> dict[str, Any]:
+    return stored(path)["scene"]
+
+
+def by_id(rows: list[dict[str, Any]], ident: str | int) -> dict[str, Any]:
+    return next(r for r in rows if r["id"] == ident)
+
+
+# setStrip field groups (pairwise, strength 2), generated with coverwise:
+#   strip = existing, new; gain = none, fader, trimAndVca;
+#   pan_mode = none, balance, stereoPan, dualPan;
+#   pan_law = none, const3Db, const4p5Db, const6Db, linear0Db; width, surround,
+#   polarity_delay, flags = none, set; output_bus = none, master, missing.
+# 25 rows cover 273 of 273 pairs (coverage 1.0); 'missing' rows must fail and store nothing.
+SET_STRIP_ROWS = [
+    ("existing", "fader", "dualPan", "const6Db", "set", "set", "set", "none", "master"),
+    ("existing", "trimAndVca", "balance", "linear0Db", "none", "none", "none", "set", "missing"),
+    ("new", "none", "none", "none", "none", "none", "set", "set", "master"),
+    ("new", "none", "stereoPan", "const3Db", "set", "set", "none", "none", "missing"),
+    ("new", "trimAndVca", "dualPan", "const3Db", "set", "none", "none", "set", "master"),
+    ("new", "fader", "stereoPan", "const4p5Db", "none", "set", "none", "set", "none"),
+    ("new", "trimAndVca", "dualPan", "const6Db", "none", "none", "none", "none", "none"),
+    ("existing", "trimAndVca", "none", "none", "set", "set", "set", "none", "none"),
+    ("existing", "trimAndVca", "stereoPan", "const4p5Db", "none", "none", "set", "none", "missing"),
+    ("existing", "fader", "none", "const3Db", "none", "none", "none", "set", "none"),
+    ("existing", "none", "none", "const4p5Db", "set", "none", "set", "set", "missing"),
+    ("new", "none", "none", "linear0Db", "none", "set", "set", "none", "none"),
+    ("new", "fader", "balance", "none", "set", "set", "none", "none", "missing"),
+    ("existing", "fader", "stereoPan", "linear0Db", "none", "none", "set", "set", "master"),
+    ("existing", "none", "dualPan", "linear0Db", "set", "none", "none", "set", "none"),
+    ("new", "none", "stereoPan", "const6Db", "none", "none", "set", "set", "none"),
+    ("existing", "none", "balance", "const6Db", "set", "none", "set", "none", "missing"),
+    ("existing", "none", "balance", "const4p5Db", "set", "none", "none", "set", "master"),
+    ("new", "fader", "dualPan", "none", "none", "set", "set", "set", "missing"),
+    ("existing", "fader", "none", "const6Db", "set", "none", "set", "none", "master"),
+    ("existing", "none", "dualPan", "const4p5Db", "set", "none", "none", "none", "missing"),
+    ("new", "fader", "none", "const3Db", "none", "set", "set", "none", "master"),
+    ("existing", "fader", "stereoPan", "none", "none", "set", "none", "set", "missing"),
+    ("existing", "trimAndVca", "balance", "const6Db", "set", "none", "none", "none", "none"),
+    ("existing", "fader", "balance", "const3Db", "none", "none", "none", "none", "missing"),
+]
+
+
+def _set_strip_op(row: tuple[str, ...]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The setStrip op of a row and the scene keys it must store."""
+    strip, gain, pan_mode, pan_law, width, surround, polarity_delay, flags, output = row
+    op: dict[str, Any] = {
+        "op": "setStrip",
+        "strip": PRESET_STRIP if strip == "existing" else "lead",
+    }
+    want: dict[str, Any] = {}
+    if gain == "fader":
+        op["fader_db"], want["faderDb"] = -9.0, -9.0
+    elif gain == "trimAndVca":
+        op |= {"input_trim_db": 3.0, "vca_offset_db": -2.0}
+        want |= {"inputTrimDb": 3.0, "vcaOffsetDb": -2.0}
+    if pan_mode != "none":
+        op |= {"pan_mode": pan_mode, "pan": 0.25}
+        want |= {"panMode": pan_mode, "pan": 0.25}
+        if pan_mode == "dualPan":
+            op["dual_pan"] = {"left": -0.5, "right": 0.75}
+            want |= {"dualPanLeft": -0.5, "dualPanRight": 0.75}
+    if pan_law != "none":
+        op["pan_law"] = pan_law
+        want["panLaw"] = "const4.5Db" if pan_law == "const4p5Db" else pan_law
+    if width == "set":
+        op["width"], want["width"] = 1.5, 1.5
+    if surround == "set":
+        op["surround_pan"] = {"azimuth": 30.0, "divergence": 0.25, "lfe": 0.5}
+    if polarity_delay == "set":
+        op |= {"polarity_invert_left": True, "channel_delay_samples": 48}
+        want |= {"polarityInvertLeft": True, "channelDelaySamples": 48}
+    if flags == "set":
+        op |= {"muted": True, "soloed": True, "solo_safe": True}
+        want |= {"muted": True, "soloed": True, "soloSafe": True}
+    if output != "none":
+        op["output_bus"] = "master" if output == "master" else "nowhere"
+    return op, want
+
+
+@pytest.mark.parametrize("row", SET_STRIP_ROWS, ids=lambda r: "-".join(r))
+async def test_edit_set_strip_writes_the_scene(call_tool, fx, tmp_path, row) -> None:
+    source = song_copy(fx, tmp_path)
+    before = source.read_bytes()
+    op, want = _set_strip_op(row)
+    ops = [{"op": "setMixerScene", "preset": SCENE_PRESET}, op]
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
+    if row[-1] == "missing":
+        assert "has no bus 'nowhere'" in error_text(result)
+        assert source.read_bytes() == before
+        return
+    ok(result)
+    scene = scene_of(source)
+    strip = by_id(scene["strips"], op["strip"])
+    assert strip | want == strip
+    if "surround_pan" in op:
+        assert strip["surroundPan"] == op["surround_pan"]
+    if row[-1] == "master":
+        assert {"source": op["strip"], "destination": "master"} in scene["connections"]
+    if row[0] == "existing":
+        assert len(strip["inserts"]) == 2
+
+
+async def test_edit_scene_buses_sends_vca_and_sidechain(call_tool, fx, tmp_path) -> None:
+    source = song_copy(fx, tmp_path)
+    ops = [
+        {"op": "setMixerScene", "preset": SCENE_PRESET},
+        {"op": "addBus", "bus": "group", "role": "submix"},
+        {"op": "addSend", "strip": PRESET_STRIP, "send": "toGroup", "bus": "group", "send_db": -6},
+        {"op": "addVcaGroup", "group": "all", "gain_db": -1.5, "members": [PRESET_STRIP]},
+        {"op": "setSidechain", "strip": "vocal-verb-return", "insert_index": 0, "source": "vocal"},
+        {"op": "removeSend", "strip": PRESET_STRIP, "send": "vocal-to-verb"},
+    ]
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
+    ok(result)
+    scene = scene_of(source)
+    assert by_id(scene["buses"], "group")["role"] == "submix"
+    assert {"source": "group", "destination": "master"} in scene["connections"]
+    sends = by_id(scene["strips"], PRESET_STRIP)["sends"]
+    assert [(s["id"], s["destinationBusId"], s["sendDb"]) for s in sends] == [
+        ("toGroup", "group", -6.0)
+    ]
+    assert scene["vcaGroups"] == [{"id": "all", "gainDb": -1.5, "members": [PRESET_STRIP]}]
+    reverb = by_id(scene["strips"], "vocal-verb-return")["inserts"][0]
+    assert reverb["sidechainKey"] == "vocal"
+
+    ops = [
+        {"op": "setMixerScene", "preset": SCENE_PRESET},
+        {"op": "addBus", "bus": "group"},
+        {"op": "removeBus", "bus": "vocal-verb"},
+        {"op": "addVcaGroup", "group": "g", "members": [PRESET_STRIP]},
+        {"op": "removeVcaGroup", "group": "g"},
+        {"op": "setSidechain", "strip": "vocal-verb-return", "insert_index": 0, "source": None},
+    ]
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
+    ok(result)
+    scene = scene_of(source)
+    assert [b["id"] for b in scene["buses"]] == ["master", "group"]
+    assert by_id(scene["strips"], PRESET_STRIP)["sends"] == []
+    assert scene["vcaGroups"] == []
+    assert "sidechainKey" not in by_id(scene["strips"], "vocal-verb-return")["inserts"][0]
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        {"op": "setStrip", "strip": "lead", "fader_db": -3.0},
+        {"op": "addBus", "bus": "group"},
+        {"op": "removeBus", "bus": "group"},
+        {"op": "addSend", "strip": "lead", "send": "s", "bus": "group"},
+        {"op": "removeSend", "strip": "lead", "send": "s"},
+        {"op": "addVcaGroup", "group": "g", "members": ["lead"]},
+        {"op": "removeVcaGroup", "group": "g"},
+        {"op": "setSidechain", "strip": "lead", "insert_index": 0, "source": "kick"},
+    ],
+    ids=lambda v: v["op"],
+)
+async def test_scene_ops_without_a_scene_need_mixer_scene(call_tool, fx, tmp_path, op) -> None:
+    needs_missing(libsonare.Project, "mixer_scene")
+    source = song_copy(fx, tmp_path)
+    before = source.read_bytes()
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
+    text = error_text(result)
+    assert text.startswith(f"project_edit: ops[0] ({op['op']}):"), text
+    assert "needs libsonare Project.mixer_scene" in text
+    assert source.read_bytes() == before
+
+
+async def test_edit_scene_ops_check_ids(call_tool, fx, tmp_path) -> None:
+    source = song_copy(fx, tmp_path)
+    preset = {"op": "setMixerScene", "preset": SCENE_PRESET}
+    cases = [
+        ({"op": "addBus", "bus": "vocal-verb"}, "already has a bus 'vocal-verb'"),
+        ({"op": "removeBus", "bus": "master"}, "is the master bus"),
+        ({"op": "addSend", "strip": "x", "send": "s", "bus": "master"}, "has no strip 'x'"),
+        ({"op": "removeSend", "strip": PRESET_STRIP, "send": "x"}, "has no send 'x'"),
+        ({"op": "addVcaGroup", "group": "g", "members": ["x"]}, "has no strip 'x'"),
+        (
+            {"op": "setSidechain", "strip": PRESET_STRIP, "insert_index": 5, "source": "master"},
+            "insert_index 5 does not exist",
+        ),
+        (
+            {"op": "setSidechain", "strip": PRESET_STRIP, "insert_index": 0, "source": "vocal"},
+            "is not another strip or bus",
+        ),
+    ]
+    for op, needle in cases:
+        _, result = await call_tool("project_edit", {"path": str(source), "ops": [preset, op]})
+        assert needle in error_text(result), op
+
+
+async def test_edit_suggest_mix_stores_the_assistant_scene(call_tool, fx, tmp_path) -> None:
+    source = song_copy(fx, tmp_path)
+    ops = [{"op": "suggestMix"}, {"op": "setStrip", "strip": "track2", "fader_db": -20.0}]
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
+    ok(result)
+    strips = scene_of(source)["strips"]
+    assert {"track1", "track2"} <= {s["id"] for s in strips}
+    assert by_id(strips, "track2")["faderDb"] == -20.0
+
+
+async def test_edit_overlap_policy_and_warp_mode(call_tool, fx, tmp_path) -> None:
+    source = song_copy(fx, tmp_path)
+    ops = [
+        {"op": "setOverlapPolicy", "policy": "allow"},
+        {"op": "setClip", "clip": AUDIO_CLIP, "warp_mode": "timeStretch"},
+    ]
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
+    ok(result)
+    doc = stored(source)
+    assert doc["overlapPolicy"] == "allow"
+    assert by_id(doc["clips"], AUDIO_CLIP)["warpMode"] == "timeStretch"
+
+
+# --- project_edit: automation targets the core lacks -----------------------------------------
+
+
+@pytest.mark.parametrize("target", ["sendDb", "width", "insertParam"])
+async def test_automation_target_needs_the_core_kind(call_tool, fx, tmp_path, target) -> None:
+    if target in typing.get_args(libsonare.ProjectAutomationTargetKind):
+        pytest.skip(f"this libsonare provides automation target {target}")
+    source = song_copy(fx, tmp_path)
+    ops = [
+        {
+            "op": "addAutomationLane",
+            "track": SONG_TRACK,
+            "target": target,
+            "points": [{"position_ppq": 0.0, "value": 0.0}],
+        },
+        {
+            "op": "automationFromMidiCc",
+            "track": SONG_TRACK,
+            "target": target,
+            "clip": BASS_CLIP,
+            "cc_number": 7,
+            "min_value": 0.0,
+            "max_value": 1.0,
+        },
+    ]
+    for op in ops:
+        _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
+        assert f"needs libsonare ProjectAutomationTargetKind '{target}'" in error_text(result)
+
+
+async def test_automation_from_midi_cc_needs_midi_events(call_tool, fx, tmp_path) -> None:
+    needs_missing(libsonare.Project, "midi_events")
+    source = song_copy(fx, tmp_path)
+    op = {
+        "op": "automationFromMidiCc",
+        "track": SONG_TRACK,
+        "target": "trackFaderDb",
+        "clip": BASS_CLIP,
+        "cc_number": 7,
+        "min_value": -60.0,
+        "max_value": 0.0,
+    }
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
+    assert "needs libsonare Project.midi_events" in error_text(result)
+    op = {**op, "clip": AUDIO_CLIP}
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
+    assert "is an audio clip" in error_text(result)
+
+
+# --- project_render: instruments, range and the keywords the core lacks ----------------------
+
+# Render instruments (pairwise, strength 2), generated with coverwise:
+#   instrument = gmDefault, synthPreset, synthPatch, builtin, sampler; track_ref = id, name;
+#   source = project, midiFile; range = none, set.  13 rows cover 42 of 42 pairs.
+RENDER_ROWS = [
+    ("synthPatch", "name", "project", "set"),
+    ("builtin", "id", "midiFile", "set"),
+    ("synthPreset", "id", "project", "none"),
+    ("gmDefault", "name", "project", "none"),
+    ("builtin", "name", "project", "none"),
+    ("sampler", "id", "project", "set"),
+    ("gmDefault", "id", "midiFile", "set"),
+    ("sampler", "name", "project", "none"),
+    ("synthPatch", "id", "project", "none"),
+    ("sampler", "name", "midiFile", "none"),
+    ("synthPreset", "name", "project", "set"),
+    ("synthPatch", "name", "midiFile", "none"),
+    ("synthPreset", "id", "midiFile", "set"),
+]
+RENDER_RANGE = {"start_ppq": 0.0, "end_ppq": 4.0}
+_baselines: dict[str, Any] = {}
+
+
+def _instrument(kind: str, fx: Any) -> dict[str, Any]:
+    return {
+        "gmDefault": {"kind": "gmDefault"},
+        "synthPreset": {"kind": "synth", "preset": "subBass"},
+        "synthPatch": {"kind": "synth", "preset": "sawLead", "patch": {"cutoff_hz": 800.0}},
+        "builtin": {"kind": "builtin", "waveform": "square", "release_ms": 50.0},
+        "sampler": {"kind": "sampler", "zones": [{"path": str(fx.sine_440), "root_key": 69}]},
+    }[kind]
+
+
+async def _baseline(call_tool, source: str, tmp_path: Path) -> Any:
+    if source not in _baselines:
+        out = tmp_path / "baseline.wav"
+        _, result = await call_tool("project_render", {"source": source, "output": str(out)})
+        ok(result)
+        _baselines[source] = sf.read(str(out), dtype="float32")[0]
+    return _baselines[source]
+
+
+@pytest.mark.parametrize("row", RENDER_ROWS, ids=lambda r: "-".join(r))
+async def test_render_instruments(call_tool, fx, tmp_path, row) -> None:
+    kind, ref, which, ranged = row
+    source = str(fx.project_song if which == "project" else fx.smf_two_tracks)
+    loaded = project_tools._render_source(project_tools.RenderArgs(source=source), full=False)
+    bass = tracks_by_name(loaded.project)[BASS_TRACK]
+    args: dict[str, Any] = {
+        "source": source,
+        "output": str(tmp_path / "out.wav"),
+        "instruments": [
+            {"track": bass.id if ref == "id" else BASS_TRACK, "instrument": _instrument(kind, fx)}
+        ],
+    }
+    if ranged == "set":
+        args["range"] = RENDER_RANGE
+    data, result = await call_tool("project_render", args)
+    ok(result)
+    audio = sf.read(args["output"], dtype="float32")[0]
+    baseline = await _baseline(call_tool, source, tmp_path)
+    if ranged == "set":
+        assert data["duration_sec"] == pytest.approx(RENDER_RANGE["end_ppq"] * 0.5, abs=1e-3)
+    # Instruments differ in release tail, so compare the shared prefix.
+    n = min(audio.shape[0], baseline.shape[0])
+    assert audio.shape[1] == baseline.shape[1] == 2
+    if kind == "gmDefault":
+        assert np.allclose(audio[:n], baseline[:n], atol=1e-6)
+    else:
+        assert not np.allclose(audio[:n], baseline[:n], atol=1e-4)
+    assert (
+        loaded.project.to_json_bytes()
+        == project_tools._render_source(
+            project_tools.RenderArgs(source=source), full=False
+        ).project.to_json_bytes()
+    )
+
+
+async def test_render_instrument_checks(call_tool, fx, tmp_path) -> None:
+    base = {"source": str(fx.project_song), "output": str(tmp_path / "x.wav")}
+    cases = [
+        ({"track": SONG_TRACK, "instrument": {"kind": "gmDefault"}}, "is not a MIDI track"),
+        ({"track": "nope", "instrument": {"kind": "gmDefault"}}, "track 'nope' does not exist"),
+        (
+            {"track": BASS_TRACK, "instrument": {"kind": "synth", "patch": {"bogus": 1}}},
+            "bogus",
+        ),
+    ]
+    for entry, needle in cases:
+        _, result = await call_tool("project_render", {**base, "instruments": [entry]})
+        assert needle in error_text(result), entry
+    twice = [{"track": BASS_TRACK, "instrument": {"kind": "gmDefault"}}] * 2
+    _, result = await call_tool("project_render", {**base, "instruments": twice})
+    assert "each track may appear once" in error_text(result)
+
+
+async def test_render_range_past_the_end(call_tool, fx, tmp_path) -> None:
+    args = {
+        "source": str(fx.smf_two_tracks),
+        "output": str(tmp_path / "x.wav"),
+        "range": {"start_ppq": 10000.0, "end_ppq": 10004.0},
+    }
+    _, result = await call_tool("project_render", args)
+    assert "after the end of the render" in error_text(result)
+
+
+@pytest.mark.parametrize(
+    ("extra", "keyword"),
+    [
+        ({"metronome": True}, "metronome"),
+        ({"count_in_bars": 2}, "count_in_bars"),
+        (
+            {
+                "instruments": [
+                    {
+                        "track": BASS_TRACK,
+                        "instrument": {"kind": "synth", "controller_profile": "breath"},
+                    }
+                ]
+            },
+            "controller_profiles",
+        ),
+        (
+            {
+                "instruments": [
+                    {
+                        "track": BASS_TRACK,
+                        "instrument": {"kind": "synth", "articulation": "monoLegato"},
+                    }
+                ]
+            },
+            "articulations",
+        ),
+    ],
+    ids=["metronome", "count_in_bars", "controller_profile", "articulation"],
+)
+async def test_render_refuses_bounce_keywords_the_core_lacks(
+    call_tool, fx, tmp_path, extra, keyword
+) -> None:
+    if keyword in inspect.signature(libsonare.Project.bounce).parameters:
+        pytest.skip(f"this libsonare's Project.bounce takes {keyword}")
+    out = tmp_path / "x.wav"
+    args = {"source": str(fx.project_song), "output": str(out), **extra}
+    _, result = await call_tool("project_render", args)
+    assert f"needs libsonare Project.bounce({keyword}=...)" in error_text(result)
+    assert not out.exists()
+
+
+async def test_render_rejects_an_unknown_controller_profile(call_tool, fx) -> None:
+    entry = {"track": BASS_TRACK, "instrument": {"kind": "synth", "controller_profile": "harp"}}
+    _, result = await call_tool(
+        "project_render", {"source": str(fx.project_song), "instruments": [entry]}
+    )
+    assert "harp" in error_text(result)

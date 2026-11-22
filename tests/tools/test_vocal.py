@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
@@ -130,6 +131,43 @@ async def test_separate_rejects_residual_with_nmf(call_tool, melody) -> None:
     assert "with_residual applies to method 'hpss' only" in error_text(result)
 
 
+async def test_separate_nnfilter_background_and_foreground(call_tool, melody, tmp_path) -> None:
+    path = write_wav(tmp_path / "loop.wav", np.tile(voice(MELODY), 3))
+    args = {"path": path, "method": "nnFilter", "aggregate": "mean", "output_dir": str(tmp_path)}
+    data, result = await call_tool("audio_separate", args)
+    ok(result)
+    assert [p["part"] for p in data["parts"]] == ["background", "foreground"]
+    assert any("Griffin-Lim" in w for w in data["warnings"])
+    frames = sf.info(path).frames
+    for entry in data["files"]:
+        info = sf.info(entry["path"])
+        assert info.frames == frames
+    background, _ = read_mono(data["files"][0]["path"])
+    assert float(np.max(np.abs(background))) > 1e-3
+
+
+async def test_separate_nmf_init_and_stereo(call_tool, tmp_path) -> None:
+    left, right = voice(MELODY), voice(MELODY[::-1])
+    path = write_wav(tmp_path / "stereo.wav", np.stack([left, right]))
+    for init in ("random", "nndsvd"):
+        args = {
+            "path": path,
+            "method": "nmf",
+            "n_components": 2,
+            "nmf_init": init,
+            "output_dir": str(tmp_path / init),
+        }
+        data, result = await call_tool("audio_separate", args)
+        ok(result)
+        assert not any("mono" in w for w in data.get("warnings", [])), data
+        parts = [sf.read(f["path"], dtype="float32", always_2d=True)[0] for f in data["files"]]
+        assert all(p.shape[1] == 2 for p in parts)
+        # The components add back up to the stereo input.
+        total = np.sum(np.stack(parts), axis=0)
+        assert np.max(np.abs(total[:, 0] - left)) < 0.05
+        assert np.max(np.abs(total[:, 1] - right)) < 0.05
+
+
 # --- audio_vocal ----------------------------------------------------------------------------
 
 
@@ -142,6 +180,18 @@ async def test_vocal_autotune_named_key(call_tool, tmp_path) -> None:
     out, sr = read_mono(data["files"][0]["path"])
     assert median_midi(out, sr, *note_window(2)) == pytest.approx(64.0, abs=0.15)
     assert data["pitch_change_cents"]["median_cents"] > 20
+
+
+async def test_vocal_autotune_to_one_midi_pitch(call_tool, melody) -> None:
+    args = {"path": melody, "mode": "autotune", "autotune": {"target_midi": 64.0}}
+    data, result = await call_tool("audio_vocal", args)
+    ok(result)
+    out, sr = read_mono(data["files"][0]["path"])
+    for index in (0, 3):
+        assert median_midi(out, sr, *note_window(index)) == pytest.approx(64.0, abs=0.2)
+    both = {"path": melody, "mode": "autotune", "autotune": {"target_midi": 64, "key": "C major"}}
+    _, result = await call_tool("audio_vocal", both)
+    assert "target_midi and key exclude each other" in error_text(result)
 
 
 async def test_vocal_tune_to_midi(call_tool, melody, tmp_path) -> None:
@@ -173,6 +223,59 @@ async def test_vocal_voice_change(call_tool, melody) -> None:
     assert "nope" in error_text(result)
 
 
+def _vocoder_document(**dsp: Any) -> dict[str, Any]:
+    doc = json.loads(libsonare.realtime_voice_changer_preset_json("vocoderStrings"))
+    doc["dsp"] |= dsp
+    return doc
+
+
+async def test_vocal_voice_change_config(call_tool, melody) -> None:
+    preset = {"path": melody, "mode": "voiceChange", "voice_change": {"preset": "vocoderStrings"}}
+    loud, result = await call_tool("audio_vocal", preset)
+    ok(result)
+    quiet_doc = _vocoder_document(outputGainDb=-18)
+    quiet, result = await call_tool(
+        "audio_vocal",
+        {"path": melody, "mode": "voiceChange", "voice_change": {"config": quiet_doc}},
+    )
+    ok(result)
+    a, _ = read_mono(loud["files"][0]["path"])
+    b, _ = read_mono(quiet["files"][0]["path"])
+    assert float(np.sqrt(np.mean(b**2))) < 0.5 * float(np.sqrt(np.mean(a**2)))
+    bad = {"config": {"schemaVersion": 4, "dsp": "loud"}}
+    _, result = await call_tool(
+        "audio_vocal", {"path": melody, "mode": "voiceChange", "voice_change": bad}
+    )
+    assert "voice_change.config is not a voice changer document" in error_text(result)
+    both = {"preset": "vocoderStrings", "config": quiet_doc}
+    _, result = await call_tool(
+        "audio_vocal", {"path": melody, "mode": "voiceChange", "voice_change": both}
+    )
+    assert "exclude each other" in error_text(result)
+
+
+async def test_vocal_voice_change_plays_midi_notes(call_tool, melody, tmp_path) -> None:
+    reference = melody_smf(tmp_path / "carrier.mid", [72, 74, 76, 79])
+    base = {"path": melody, "mode": "voiceChange"}
+    plain, result = await call_tool(
+        "audio_vocal", {**base, "voice_change": {"preset": "vocoderStrings"}}
+    )
+    ok(result)
+    played, result = await call_tool(
+        "audio_vocal",
+        {**base, "voice_change": {"preset": "vocoderStrings", "midi": reference}},
+    )
+    ok(result)
+    assert played["n_midi_notes"] == 4
+    a, _ = read_mono(plain["files"][0]["path"])
+    b, _ = read_mono(played["files"][0]["path"])
+    assert a.shape == b.shape
+    assert not np.allclose(a, b, atol=1e-3)
+    manual = {"pitch_semitones": 2.0, "midi": reference}
+    _, result = await call_tool("audio_vocal", {**base, "voice_change": manual})
+    assert "midi needs a preset or a config" in error_text(result)
+
+
 async def test_vocal_edit_notes_lists_then_edits(call_tool, melody) -> None:
     listing, result = await call_tool(
         "audio_vocal", {"path": melody, "mode": "editNotes", "dry_run": True}
@@ -197,6 +300,34 @@ async def test_vocal_edit_notes_lists_then_edits(call_tool, melody) -> None:
     assert median_midi(out, sr, *note_window(0)) == pytest.approx(60.0, abs=0.15)
     start, end = note_window(3)
     assert float(np.max(np.abs(out[int(start * sr) : int(end * sr)]))) < 1e-3
+
+
+async def test_vocal_edit_notes_polyphonic(call_tool, tmp_path) -> None:
+    chord = voice([60] * 4, dur=0.6) + voice([67] * 4, dur=0.6)
+    path = write_wav(tmp_path / "chord.wav", 0.6 * chord)
+    base = {"path": path, "mode": "editNotes"}
+    listing, result = await call_tool(
+        "audio_vocal", {**base, "edit_notes": {"polyphonic": True}, "dry_run": True}
+    )
+    ok(result)
+    rows = listing["notes"]
+    assert {round(r["pitch"]) for r in rows} >= {60, 67}
+    high = next(r["note_index"] for r in rows if round(r["pitch"]) == 67)
+    edits = [{"note_index": high, "muted": True}]
+    data, result = await call_tool(
+        "audio_vocal", {**base, "edit_notes": {"polyphonic": True, "edits": edits}}
+    )
+    ok(result)
+    assert data["n_edited"] == 1
+    out, _ = read_mono(data["files"][0]["path"])
+    before, _ = read_mono(path)
+    assert out.shape == before.shape
+    assert not np.allclose(out, before, atol=1e-3)
+    unsupported = [{"note_index": 0, "vibrato_scale": 0.5}]
+    _, result = await call_tool(
+        "audio_vocal", {**base, "edit_notes": {"polyphonic": True, "edits": unsupported}}
+    )
+    assert "vibrato_scale is not available with polyphonic: true" in error_text(result)
 
 
 @pytest.mark.parametrize(
@@ -322,6 +453,19 @@ async def test_transcribe_quantize_ppq(call_tool, tmp_path) -> None:
     # At 120 BPM a 0.5 PPQ grid is 0.25 s.
     for start in note_starts(data):
         assert start / 0.25 == pytest.approx(round(start / 0.25), abs=0.01)
+
+
+async def test_transcribe_with_tempo_bpm_writes_that_tempo(call_tool, melody, tmp_path) -> None:
+    out = tmp_path / "t.mid"
+    data, result = await call_tool(
+        "audio_transcribe", {"path": melody, "tempo_bpm": 100.0, "output": str(out)}
+    )
+    ok(result)
+    written = libsonare.Project()
+    written.import_smf(out.read_bytes())
+    assert project.read_tempo(written)[0]["tempo_bpm"] == pytest.approx(100.0, rel=1e-6)
+    assert [n["pitch"] for n in data["notes"]] == MELODY
+    assert [t.target_midi for t in libsonare.note_targets_from_smf(out.read_bytes())] == MELODY
 
 
 async def test_transcribe_dry_run_writes_nothing(call_tool, melody, output_dir) -> None:

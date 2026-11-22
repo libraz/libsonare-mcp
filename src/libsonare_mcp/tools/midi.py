@@ -7,7 +7,9 @@ refused naming the entry. Positions are quarter notes (PPQ); ``*_sec`` twins app
 libsonare converts PPQ to seconds. A note is ``{pitch, start_ppq, length_ppq, velocity,
 channel}`` and the edit ops are pure transforms over those rows (libcantus for humanize,
 groove, key-aware shifts and range folding). Editing a project rewrites one MIDI clip per
-track in place (or into ``output``); editing a .mid or inline tracks writes a new .mid.
+track in place (or into ``output``); editing a .mid or inline tracks writes a new .mid. Ops
+that change tracks, programs or the tempo map rebuild a .mid from its notes and are refused on
+a project, whose tracks belong to project_edit.
 """
 
 from __future__ import annotations
@@ -74,7 +76,9 @@ FOLD_INSTRUMENTS = tuple(n for n in PLAYABILITY_PROFILES if n != "drums")
 _PC_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _LETTER_PC = (0, 2, 4, 5, 7, 9, 11)
 _GRID = re.compile(r"^1/(1|2|4|8|16|32|64)([t.]?)$")
-_PITCHED_OPS = ("transpose", "transform", "arpeggiate", "foldToRange")
+_PITCHED_OPS = ("transpose", "transform", "arpeggiate", "foldToRange", "splitByPitch", "setProgram")
+# Ops that change tracks or maps: a .mid is rebuilt from its notes, a project is refused.
+_STRUCTURE_OPS = ("mergeTracks", "splitByPitch", "retime", "setTempo", "setProgram")
 MINOR_MASK = 1453
 
 NAMING_ALLOW: dict[str, str] = {
@@ -790,6 +794,66 @@ class GrooveOp(StrictModel):
     )
 
 
+class MergeTracksOp(StrictModel):
+    """Merge tracks into the first one named."""
+
+    op: Literal["mergeTracks"] = Field(description="Operation name: 'mergeTracks'.")
+    tracks: list[TrackRef] | None = Field(
+        default=None,
+        min_length=2,
+        description="Tracks to merge (ids or unique names), at least two, all drum or all "
+        "pitched; the result keeps the first one's id, name, channel and program (default: "
+        "every selected pitched track).",
+    )
+
+
+class SplitByPitchOp(StrictModel):
+    """Split each selected track into '<name> low' and '<name> high' at a pitch."""
+
+    op: Literal["splitByPitch"] = Field(description="Operation name: 'splitByPitch'.")
+    pitch: int = Field(
+        ge=1,
+        le=127,
+        description="MIDI pitch 1-127 to split at: notes at or above it go to a new '<name> "
+        "high' track, the rest stay on the track, renamed '<name> low'.",
+    )
+
+
+class RetimeOp(StrictModel):
+    """Stretch note positions and lengths by a factor."""
+
+    op: Literal["retime"] = Field(description="Operation name: 'retime'.")
+    factor_ratio: float = Field(
+        ge=0.0625,
+        le=16,
+        allow_inf_nan=False,
+        description="Multiplier for every position and length in quarter notes: 2 doubles "
+        "them, 0.5 halves them. With every track selected the tempo map and time signatures "
+        "move with the notes.",
+    )
+
+
+class SetTempoOp(StrictModel):
+    """Replace the tempo map with one constant tempo."""
+
+    op: Literal["setTempo"] = Field(description="Operation name: 'setTempo'.")
+    tempo_bpm: float = Field(
+        gt=0,
+        le=1000,
+        allow_inf_nan=False,
+        description="Quarter notes per minute for the whole piece, whatever 'track' selects.",
+    )
+
+
+class SetProgramOp(StrictModel):
+    """Change the General MIDI program of the selected tracks."""
+
+    op: Literal["setProgram"] = Field(description="Operation name: 'setProgram'.")
+    program: int = Field(
+        ge=0, le=127, description="General MIDI program 0-127 (0 = acoustic piano)."
+    )
+
+
 MidiOp = Annotated[
     TransposeOp
     | QuantizeOp
@@ -799,7 +863,12 @@ MidiOp = Annotated[
     | FoldToRangeOp
     | TransformOp
     | ArpeggiateOp
-    | GrooveOp,
+    | GrooveOp
+    | MergeTracksOp
+    | SplitByPitchOp
+    | RetimeOp
+    | SetTempoOp
+    | SetProgramOp,
     Field(discriminator="op"),
 ]
 
@@ -821,8 +890,9 @@ class MidiEditInput(_OutputArgs):
         min_length=1,
         max_length=MAX_OPS,
         description="Operations applied in order, each an object with an 'op' name plus its "
-        "fields (1-64). Drum tracks are skipped by transpose, transform, arpeggiate and "
-        "foldToRange.",
+        "fields (1-64). Drum tracks are skipped by transpose, transform, arpeggiate, "
+        "foldToRange, splitByPitch and setProgram. mergeTracks, splitByPitch, retime, setTempo "
+        "and setProgram need a .mid file or inline tracks.",
     )
 
     @model_validator(mode="after")
@@ -1020,6 +1090,7 @@ class _State:
     selected: list[Part]
     warnings: list[str] = field(default_factory=list)
     applied: list[dict[str, Any]] = field(default_factory=list)
+    restructured: bool = False
 
     def parts_for(self, op: str) -> list[Part]:
         """The selected parts, minus drum tracks for ops that make no sense on them."""
@@ -1135,11 +1206,96 @@ def _groove(op: GrooveOp, st: _State, parts: list[Part], where: str) -> str:
     return f"feel of the source on a {op.subdivision} grid"
 
 
+def _merge(op: MergeTracksOp, st: _State, where: str) -> tuple[list[Part], str]:
+    if op.tracks is not None:
+        picked = [p for ref in op.tracks for p in st.piece.pick(EDIT, ref)]
+    else:
+        picked = [p for p in st.selected if not p.is_drum]
+    pool = list({p.id: p for p in picked}.values())
+    if len(pool) < 2:
+        raise ToolError(
+            f"{EDIT}: {where}: merging needs two or more tracks but got {len(pool)}. Pass "
+            "'tracks' with at least two different ids or names."
+        )
+    if len({p.is_drum for p in pool if p.notes}) > 1:
+        raise ToolError(
+            f"{EDIT}: {where}: the tracks mix drum and pitched parts. Merge drum tracks and "
+            "pitched tracks in separate ops."
+        )
+    keep, channel = pool[0], pool[0].channel
+    keep.notes = _sorted([{**x, "channel": channel} for p in pool for x in p.notes])
+    gone = {p.id for p in pool[1:]}
+    st.piece.parts = [p for p in st.piece.parts if p.id not in gone]
+    st.selected = [p for p in st.selected if p.id not in gone]
+    return [keep], f"{len(pool)} tracks into '{keep.name}'"
+
+
+def _split(op: SplitByPitchOp, st: _State, parts: list[Part]) -> str:
+    next_id = max(p.id for p in st.piece.parts) + 1
+    for p in parts:
+        high = Part(
+            next_id,
+            f"{p.name} high",
+            p.program,
+            [x for x in p.notes if x["pitch"] >= op.pitch],
+        )
+        next_id += 1
+        p.name, p.notes = f"{p.name} low", [x for x in p.notes if x["pitch"] < op.pitch]
+        for rows in (st.piece.parts, st.selected):
+            rows.insert(rows.index(p) + 1, high)
+    return f"at {_pitch_name(op.pitch)}"
+
+
+def _retime(op: RetimeOp, st: _State, parts: list[Part]) -> str:
+    f = op.factor_ratio
+    for p in parts:
+        p.notes = _sorted(
+            [
+                {**x, "start_ppq": _clean(x["start_ppq"] * f), "length_ppq": x["length_ppq"] * f}
+                for x in p.notes
+            ]
+        )
+    if len(parts) == len(st.piece.parts):
+        st.piece.tempo = [{**t, "start_ppq": t["start_ppq"] * f} for t in st.piece.tempo]
+        st.piece.meter = [{**m, "start_ppq": m["start_ppq"] * f} for m in st.piece.meter]
+    else:
+        st.warnings.append(
+            "retime stretched only the selected tracks; the tempo map and time signatures "
+            "are unchanged"
+        )
+    return f"x{_fmt(f)}"
+
+
+def _project_refusal(where: str, op: str) -> ToolError:
+    return ToolError(
+        f"{EDIT}: {where}: '{op}' changes tracks, programs or the tempo map, which midi_edit "
+        "does not do to a project file. Use project_edit (addTrack, addMidiClip, setProgram, "
+        "setTempoSegments) on the project, or edit a .mid file or inline tracks."
+    )
+
+
 def _apply(n: int, op: Any, st: _State) -> None:
     """Apply op number ``n`` to the selected parts of ``st``."""
     where = f"ops[{n}] ({op.op})"
+    if op.op in _STRUCTURE_OPS:
+        if st.piece.kind == "project":
+            raise _project_refusal(where, op.op)
+        st.restructured = True
     parts = st.parts_for(op.op)
-    if isinstance(op, TransposeOp):
+    if isinstance(op, MergeTracksOp):
+        parts, detail = _merge(op, st, where)
+    elif isinstance(op, SplitByPitchOp):
+        detail = _split(op, st, parts)
+    elif isinstance(op, RetimeOp):
+        detail = _retime(op, st, parts)
+    elif isinstance(op, SetTempoOp):
+        st.piece.tempo = [{"start_ppq": 0.0, "tempo_bpm": op.tempo_bpm}]
+        parts, detail = [], f"{_fmt(op.tempo_bpm)} BPM"
+    elif isinstance(op, SetProgramOp):
+        for p in parts:
+            p.program = op.program
+        detail = f"program {op.program}"
+    elif isinstance(op, TransposeOp):
         detail = _transpose(op, st, parts, where)
     elif isinstance(op, QuantizeOp):
         for p in parts:
@@ -1215,7 +1371,7 @@ async def _edit(args: MidiEditInput, ctx: ToolContext) -> ToolResult:
     piece, st, _, before = await jobs.run_blocking(_edit_blocking, args, ctx, ctx=ctx)
     if isinstance(args.source, str):
         ctx.stem = piece.stem
-    changed = [p for p in piece.parts if p.notes != before[p.id]]
+    changed = [p for p in piece.parts if p.notes != before.get(p.id)]
     n_before = sum(len(v) for v in before.values())
     n_after = sum(len(p.notes) for p in piece.parts)
     await ctx.progress(0.85, "writing")
@@ -1230,7 +1386,7 @@ async def _edit(args: MidiEditInput, ctx: ToolContext) -> ToolResult:
             target = str(save(ctx.tool, piece.loaded, output=args.output, overwrite=args.overwrite))
         files = [{"path": target, "kind": "project", "format": "sonare.json"}]
     else:
-        if piece.kind == "midi":
+        if piece.kind == "midi" and not st.restructured:
             assert piece.project is not None
             for p in changed:
                 replace_notes(ctx.tool, piece.project, p.id, p.notes)
@@ -1242,7 +1398,12 @@ async def _edit(args: MidiEditInput, ctx: ToolContext) -> ToolResult:
             _write_bytes(ctx.tool, out, data)
         files = [{"path": str(out.path), "kind": "midi", "format": "mid"}]
     warnings = [*piece.warnings, *st.warnings]
-    if not changed:
+    if piece.kind == "midi" and st.restructured:
+        warnings.append(
+            "rebuilt the .mid from its notes, programs, tempo map and time signatures; its "
+            "other events (controllers, pitch bends, lyrics) were dropped"
+        )
+    if not changed and not st.restructured:
         warnings.append("the ops changed no notes")
     if n_after == 0:
         warnings.append("the edited notes are empty")
@@ -1331,12 +1492,14 @@ def tools() -> list[ToolDef]:
                 "Transforms notes with an ordered list of operations: transpose (semitones, "
                 "interval, or to a key), quantize with swing, humanize, change velocity, filter "
                 "notes, fold into an instrument range, invert or reverse, arpeggiate, and apply "
-                "the groove of another file. A project file is rewritten in place (or into "
-                "'output'); a .mid file or inline tracks give a new .mid. Use it for any change "
-                "to existing notes; pass 'track' to touch one track, and drums are skipped by "
-                "transpose, transform, arpeggiate and foldToRange. Tempo and instrument changes "
-                "belong to project_edit (setTempoSegments, setProgram). Not for reading (use "
-                "midi_read). Example: "
+                "the groove of another file; on a .mid file or inline tracks also merge "
+                "tracks, split a track by pitch, retime, set one tempo and set the program. A "
+                "project file is rewritten in place (or into 'output'); a .mid file or inline "
+                "tracks give a new .mid. Use it for any change to existing notes; pass 'track' "
+                "to touch one track, and drums are skipped by transpose, transform, arpeggiate, "
+                "foldToRange, splitByPitch and setProgram. Track, tempo and program changes on a "
+                "project belong to project_edit (addTrack, setTempoSegments, setProgram). Not "
+                "for reading (use midi_read). Example: "
                 '{"source": "song.mid", "ops": [{"op": "transpose", "shift_semitones": -2}, '
                 '{"op": "quantize", "grid": "1/16", "strength_ratio": 0.8}]}.'
             ),
