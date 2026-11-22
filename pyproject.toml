@@ -46,8 +46,10 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Mixers",
 ]
 dependencies = [
+    # The next major of mcp, libsonare and libcantus is a breaking release by each
+    # project's own versioning rule, so each is capped below it.
     "mcp>=2.3,<3",
-    "libsonare>=1.10,<2",
+    "libsonare>=1.10,<3",
     # numpy 2.5 requires Python 3.12; 2.4 is the newest line that still installs on 3.11.
     "numpy>=2.4",
     "soundfile>=0.14",
