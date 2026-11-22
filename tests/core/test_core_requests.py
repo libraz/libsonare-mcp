@@ -202,3 +202,162 @@ def test_missing_record_key_is_a_value_error(case: str) -> None:
     except libsonare.SonareValueError:
         return
     pytest.fail("set_tempo_segments accepted a segment without bpm")
+
+
+# --- second batch: devices, offline metronome, automation targets, controllers, tags -----------
+
+
+class ExpectedLiveSession:
+    """The expected ``libsonare.LiveSession``: output devices and MIDI input, bound to an engine."""
+
+    @staticmethod
+    def audio_outputs():
+        """``LiveSession.audio_outputs() -> list[record]``: every audio output, name included."""
+
+    @staticmethod
+    def midi_inputs():
+        """``LiveSession.midi_inputs() -> list[record]``: every MIDI input source, name included."""
+
+    @staticmethod
+    def audio_inputs():
+        """``LiveSession.audio_inputs() -> list[record]``: every audio input device."""
+
+    def open(
+        self,
+        engine,
+        *,
+        audio_output_index=None,
+        midi_input_index=None,
+        sample_rate=None,
+        block_size=128,
+        destination_id=0,
+    ):
+        """``open(engine, *, audio_output_index, midi_input_index, ...) -> None``.
+
+        Starts streaming the engine to the chosen output (``None`` is the system default) and
+        routes the chosen MIDI input to ``destination_id``. Raises ``SonareError`` when a
+        device is missing or refuses the format.
+        """
+
+    def close(self):
+        """``close() -> None``: stops streaming and releases both devices."""
+
+
+def audio_input_stream(device_index=None, *, sample_rate=None, channels=1, block_size=128):
+    """``AudioInputStream(device_index=None, *, sample_rate=None, channels=1, block_size=128)``.
+
+    Opens an audio input device (``None`` is the system default) for blocking reads.
+    """
+
+
+class ExpectedAudioInputStream:
+    def read(self, frames):
+        """``read(frames: int) -> np.ndarray`` shaped ``(frames, channels)``; blocks until full."""
+
+    def close(self):
+        """``close() -> None``: stops capture and releases the device."""
+
+
+def encode_audio(data, sample_rate, format, *, tags=None, bit_depth=None, quality=None):
+    """``encode_audio(data, sample_rate, format, *, tags=None, bit_depth=None, quality=None)``.
+
+    Returns the encoded file as bytes; ``tags`` is a mapping of title, artist, album and
+    similar text fields written into the container.
+    """
+
+
+# (case id, dotted name under ``libsonare``, expected entry)
+ENTRIES_BATCH2: list[tuple[str, str, Callable[..., Any]]] = [
+    ("c11_audio_outputs", "LiveSession.audio_outputs", ExpectedLiveSession.audio_outputs),
+    ("c11_midi_inputs", "LiveSession.midi_inputs", ExpectedLiveSession.midi_inputs),
+    ("c11_live_open", "LiveSession.open", ExpectedLiveSession.open),
+    ("c11_live_close", "LiveSession.close", ExpectedLiveSession.close),
+    ("c12_audio_inputs", "LiveSession.audio_inputs", ExpectedLiveSession.audio_inputs),
+    ("c12_input_stream_open", "AudioInputStream", audio_input_stream),
+    ("c12_input_stream_read", "AudioInputStream.read", ExpectedAudioInputStream.read),
+    ("c12_input_stream_close", "AudioInputStream.close", ExpectedAudioInputStream.close),
+    ("c16_encode_audio", "encode_audio", encode_audio),
+]
+
+# (case id, dotted name, keyword parameters with their defaults)
+PARAMETERS_BATCH2: list[tuple[str, str, tuple[tuple[str, Any], ...]]] = [
+    ("c13_bounce_metronome", "Project.bounce", (("metronome", None), ("count_in_bars", 0))),
+    (
+        "c15_bounce_controllers",
+        "Project.bounce",
+        (("controller_profiles", None), ("articulations", None)),
+    ),
+]
+
+# (case id, record, fields it must carry)
+RECORD_FIELDS_BATCH2: list[tuple[str, str, tuple[str, ...]]] = [
+    ("c16_decoded_tags", "DecodedChannels", ("tags",)),
+]
+
+AUTOMATION_TARGET_KINDS = ("sendDb", "width", "insertParam")
+
+
+def _resolve(dotted: str) -> Any:
+    target: Any = libsonare
+    for part in dotted.split("."):
+        target = getattr(target, part, None)
+        if target is None:
+            return None
+    return target
+
+
+@pytest.mark.parametrize(
+    ("case", "dotted", "expected"), ENTRIES_BATCH2, ids=[case for case, *_ in ENTRIES_BATCH2]
+)
+def test_second_batch_entry(case: str, dotted: str, expected: Callable[..., Any]) -> None:
+    actual = _resolve(dotted)
+    want = f"{dotted}{inspect.signature(expected)}"
+    assert actual is not None, f"libsonare does not provide {want}"
+    assert _shape(actual) == _shape(expected), f"{want} expected, found {inspect.signature(actual)}"
+
+
+@pytest.mark.parametrize(
+    ("case", "dotted", "parameters"),
+    PARAMETERS_BATCH2,
+    ids=[case for case, *_ in PARAMETERS_BATCH2],
+)
+def test_keyword_parameters(
+    case: str, dotted: str, parameters: tuple[tuple[str, Any], ...]
+) -> None:
+    """``Project.bounce`` takes the metronome, count-in and controller inputs as keywords."""
+    actual = _resolve(dotted)
+    assert actual is not None, f"libsonare does not provide {dotted}"
+    have = inspect.signature(actual).parameters
+    problems = []
+    for name, default in parameters:
+        if name not in have:
+            problems.append(f"no parameter {name!r}")
+        elif have[name].kind is not inspect.Parameter.KEYWORD_ONLY:
+            problems.append(f"{name!r} is not keyword-only")
+        elif have[name].default != default:
+            problems.append(f"{name!r} defaults to {have[name].default!r}, expected {default!r}")
+    assert not problems, f"{dotted}{inspect.signature(actual)}: {problems}"
+
+
+@pytest.mark.parametrize(
+    ("case", "record", "fields"),
+    RECORD_FIELDS_BATCH2,
+    ids=[case for case, *_ in RECORD_FIELDS_BATCH2],
+)
+def test_second_batch_record_fields(case: str, record: str, fields: tuple[str, ...]) -> None:
+    """``decode_channels`` returns the container's text tags."""
+    cls = _resolve(record)
+    assert cls is not None, f"libsonare does not provide {record}"
+    have = {f.name for f in dataclasses.fields(cls)}
+    missing = [f for f in fields if f not in have]
+    assert not missing, f"libsonare {record} has no field(s) {missing}"
+
+
+@pytest.mark.parametrize("case", ["c14_automation_target_kinds"])
+def test_automation_lane_target_kinds(case: str) -> None:
+    """``add_automation_lane`` accepts send-level, width and insert-parameter targets."""
+    import typing
+
+    kinds = typing.get_args(libsonare.ProjectAutomationTargetKind)
+    missing = [k for k in AUTOMATION_TARGET_KINDS if k not in kinds]
+    assert not missing, f"ProjectAutomationTargetKind lacks {missing}; it is {kinds}"

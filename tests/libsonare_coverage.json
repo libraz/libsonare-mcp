@@ -1,0 +1,3903 @@
+{
+ "AcousticModeName": {
+  "param": "mode",
+  "tool": "audio_acoustics"
+ },
+ "AcousticResult": {
+  "alias_of": "analyze_impulse_response"
+ },
+ "AlignTakeToReferenceResult": {
+  "alias_of": "align_take_to_reference"
+ },
+ "AnalysisBpmCandidate": {
+  "alias_of": "AnalysisResult"
+ },
+ "AnalysisChord": {
+  "alias_of": "AnalysisResult"
+ },
+ "AnalysisDynamics": {
+  "alias_of": "AnalysisResult"
+ },
+ "AnalysisResult": {
+  "alias_of": "analyze"
+ },
+ "AnalysisRhythm": {
+  "alias_of": "AnalysisResult"
+ },
+ "Articulation": {
+  "param": "controller_profile",
+  "tool": "project_edit"
+ },
+ "AssignNoteTargetsResult": {
+  "alias_of": "assign_note_targets"
+ },
+ "AssistSidecar": {
+  "alias_of": "mastering_assistant_suggest"
+ },
+ "Audio": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "Audio.analyze": {
+  "alias_of": "analyze"
+ },
+ "Audio.analyze_bpm": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "tempo"
+ },
+ "Audio.analyze_dynamics": {
+  "alias_of": "analyze_dynamics"
+ },
+ "Audio.analyze_impulse_response": {
+  "alias_of": "analyze_impulse_response"
+ },
+ "Audio.analyze_rhythm": {
+  "alias_of": "analyze_rhythm"
+ },
+ "Audio.analyze_timbre": {
+  "alias_of": "analyze_timbre"
+ },
+ "Audio.chroma": {
+  "alias_of": "chroma"
+ },
+ "Audio.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "Audio.crest_factor_db": {
+  "alias_of": "metering_crest_factor_db"
+ },
+ "Audio.data": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "Audio.dc_offset": {
+  "alias_of": "metering_dc_offset"
+ },
+ "Audio.detect_acoustic": {
+  "alias_of": "detect_acoustic"
+ },
+ "Audio.detect_beats": {
+  "alias_of": "detect_beats"
+ },
+ "Audio.detect_bpm": {
+  "alias_of": "detect_bpm"
+ },
+ "Audio.detect_chords": {
+  "alias_of": "detect_chords"
+ },
+ "Audio.detect_clipping": {
+  "alias_of": "metering_detect_clipping"
+ },
+ "Audio.detect_downbeats": {
+  "alias_of": "detect_downbeats"
+ },
+ "Audio.detect_key": {
+  "alias_of": "detect_key"
+ },
+ "Audio.detect_key_candidates": {
+  "alias_of": "detect_key_candidates"
+ },
+ "Audio.detect_onsets": {
+  "alias_of": "detect_onsets"
+ },
+ "Audio.duration_sec": {
+  "used_by": "libsonare_mcp.tools.dsp"
+ },
+ "Audio.dynamic_range": {
+  "alias_of": "metering_dynamic_range"
+ },
+ "Audio.ebur128_loudness_range_lu": {
+  "alias_of": "ebur128_loudness_range_lu"
+ },
+ "Audio.file_num_channels": {
+  "alias_of": "decode_channels"
+ },
+ "Audio.from_buffer": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "Audio.from_file": {
+  "alias_of": "decode_channels"
+ },
+ "Audio.from_memory": {
+  "alias_of": "decode_channels"
+ },
+ "Audio.harmonic": {
+  "alias_of": "harmonic"
+ },
+ "Audio.hpss": {
+  "alias_of": "hpss"
+ },
+ "Audio.length": {
+  "used_by": "libsonare_mcp.tools.editing"
+ },
+ "Audio.lufs": {
+  "alias_of": "lufs"
+ },
+ "Audio.master_audio": {
+  "alias_of": "master_audio"
+ },
+ "Audio.mastering": {
+  "alias_of": "mastering"
+ },
+ "Audio.mastering_apply_processor": {
+  "alias_of": "mastering_apply_processor"
+ },
+ "Audio.mel_spectrogram": {
+  "alias_of": "mel_spectrogram"
+ },
+ "Audio.mfcc": {
+  "alias_of": "mfcc"
+ },
+ "Audio.momentary_lufs": {
+  "alias_of": "momentary_lufs"
+ },
+ "Audio.nnls_chroma": {
+  "alias_of": "nnls_chroma"
+ },
+ "Audio.normalize": {
+  "alias_of": "normalize"
+ },
+ "Audio.note_move": {
+  "alias_of": "note_move"
+ },
+ "Audio.note_stretch": {
+  "alias_of": "note_stretch"
+ },
+ "Audio.onset_strength": {
+  "alias_of": "onset_strength"
+ },
+ "Audio.peak_db": {
+  "alias_of": "metering_peak_db"
+ },
+ "Audio.percussive": {
+  "alias_of": "percussive"
+ },
+ "Audio.pitch_correct_to_midi": {
+  "alias_of": "pitch_correct_to_midi"
+ },
+ "Audio.pitch_pyin": {
+  "alias_of": "pitch_pyin"
+ },
+ "Audio.pitch_shift": {
+  "alias_of": "pitch_shift"
+ },
+ "Audio.pitch_yin": {
+  "alias_of": "pitch_yin"
+ },
+ "Audio.realtime_voice_changer_render": {
+  "alias_of": "realtime_voice_changer_render"
+ },
+ "Audio.resample": {
+  "alias_of": "resample"
+ },
+ "Audio.rms_db": {
+  "alias_of": "metering_rms_db"
+ },
+ "Audio.rms_energy": {
+  "alias_of": "rms_energy"
+ },
+ "Audio.sample_rate": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "Audio.short_term_lufs": {
+  "alias_of": "short_term_lufs"
+ },
+ "Audio.silence_ratio": {
+  "alias_of": "metering_silence_ratio"
+ },
+ "Audio.spectral_bandwidth": {
+  "alias_of": "spectral_bandwidth"
+ },
+ "Audio.spectral_centroid": {
+  "alias_of": "spectral_centroid"
+ },
+ "Audio.spectral_flatness": {
+  "alias_of": "spectral_flatness"
+ },
+ "Audio.spectral_rolloff": {
+  "alias_of": "spectral_rolloff"
+ },
+ "Audio.spectrum": {
+  "alias_of": "metering_spectrum"
+ },
+ "Audio.spectrum_frame": {
+  "alias_of": "metering_spectrum_frame"
+ },
+ "Audio.stft": {
+  "alias_of": "stft"
+ },
+ "Audio.time_stretch": {
+  "alias_of": "time_stretch"
+ },
+ "Audio.trim": {
+  "alias_of": "trim"
+ },
+ "Audio.true_peak_dbtp": {
+  "alias_of": "metering_true_peak_dbtp"
+ },
+ "Audio.voice_change": {
+  "alias_of": "voice_change"
+ },
+ "Audio.zero_crossing_rate": {
+  "alias_of": "zero_crossing_rate"
+ },
+ "AudioDefects": {
+  "alias_of": "MasteringRepairAnalysis"
+ },
+ "AutoTuneResult": {
+  "alias_of": "auto_tune"
+ },
+ "AutomationCurve": {
+  "param": "curve_to_next",
+  "tool": "project_edit"
+ },
+ "AutomationPoint": {
+  "alias_of": "RealtimeEngine.set_automation_lane"
+ },
+ "Beat": {
+  "alias_of": "estimate_meter"
+ },
+ "BeatObservations": {
+  "alias_of": "AnalysisResult"
+ },
+ "BiquadFilterType": {
+  "alias_of": "mastering_apply_processor"
+ },
+ "Boundary": {
+  "alias_of": "BoundaryResult"
+ },
+ "BoundaryResult": {
+  "alias_of": "detect_boundaries"
+ },
+ "BpmAnalysisResult": {
+  "alias_of": "analyze_bpm"
+ },
+ "BpmCandidate": {
+  "alias_of": "BpmAnalysisResult"
+ },
+ "BpmCandidateRelation": {
+  "param": "tempo_candidate",
+  "tool": "project_create"
+ },
+ "BuiltinSynthConfig": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setInstrument"
+ },
+ "CHORD_QUALITIES": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "chordQualities"
+ },
+ "CancelCallback": {
+  "excluded": "hostCallback",
+  "why": "host-supplied progress and cancel hook; the server runs each call to completion"
+ },
+ "Capabilities": {
+  "alias_of": "capabilities"
+ },
+ "CapabilitiesAbi": {
+  "alias_of": "CapabilityCatalog"
+ },
+ "CapabilitiesDecode": {
+  "alias_of": "Capabilities"
+ },
+ "CapabilitiesFeatures": {
+  "alias_of": "Capabilities"
+ },
+ "CapabilityCatalog": {
+  "alias_of": "capability_catalog"
+ },
+ "CapabilityCatalogChain": {
+  "alias_of": "CapabilityCatalog"
+ },
+ "CapabilityCatalogChainList": {
+  "alias_of": "CapabilityCatalogChain"
+ },
+ "CapabilityCatalogChainStage": {
+  "alias_of": "CapabilityCatalogChain"
+ },
+ "CapabilityCatalogPresets": {
+  "alias_of": "CapabilityCatalog"
+ },
+ "CaptureInputMonitor": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "record"
+ },
+ "CapturePunch": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "record"
+ },
+ "ChannelLayout": {
+  "param": "playback_render",
+  "tool": "audio_process"
+ },
+ "CharacterType": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "Chord": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "annotateChords"
+ },
+ "ChordAnalysisResult": {
+  "alias_of": "chord_functions"
+ },
+ "ChordChromaMethod": {
+  "param": "chords_chroma_method",
+  "tool": "audio_analyze"
+ },
+ "ChordFunctionName": {
+  "alias_of": "chord_functions"
+ },
+ "ChromaResult": {
+  "alias_of": "bass_chroma"
+ },
+ "ClickDetection": {
+  "alias_of": "mastering_repair_detect_clicks"
+ },
+ "ClipDetection": {
+  "alias_of": "mastering_repair_detect_clipping"
+ },
+ "ClipPageProvider": {
+  "excluded": "hostCallback",
+  "why": "host paging callback for realtime playback of long clips"
+ },
+ "ClipPageProvider.clear": {
+  "excluded": "handleLifecycle",
+  "why": "page-provider lifecycle"
+ },
+ "ClipPageProvider.close": {
+  "excluded": "handleLifecycle",
+  "why": "page-provider lifecycle"
+ },
+ "ClipPageProvider.supply": {
+  "excluded": "hostCallback",
+  "why": "host paging callback for realtime playback of long clips"
+ },
+ "ClipPageRequest": {
+  "alias_of": "FileClipPageProvider.supply_request"
+ },
+ "ClippingRegion": {
+  "alias_of": "ClippingReport"
+ },
+ "ClippingReport": {
+  "alias_of": "metering_detect_clipping"
+ },
+ "CompressorDetector": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "ControllerAxis": {
+  "param": "controller_profile",
+  "tool": "project_edit"
+ },
+ "ControllerInput": {
+  "param": "controller_profile",
+  "tool": "project_edit"
+ },
+ "CqtResult": {
+  "alias_of": "cqt"
+ },
+ "CrackleDetection": {
+  "alias_of": "mastering_repair_detect_crackle"
+ },
+ "DeclickReport": {
+  "alias_of": "DeclickResult"
+ },
+ "DeclickResult": {
+  "alias_of": "mastering_repair_declick"
+ },
+ "DeclickStage": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "DeclickStereoResult": {
+  "alias_of": "mastering_repair_declick_stereo"
+ },
+ "DeclipReport": {
+  "alias_of": "DeclipResult"
+ },
+ "DeclipResult": {
+  "alias_of": "mastering_repair_declip"
+ },
+ "DeclipStage": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "DeclipStereoResult": {
+  "alias_of": "mastering_repair_declip_stereo"
+ },
+ "DecodedChannels": {
+  "alias_of": "decode_channels"
+ },
+ "DecomposeResult": {
+  "alias_of": "decompose"
+ },
+ "DecomposeStemsLinkedResult": {
+  "alias_of": "decompose_stems_linked"
+ },
+ "DecomposeStemsResult": {
+  "alias_of": "decompose_stems"
+ },
+ "DecrackleMode": {
+  "param": "stages",
+  "tool": "audio_repair"
+ },
+ "DecrackleReport": {
+  "alias_of": "DecrackleResult"
+ },
+ "DecrackleResult": {
+  "alias_of": "mastering_repair_decrackle"
+ },
+ "DecrackleStage": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "DecrackleStereoResult": {
+  "alias_of": "mastering_repair_decrackle_stereo"
+ },
+ "DehumMode": {
+  "param": "stages",
+  "tool": "audio_repair"
+ },
+ "DehumReport": {
+  "alias_of": "DehumResult"
+ },
+ "DehumResult": {
+  "alias_of": "mastering_repair_dehum"
+ },
+ "DehumStage": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "DehumStereoResult": {
+  "alias_of": "mastering_repair_dehum_stereo"
+ },
+ "DenoiseClassicalMode": {
+  "param": "stages",
+  "tool": "audio_repair"
+ },
+ "DenoiseClassicalNoiseEstimator": {
+  "param": "stages",
+  "tool": "audio_repair"
+ },
+ "DenoiseLinkedResult": {
+  "alias_of": "mastering_repair_denoise_classical_linked"
+ },
+ "DenoiseReport": {
+  "alias_of": "DenoiseLinkedResult"
+ },
+ "DenoiseResult": {
+  "alias_of": "mastering_repair_denoise_classical"
+ },
+ "DenoiseStage": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "DenoiseStereoResult": {
+  "alias_of": "mastering_repair_denoise_classical_stereo"
+ },
+ "DereverbClassicalConfig": {
+  "param": "dereverb_from_room",
+  "tool": "audio_repair"
+ },
+ "DereverbLinkedResult": {
+  "alias_of": "mastering_repair_dereverb_classical_linked"
+ },
+ "DereverbReport": {
+  "alias_of": "RepairStageReports"
+ },
+ "DereverbResult": {
+  "alias_of": "mastering_repair_dereverb_classical"
+ },
+ "DereverbStage": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "DereverbStereoResult": {
+  "alias_of": "mastering_repair_dereverb_classical_stereo"
+ },
+ "DynamicRangeReport": {
+  "alias_of": "metering_dynamic_range"
+ },
+ "DynamicsProcessorResult": {
+  "alias_of": "mastering_dynamics_compressor"
+ },
+ "DynamicsResult": {
+  "alias_of": "analyze_dynamics"
+ },
+ "EngineBounceOptions": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "EngineBounceResult": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "EngineCaptureSource": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "record"
+ },
+ "EngineCaptureStatus": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "record"
+ },
+ "EngineClip": {
+  "alias_of": "RealtimeEngine.set_clips"
+ },
+ "EngineDither": {
+  "param": "bit_depth",
+  "tool": "audio_process"
+ },
+ "EngineFreezeOptions": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "EngineFreezeResult": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "EngineGraphConnection": {
+  "excluded": "handleLifecycle",
+  "why": "topology of a running engine graph; offline routing is the mixer scene"
+ },
+ "EngineGraphMix": {
+  "excluded": "handleLifecycle",
+  "why": "topology of a running engine graph; offline routing is the mixer scene"
+ },
+ "EngineGraphNode": {
+  "excluded": "handleLifecycle",
+  "why": "topology of a running engine graph; offline routing is the mixer scene"
+ },
+ "EngineGraphNodeType": {
+  "excluded": "handleLifecycle",
+  "why": "topology of a running engine graph; offline routing is the mixer scene"
+ },
+ "EngineGraphParameterBinding": {
+  "excluded": "handleLifecycle",
+  "why": "topology of a running engine graph; offline routing is the mixer scene"
+ },
+ "EngineGraphSpec": {
+  "excluded": "handleLifecycle",
+  "why": "topology of a running engine graph; offline routing is the mixer scene"
+ },
+ "EngineMarker": {
+  "alias_of": "RealtimeEngine.markers"
+ },
+ "EngineMetronomeConfig": {
+  "alias_of": "RealtimeEngine.set_metronome"
+ },
+ "EngineMidiClipSchedule": {
+  "alias_of": "RealtimeEngine.set_midi_clips"
+ },
+ "EngineMidiEvent": {
+  "alias_of": "EngineMidiClipSchedule"
+ },
+ "EngineProcessWithMonitorResult": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "liveThrough"
+ },
+ "EngineTelemetry": {
+  "excluded": "engineCounter",
+  "why": "running-engine telemetry"
+ },
+ "EngineTelemetryError": {
+  "excluded": "engineCounter",
+  "why": "running-engine telemetry"
+ },
+ "EngineTelemetryType": {
+  "excluded": "engineCounter",
+  "why": "running-engine telemetry"
+ },
+ "EngineTrackMonitorMode": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "liveThrough"
+ },
+ "EqBandInput": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "EqPhaseMode": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "EqSpectrumSnapshot": {
+  "alias_of": "StreamingEqualizer.spectrum"
+ },
+ "EqStereoPlacement": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "ErrorCode": {
+  "used_by": "libsonare_mcp.core.audio_io"
+ },
+ "ErrorCodeName": {
+  "alias_of": "ErrorCode"
+ },
+ "ExternalInstrument": {
+  "excluded": "hostCallback",
+  "why": "Python callback instrument invoked during bounce; a file-based server hosts no instrument code"
+ },
+ "ExternalInstrument.render": {
+  "excluded": "hostCallback",
+  "why": "Python callback instrument invoked during bounce; a file-based server hosts no instrument code"
+ },
+ "ExternalMidiEvent": {
+  "alias_of": "RealtimeEngine.drain_external_midi"
+ },
+ "ExternalSeparatedStemImportResult": {
+  "alias_of": "decompose_stems"
+ },
+ "FileClipPageProvider": {
+  "excluded": "hostCallback",
+  "why": "host paging callback for realtime playback of long clips"
+ },
+ "FileClipPageProvider.close": {
+  "excluded": "handleLifecycle",
+  "why": "page-provider lifecycle"
+ },
+ "FileClipPageProvider.supply_page": {
+  "excluded": "hostCallback",
+  "why": "host paging callback for realtime playback of long clips"
+ },
+ "FileClipPageProvider.supply_request": {
+  "excluded": "hostCallback",
+  "why": "host paging callback for realtime playback of long clips"
+ },
+ "FormantMode": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "FunctionalChord": {
+  "alias_of": "chord_functional_analysis"
+ },
+ "GenreHint": {
+  "param": "genre_hint",
+  "tool": "audio_analyze"
+ },
+ "GoniometerPoint": {
+  "alias_of": "Mixer.read_goniometer_latest"
+ },
+ "GsEfxRealization": {
+  "param": "gs_efx_realization",
+  "tool": "project_edit"
+ },
+ "HpssResult": {
+  "alias_of": "hpss"
+ },
+ "HrtfSet": {
+  "param": "hrtf_path",
+  "tool": "audio_process"
+ },
+ "HrtfSet.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "HrtfSet.default": {
+  "param": "hrtf_path",
+  "tool": "audio_process"
+ },
+ "HrtfSet.from_bytes": {
+  "param": "hrtf_path",
+  "tool": "audio_process"
+ },
+ "HumDetection": {
+  "alias_of": "mastering_repair_detect_hum"
+ },
+ "Key": {
+  "alias_of": "auto_tune"
+ },
+ "KeyCandidate": {
+  "alias_of": "detect_key_candidates"
+ },
+ "KeyDetection": {
+  "alias_of": "detect_key"
+ },
+ "KeyMode": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "key"
+ },
+ "KeyProfile": {
+  "param": "key_profile",
+  "tool": "audio_analyze"
+ },
+ "LoudnessMatchResult": {
+  "alias_of": "mastering_ab_match_loudness"
+ },
+ "LoudnessMatchStereoResult": {
+  "alias_of": "mastering_ab_match_loudness_stereo"
+ },
+ "LufsResult": {
+  "alias_of": "lufs"
+ },
+ "LufsSeriesResult": {
+  "alias_of": "lufs_series_interleaved"
+ },
+ "MAX_TRACK_LANES": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addAutomationLane"
+ },
+ "MarkerKind": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setMarker"
+ },
+ "MasteringAmpPresetCatalogEntry": {
+  "alias_of": "mastering_amp_preset_catalog"
+ },
+ "MasteringAssistantParams": {
+  "param": "target_lufs",
+  "tool": "audio_master"
+ },
+ "MasteringAssistantProfile": {
+  "alias_of": "MasteringAssistantResult"
+ },
+ "MasteringAssistantResult": {
+  "alias_of": "mastering_assistant_suggest"
+ },
+ "MasteringAudioProfile": {
+  "alias_of": "mastering_audio_profile"
+ },
+ "MasteringAudioProfileDynamics": {
+  "alias_of": "MasteringAudioProfile"
+ },
+ "MasteringAudioProfileLoudness": {
+  "alias_of": "MasteringAudioProfile"
+ },
+ "MasteringAudioProfileSpectral": {
+  "alias_of": "MasteringAudioProfile"
+ },
+ "MasteringChainConfig": {
+  "param": "overrides",
+  "tool": "audio_master"
+ },
+ "MasteringChainResult": {
+  "alias_of": "master_audio"
+ },
+ "MasteringChainStereoResult": {
+  "alias_of": "master_audio_stereo"
+ },
+ "MasteringChannelPolicy": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "MasteringInsertParamChoice": {
+  "alias_of": "MasteringInsertParamInfo"
+ },
+ "MasteringInsertParamDependency": {
+  "alias_of": "MasteringInsertParamInfo"
+ },
+ "MasteringInsertParamInfo": {
+  "alias_of": "mastering_insert_param_info"
+ },
+ "MasteringInsertParamRelation": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "MasteringInsertParamScale": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "MasteringInsertParamUnit": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "MasteringInsertSlot": {
+  "alias_of": "MasteringProcessorCatalogEntry"
+ },
+ "MasteringInsertTiming": {
+  "alias_of": "mastering_insert_timing"
+ },
+ "MasteringLoudnessSummary": {
+  "alias_of": "MasteringReport"
+ },
+ "MasteringParamValue": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "MasteringParams": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "MasteringPreset": {
+  "param": "preset",
+  "tool": "audio_master"
+ },
+ "MasteringPresetCatalogEntry": {
+  "alias_of": "CapabilityCatalog"
+ },
+ "MasteringPresetKind": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "MasteringProcessorCatalogEntry": {
+  "alias_of": "mastering_processor_catalog"
+ },
+ "MasteringProcessorCategory": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "MasteringProcessorKind": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "MasteringRepairAnalysis": {
+  "alias_of": "mastering_repair_analyze"
+ },
+ "MasteringReport": {
+  "alias_of": "MasteringChainResult"
+ },
+ "MasteringResult": {
+  "alias_of": "mastering"
+ },
+ "MasteringSoloParams": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "MasteringStereoResult": {
+  "alias_of": "mastering_apply_pair_processor_stereo"
+ },
+ "MasteringStreamingPreviewPlatform": {
+  "alias_of": "MasteringStreamingPreviewResult"
+ },
+ "MasteringStreamingPreviewResult": {
+  "alias_of": "mastering_streaming_preview"
+ },
+ "MatchEqCurveResult": {
+  "alias_of": "mastering_analyze_pair"
+ },
+ "MatchEstimateReferenceDelaySamplesResult": {
+  "alias_of": "mastering_analyze_pair"
+ },
+ "MatchReferenceLoudnessResult": {
+  "alias_of": "mastering_analyze_pair"
+ },
+ "MatchTonalBalanceBand": {
+  "alias_of": "MatchTonalBalanceResult"
+ },
+ "MatchTonalBalanceResult": {
+  "alias_of": "mastering_analyze_pair"
+ },
+ "MaterialPresetName": {
+  "param": "material_preset",
+  "tool": "audio_generate"
+ },
+ "MelSpectrogramResult": {
+  "alias_of": "mel_spectrogram"
+ },
+ "MelodyPoint": {
+  "alias_of": "MelodyResult"
+ },
+ "MelodyResult": {
+  "alias_of": "analyze_melody"
+ },
+ "MeterEstimate": {
+  "alias_of": "estimate_meter"
+ },
+ "MeterTap": {
+  "param": "resolution",
+  "tool": "audio_loudness"
+ },
+ "MeterTelemetryRecord": {
+  "excluded": "engineCounter",
+  "why": "running-engine telemetry"
+ },
+ "MfccResult": {
+  "alias_of": "mfcc"
+ },
+ "MidiCcBinding": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "automationFromMidiCc"
+ },
+ "MidiFxConfig": {
+  "param": "track",
+  "tool": "midi_edit"
+ },
+ "MidiRelease": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "MidiRouteResult": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "automationFromMidiCc"
+ },
+ "MixAnalysisBand": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "suggestMix"
+ },
+ "MixAssistantMixProfile": {
+  "alias_of": "MixAssistantResult"
+ },
+ "MixAssistantResult": {
+  "alias_of": "mixing_assistant_suggest"
+ },
+ "MixAssistantTrack": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "suggestMix"
+ },
+ "MixAssistantTrackProfile": {
+  "alias_of": "MixAssistantResult"
+ },
+ "MixBandDominance": {
+  "alias_of": "MixAssistantMixProfile"
+ },
+ "MixBusRole": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addBus"
+ },
+ "MixCrowdedBand": {
+  "alias_of": "MixAssistantMixProfile"
+ },
+ "MixMeterSnapshot": {
+  "alias_of": "Mixer.strip_meter"
+ },
+ "MixMonoRisk": {
+  "alias_of": "MixAssistantMixProfile"
+ },
+ "MixResult": {
+  "alias_of": "mix_stereo"
+ },
+ "MixSceneBusInput": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addBus"
+ },
+ "MixSceneDocument": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setMixerScene"
+ },
+ "MixSceneStripInput": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "MixSourceClass": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "mixSourceClasses"
+ },
+ "MixTrackAlignment": {
+  "alias_of": "MixAssistantMixProfile"
+ },
+ "Mixer": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setMixerScene"
+ },
+ "Mixer.add_bus": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addBus"
+ },
+ "Mixer.add_send": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addSend"
+ },
+ "Mixer.add_strip": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.add_vca_group": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addVcaGroup"
+ },
+ "Mixer.bus_count": {
+  "excluded": "engineCounter",
+  "why": "running-mixer element count"
+ },
+ "Mixer.bus_meter": {
+  "param": "resolution",
+  "tool": "audio_loudness"
+ },
+ "Mixer.bus_non_finite_discard_count": {
+  "excluded": "engineCounter",
+  "why": "running-mixer non-finite counter"
+ },
+ "Mixer.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "Mixer.compile": {
+  "param": "source",
+  "tool": "project_render"
+ },
+ "Mixer.configure_meter": {
+  "param": "resolution",
+  "tool": "audio_loudness"
+ },
+ "Mixer.drain_tail_stereo": {
+  "param": "source",
+  "tool": "project_render"
+ },
+ "Mixer.flush_meters": {
+  "param": "resolution",
+  "tool": "audio_loudness"
+ },
+ "Mixer.from_json": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setMixerScene"
+ },
+ "Mixer.latency_samples": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "Mixer.max_block_size": {
+  "excluded": "handleLifecycle",
+  "why": "block-size introspection of a live processor"
+ },
+ "Mixer.meter_snapshot": {
+  "param": "resolution",
+  "tool": "audio_loudness"
+ },
+ "Mixer.process_stereo": {
+  "param": "source",
+  "tool": "project_render"
+ },
+ "Mixer.read_goniometer_latest": {
+  "param": "kind",
+  "tool": "audio_visualize",
+  "value": "vectorscope"
+ },
+ "Mixer.remove_bus": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addBus"
+ },
+ "Mixer.remove_send": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addSend"
+ },
+ "Mixer.remove_vca_group": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addVcaGroup"
+ },
+ "Mixer.scene_warnings": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setMixerScene"
+ },
+ "Mixer.schedule_fader_automation": {
+  "param": "target",
+  "tool": "project_edit",
+  "value": "trackFaderDb"
+ },
+ "Mixer.schedule_insert_automation": {
+  "param": "target",
+  "tool": "project_edit",
+  "value": "insertParam"
+ },
+ "Mixer.schedule_pan_automation": {
+  "param": "target",
+  "tool": "project_edit",
+  "value": "trackPan"
+ },
+ "Mixer.schedule_send_automation": {
+  "param": "target",
+  "tool": "project_edit",
+  "value": "sendDb"
+ },
+ "Mixer.schedule_width_automation": {
+  "param": "target",
+  "tool": "project_edit",
+  "value": "width"
+ },
+ "Mixer.set_channel_delay_samples": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_dual_pan": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_fader_db": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_input_trim_db": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_muted": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_output_bus": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addBus"
+ },
+ "Mixer.set_pan": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_pan_law": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_polarity_invert": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_send_db": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addSend"
+ },
+ "Mixer.set_solo_safe": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_soloed": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_surround_pan": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_vca_group_gain_db": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addVcaGroup"
+ },
+ "Mixer.set_vca_group_members": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addVcaGroup"
+ },
+ "Mixer.set_vca_offset_db": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.set_width": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "Mixer.settle": {
+  "excluded": "handleLifecycle",
+  "why": "live mixer settling"
+ },
+ "Mixer.strip_by_id": {
+  "excluded": "handleLifecycle",
+  "why": "live mixer handle lookup"
+ },
+ "Mixer.strip_count": {
+  "excluded": "engineCounter",
+  "why": "running-mixer element count"
+ },
+ "Mixer.strip_meter": {
+  "param": "resolution",
+  "tool": "audio_loudness"
+ },
+ "Mixer.strip_non_finite_discard_count": {
+  "excluded": "engineCounter",
+  "why": "running-mixer non-finite counter"
+ },
+ "Mixer.tail_samples": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "Mixer.to_json": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setMixerScene"
+ },
+ "Mixer.vca_group_count": {
+  "excluded": "engineCounter",
+  "why": "running-mixer element count"
+ },
+ "MixerStereoResult": {
+  "alias_of": "Mixer.process_stereo"
+ },
+ "MpeDimension": {
+  "param": "controller_profile",
+  "tool": "project_edit"
+ },
+ "NmfInit": {
+  "param": "nmf_init",
+  "tool": "audio_separate"
+ },
+ "NnFilterAggregate": {
+  "param": "aggregate",
+  "tool": "audio_separate"
+ },
+ "NoiseDetection": {
+  "alias_of": "mastering_repair_detect_noise_floor"
+ },
+ "NormType": {
+  "alias_of": "vector_normalize"
+ },
+ "NormalizeMode": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "normalize"
+ },
+ "NormalizeStereoResult": {
+  "alias_of": "normalize_stereo"
+ },
+ "NoteDivision": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "NoteEdit": {
+  "alias_of": "PolyphonicAnalysis.set_note_edit"
+ },
+ "NoteObject": {
+  "alias_of": "extract_notes"
+ },
+ "NotePairValidation": {
+  "alias_of": "assign_note_targets"
+ },
+ "NoteSegment": {
+  "alias_of": "note_segments"
+ },
+ "NoteTarget": {
+  "alias_of": "note_targets_from_smf"
+ },
+ "NoteTracking": {
+  "param": "controller_profile",
+  "tool": "project_edit"
+ },
+ "PART_RIG_ALL_PARTS": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setPartRig"
+ },
+ "PART_RIG_MODES": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setPartRig"
+ },
+ "PanLaw": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "PanMode": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "ParameterInfo": {
+  "alias_of": "RealtimeEngine.add_parameter"
+ },
+ "PartRigEntry": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setPartRig"
+ },
+ "PartRigMode": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setPartRig"
+ },
+ "PercussiveEvent": {
+  "alias_of": "extract_percussive_events"
+ },
+ "PercussiveEventEdit": {
+  "alias_of": "PercussiveEvent"
+ },
+ "PhaseScopeReport": {
+  "alias_of": "metering_phase_scope"
+ },
+ "PiptrackResult": {
+  "alias_of": "piptrack"
+ },
+ "PitchClass": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "annotateKeys"
+ },
+ "PitchCorrectionMode": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "PitchDecompositionResult": {
+  "alias_of": "decompose_note_pitch"
+ },
+ "PitchResult": {
+  "alias_of": "pitch_pyin"
+ },
+ "PitchTargetMode": {
+  "param": "target_note",
+  "tool": "audio_vocal"
+ },
+ "PlanarChannels": {
+  "alias_of": "decode_channels"
+ },
+ "PlaybackLoudnessMeter": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "PlaybackLoudnessMeter.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "PlaybackLoudnessMeter.integrated_lufs": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "PlaybackLoudnessMeter.push_interleaved": {
+  "alias_of": "PlaybackLoudnessMeter"
+ },
+ "PlaybackRenderer": {
+  "param": "playback_render",
+  "tool": "audio_process"
+ },
+ "PlaybackRenderer.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "PlaybackRenderer.config": {
+  "param": "playback_render",
+  "tool": "audio_process"
+ },
+ "PlaybackRenderer.diagnostics": {
+  "excluded": "engineCounter",
+  "why": "live renderer counters"
+ },
+ "PlaybackRenderer.latency_samples": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "PlaybackRenderer.max_block_size": {
+  "excluded": "handleLifecycle",
+  "why": "block-size introspection of a live renderer"
+ },
+ "PlaybackRenderer.non_finite_discard_count": {
+  "excluded": "engineCounter",
+  "why": "live renderer counter"
+ },
+ "PlaybackRenderer.num_input_channels": {
+  "excluded": "handleLifecycle",
+  "why": "live renderer introspection"
+ },
+ "PlaybackRenderer.num_output_channels": {
+  "excluded": "handleLifecycle",
+  "why": "live renderer introspection"
+ },
+ "PlaybackRenderer.process_interleaved": {
+  "param": "playback_render",
+  "tool": "audio_process"
+ },
+ "PlaybackRenderer.process_planar": {
+  "param": "playback_render",
+  "tool": "audio_process"
+ },
+ "PlaybackRenderer.process_silence": {
+  "param": "playback_render",
+  "tool": "audio_process"
+ },
+ "PlaybackRenderer.render_offline": {
+  "alias_of": "render_playback"
+ },
+ "PlaybackRenderer.reset": {
+  "excluded": "handleLifecycle",
+  "why": "clears the state of a live renderer"
+ },
+ "PlaybackRenderer.set_config": {
+  "param": "playback_render",
+  "tool": "audio_process"
+ },
+ "PlaybackRenderer.set_head_orientation": {
+  "excluded": "unboundedSession",
+  "why": "live head-tracker updates have no bounded call; recorded orientation tracks go through the render config"
+ },
+ "PlaybackRendererConfig": {
+  "param": "playback_render",
+  "tool": "audio_process"
+ },
+ "PolyphonicAnalysis": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.analyze": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "PolyphonicAnalysis.frame_count": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.note_amplitude": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.note_count": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.note_envelope": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.note_f0": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.note_inharmonicity": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.note_salience": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.notes": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.polyphony": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.render": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "PolyphonicAnalysis.set_note_edit": {
+  "param": "polyphonic",
+  "tool": "audio_vocal"
+ },
+ "ProgressCallback": {
+  "excluded": "hostCallback",
+  "why": "host-supplied progress and cancel hook; the server runs each call to completion"
+ },
+ "Project": {
+  "param": "output",
+  "tool": "project_create"
+ },
+ "Project.apply_vocal_edit": {
+  "excluded": "handleLifecycle",
+  "why": "needs a live vocal edit session token and state bytes; a vocal edit is one audio_vocal call"
+ },
+ "Project.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "Project.compile": {
+  "param": "source",
+  "tool": "project_render"
+ },
+ "Project.create": {
+  "param": "output",
+  "tool": "project_create"
+ },
+ "Project.from_json": {
+  "alias_of": "Project.from_json_with_diagnostics"
+ },
+ "Project.from_json_with_diagnostics": {
+  "used_by": "libsonare_mcp.core.project"
+ },
+ "Project.rehydrate_vocal_edits": {
+  "excluded": "handleLifecycle",
+  "why": "needs a live vocal edit session token and state bytes; a vocal edit is one audio_vocal call"
+ },
+ "Project.to_json": {
+  "param": "output",
+  "tool": "project_create"
+ },
+ "Project.to_json_bytes": {
+  "param": "output",
+  "tool": "project_create"
+ },
+ "Project.vocal_edit_dependencies": {
+  "param": "source",
+  "tool": "project_render"
+ },
+ "ProjectAutomationTargetKind": {
+  "param": "target",
+  "tool": "project_edit"
+ },
+ "ProjectChordQuality": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "annotateChords"
+ },
+ "ProjectClip": {
+  "param": "list",
+  "tool": "project_read",
+  "value": "clips"
+ },
+ "ProjectCompileResult": {
+  "alias_of": "Project.compile"
+ },
+ "ProjectDeserializeResult": {
+  "alias_of": "Project.from_json_with_diagnostics"
+ },
+ "ProjectDiagnostic": {
+  "alias_of": "ProjectCompileResult"
+ },
+ "ProjectDiagnosticCode": {
+  "param": "detail",
+  "tool": "project_read",
+  "value": "full"
+ },
+ "ProjectDiagnosticSeverity": {
+  "param": "detail",
+  "tool": "project_read",
+  "value": "full"
+ },
+ "ProjectFadeCurve": {
+  "param": "fade_in_curve",
+  "tool": "project_edit"
+ },
+ "ProjectKeyMode": {
+  "param": "mode",
+  "tool": "project_edit",
+  "value": "major"
+ },
+ "ProjectLoopMode": {
+  "param": "loop_mode",
+  "tool": "project_edit"
+ },
+ "ProjectLoopRecordingResult": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "record"
+ },
+ "ProjectMarker": {
+  "param": "list",
+  "tool": "project_read",
+  "value": "markers"
+ },
+ "ProjectMidiCcBindingKind": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "automationFromMidiCc"
+ },
+ "ProjectMidiClipResult": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addMidiClip"
+ },
+ "ProjectMidiEvent": {
+  "alias_of": "TranscribeResult"
+ },
+ "ProjectOverlapPolicy": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setOverlapPolicy"
+ },
+ "ProjectSource": {
+  "param": "list",
+  "tool": "project_read",
+  "value": "sources"
+ },
+ "ProjectSourceKind": {
+  "param": "list",
+  "tool": "project_read",
+  "value": "sources"
+ },
+ "ProjectStemLayout": {
+  "param": "layout",
+  "tool": "project_create",
+  "value": "overlay"
+ },
+ "ProjectTimeline": {
+  "param": "count_in_bars",
+  "tool": "project_render"
+ },
+ "ProjectTimeline.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "ProjectTrack": {
+  "param": "list",
+  "tool": "project_read",
+  "value": "tracks"
+ },
+ "ProjectTrackKind": {
+  "param": "kind",
+  "tool": "project_edit",
+  "value": "midi"
+ },
+ "ProjectVocalEditApplyResult": {
+  "alias_of": "Project.apply_vocal_edit"
+ },
+ "ProjectVocalEditDependency": {
+  "alias_of": "Project.vocal_edit_dependencies"
+ },
+ "ProjectVocalOriginalSource": {
+  "alias_of": "Project.rehydrate_vocal_edits"
+ },
+ "ProjectVocalRehydrateItem": {
+  "alias_of": "Project.rehydrate_vocal_edits"
+ },
+ "ProjectVocalRehydrateStatus": {
+  "excluded": "handleLifecycle",
+  "why": "needs a live vocal edit session token and state bytes; a vocal edit is one audio_vocal call"
+ },
+ "ProjectWarpMode": {
+  "param": "warp_mode",
+  "tool": "project_edit"
+ },
+ "RealtimeEngine": {
+  "param": "count_in_bars",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.add_parameter": {
+  "param": "automation",
+  "tool": "audio_process"
+ },
+ "RealtimeEngine.apply_commands_due_now_preserving_future": {
+  "excluded": "handleLifecycle",
+  "why": "live command queue"
+ },
+ "RealtimeEngine.apply_project_timeline": {
+  "param": "count_in_bars",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.automation_lane_count": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "RealtimeEngine.clear_parameters": {
+  "excluded": "handleLifecycle",
+  "why": "live engine parameter bookkeeping"
+ },
+ "RealtimeEngine.clip_count": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "RealtimeEngine.clip_page_request_overflow_count": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "RealtimeEngine.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "RealtimeEngine.count_in_end_sample": {
+  "param": "metronome",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.drain_external_midi": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "captureMidi"
+ },
+ "RealtimeEngine.external_midi_dropped_count": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "RealtimeEngine.flush_control_commands": {
+  "excluded": "handleLifecycle",
+  "why": "live command queue"
+ },
+ "RealtimeEngine.graph_latency_samples": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "RealtimeEngine.marker": {
+  "param": "range",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.markers": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setMarker"
+ },
+ "RealtimeEngine.max_block_size": {
+  "excluded": "handleLifecycle",
+  "why": "block-size introspection of a live processor"
+ },
+ "RealtimeEngine.metronome": {
+  "param": "metronome",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.parameter_info": {
+  "param": "automation",
+  "tool": "audio_process"
+ },
+ "RealtimeEngine.parameters": {
+  "param": "automation",
+  "tool": "audio_process"
+ },
+ "RealtimeEngine.play": {
+  "param": "action",
+  "tool": "audio_play",
+  "value": "play"
+ },
+ "RealtimeEngine.prepare": {
+  "param": "count_in_bars",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.prime_offline_parameters": {
+  "param": "count_in_bars",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.remove_clip": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "RealtimeEngine.sample_at_ppq": {
+  "used_by": "libsonare_mcp.core.project"
+ },
+ "RealtimeEngine.seek_marker": {
+  "param": "range",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.seek_ppq": {
+  "param": "range",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.seek_sample": {
+  "param": "range",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.set_automation_lane": {
+  "param": "automation",
+  "tool": "audio_process"
+ },
+ "RealtimeEngine.set_bus_gain_db": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "RealtimeEngine.set_clips": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "RealtimeEngine.set_external_midi_clock_enabled": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "captureMidi"
+ },
+ "RealtimeEngine.set_loop": {
+  "param": "range",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.set_loop_from_markers": {
+  "param": "range",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.set_markers": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "RealtimeEngine.set_metronome": {
+  "param": "metronome",
+  "tool": "project_render"
+ },
+ "RealtimeEngine.set_midi_clips": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "RealtimeEngine.set_midi_destination_external": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "captureMidi"
+ },
+ "RealtimeEngine.set_param_smoothing_ms": {
+  "excluded": "handleLifecycle",
+  "why": "live engine tunable"
+ },
+ "RealtimeEngine.set_parameter": {
+  "param": "automation",
+  "tool": "audio_process"
+ },
+ "RealtimeEngine.set_strip_fader_db": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setStrip"
+ },
+ "RealtimeEngine.set_tempo": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "RealtimeEngine.set_tempo_segments": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setTempoSegments"
+ },
+ "RealtimeEngine.set_time_signature": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "RealtimeEngine.set_time_signature_segments": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "RealtimeEngine.set_track_monitor_mode": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "liveThrough"
+ },
+ "RealtimeEngine.set_track_solo_mute": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setTrack"
+ },
+ "RealtimeEngine.set_warp_voice_capacity": {
+  "excluded": "handleLifecycle",
+  "why": "live engine tunable"
+ },
+ "RealtimeEngine.settle_insert_parameters": {
+  "excluded": "handleLifecycle",
+  "why": "live engine parameter bookkeeping"
+ },
+ "RealtimeEngine.settle_parameters": {
+  "excluded": "handleLifecycle",
+  "why": "live engine parameter bookkeeping"
+ },
+ "RealtimeEngine.stop": {
+  "param": "action",
+  "tool": "audio_play",
+  "value": "stop"
+ },
+ "RealtimeEngine.tail_samples": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "RealtimeEngine.transport_state": {
+  "excluded": "handleLifecycle",
+  "why": "live transport introspection"
+ },
+ "RealtimeEngine.upsert_clip": {
+  "alias_of": "RealtimeEngine.apply_project_timeline"
+ },
+ "RealtimeEngine.warp_stretch_overflow_count": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "RealtimeEngine.warp_voice_capacity": {
+  "excluded": "engineCounter",
+  "why": "live engine voice-capacity readout"
+ },
+ "RealtimeVoiceChanger": {
+  "param": "midi",
+  "tool": "audio_vocal"
+ },
+ "RealtimeVoiceChanger.all_notes_off": {
+  "param": "midi",
+  "tool": "audio_vocal"
+ },
+ "RealtimeVoiceChanger.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "RealtimeVoiceChanger.config": {
+  "param": "midi",
+  "tool": "audio_vocal"
+ },
+ "RealtimeVoiceChanger.config_json": {
+  "alias_of": "validate_realtime_voice_changer_preset_json"
+ },
+ "RealtimeVoiceChanger.latency_samples": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "RealtimeVoiceChanger.max_block_size": {
+  "excluded": "handleLifecycle",
+  "why": "block-size introspection of a live processor"
+ },
+ "RealtimeVoiceChanger.non_finite_discard_count": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "RealtimeVoiceChanger.note_off": {
+  "param": "midi",
+  "tool": "audio_vocal"
+ },
+ "RealtimeVoiceChanger.note_on": {
+  "param": "midi",
+  "tool": "audio_vocal"
+ },
+ "RealtimeVoiceChanger.process_interleaved": {
+  "alias_of": "RealtimeVoiceChanger.process_planar"
+ },
+ "RealtimeVoiceChanger.process_mono": {
+  "alias_of": "RealtimeVoiceChanger.process_planar"
+ },
+ "RealtimeVoiceChanger.process_planar": {
+  "param": "midi",
+  "tool": "audio_vocal"
+ },
+ "RealtimeVoiceChanger.reset": {
+  "excluded": "handleLifecycle",
+  "why": "clears the state of a live processor"
+ },
+ "RealtimeVoiceChanger.set_config": {
+  "param": "midi",
+  "tool": "audio_vocal"
+ },
+ "RealtimeVoiceChangerConfig": {
+  "alias_of": "realtime_voice_changer_render"
+ },
+ "RealtimeVoiceChangerPreset": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "ReassignedSpectrogramResult": {
+  "alias_of": "reassigned_spectrogram"
+ },
+ "RepairApplyResult": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "RepairStage": {
+  "param": "stages",
+  "tool": "audio_repair"
+ },
+ "RepairStageName": {
+  "param": "stages",
+  "tool": "audio_repair"
+ },
+ "RepairStageReports": {
+  "alias_of": "RepairApplyResult"
+ },
+ "ReverbDetection": {
+  "alias_of": "mastering_repair_detect_reverb"
+ },
+ "ReverbVariation": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "RhythmResult": {
+  "alias_of": "analyze_rhythm"
+ },
+ "RirDiagnostic": {
+  "alias_of": "RirResult"
+ },
+ "RirResult": {
+  "alias_of": "synthesize_rir"
+ },
+ "RoomEstimate": {
+  "alias_of": "estimate_room"
+ },
+ "RoomGeometry": {
+  "param": "like",
+  "tool": "audio_generate"
+ },
+ "RoomMorphResult": {
+  "alias_of": "room_morph"
+ },
+ "RoomMorphStereoResult": {
+  "alias_of": "room_morph_stereo"
+ },
+ "SampleBank": {
+  "param": "zones",
+  "tool": "project_edit"
+ },
+ "SampleBank.add_sample": {
+  "param": "zones",
+  "tool": "project_edit"
+ },
+ "SampleBank.add_zone": {
+  "param": "zones",
+  "tool": "project_edit"
+ },
+ "SampleBank.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "SampleBank.sample_count": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "SampleBank.set_count": {
+  "param": "zones",
+  "tool": "project_edit"
+ },
+ "SampleDescLoopMode": {
+  "param": "zones",
+  "tool": "project_edit"
+ },
+ "SampleKeyTrack": {
+  "param": "zones",
+  "tool": "project_edit"
+ },
+ "SampleLoopMode": {
+  "param": "zones",
+  "tool": "project_edit"
+ },
+ "ScaleKind": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "ScopeTelemetryRecord": {
+  "excluded": "engineCounter",
+  "why": "running-engine telemetry"
+ },
+ "Section": {
+  "alias_of": "AnalysisResult"
+ },
+ "SectionAnalysis": {
+  "alias_of": "analyze_sections"
+ },
+ "SectionType": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "sections"
+ },
+ "SendTiming": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addSend"
+ },
+ "Sf2InstrumentConfig": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setInstrument"
+ },
+ "Sf2ProgramStatus": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setInstrument"
+ },
+ "SidechainCheck": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setSidechain"
+ },
+ "SidechainRefusal": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setSidechain"
+ },
+ "SidechainSource": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setSidechain"
+ },
+ "SidechainSourceKind": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setSidechain"
+ },
+ "SilenceCommonReport": {
+  "alias_of": "SplitSilenceCommonWithReportResult"
+ },
+ "SoloProcessor": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "SonareError": {
+  "used_by": "libsonare_mcp.core.audio_io"
+ },
+ "SonareError.code_name": {
+  "alias_of": "SonareError"
+ },
+ "SonareValueError": {
+  "used_by": "libsonare_mcp.core.errors"
+ },
+ "SourceBackend": {
+  "param": "list",
+  "tool": "project_read",
+  "value": "tracks"
+ },
+ "SpectralEditMode": {
+  "alias_of": "spectral_edit"
+ },
+ "SpectralRegionOp": {
+  "alias_of": "spectral_edit"
+ },
+ "SpectrumReport": {
+  "alias_of": "metering_spectrum"
+ },
+ "SplitSilenceCommonWithReportResult": {
+  "alias_of": "split_silence_common_with_report"
+ },
+ "StageGainReduction": {
+  "alias_of": "MasteringChainResult"
+ },
+ "StereoBlock": {
+  "param": "preset",
+  "tool": "audio_master"
+ },
+ "StereoMonoCompatBand": {
+  "alias_of": "StereoMonoCompatCheckLogBandsResult"
+ },
+ "StereoMonoCompatCheckLogBandsResult": {
+  "alias_of": "mastering_analyze_stereo"
+ },
+ "StereoMonoCompatCheckResult": {
+  "alias_of": "mastering_analyze_stereo"
+ },
+ "StftResult": {
+  "alias_of": "stft"
+ },
+ "StreamAnalyzer": {
+  "param": "features",
+  "tool": "audio_features"
+ },
+ "StreamAnalyzer.available_frames": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "StreamAnalyzer.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "StreamAnalyzer.current_time_sec": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "StreamAnalyzer.finalize": {
+  "param": "features",
+  "tool": "audio_features"
+ },
+ "StreamAnalyzer.frame_count": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "StreamAnalyzer.process": {
+  "param": "features",
+  "tool": "audio_features"
+ },
+ "StreamAnalyzer.read_frames": {
+  "param": "features",
+  "tool": "audio_features"
+ },
+ "StreamAnalyzer.read_quantized_frames_i16": {
+  "param": "features",
+  "tool": "audio_features"
+ },
+ "StreamAnalyzer.read_quantized_frames_u8": {
+  "param": "features",
+  "tool": "audio_features"
+ },
+ "StreamAnalyzer.reset": {
+  "excluded": "handleLifecycle",
+  "why": "clears the state of a live processor"
+ },
+ "StreamAnalyzer.sample_rate": {
+  "alias_of": "StreamAnalyzer.stats"
+ },
+ "StreamAnalyzer.set_expected_duration": {
+  "param": "features",
+  "tool": "audio_features"
+ },
+ "StreamAnalyzer.set_normalization_gain": {
+  "param": "features",
+  "tool": "audio_features"
+ },
+ "StreamAnalyzer.set_reference_hz": {
+  "param": "features",
+  "tool": "audio_features"
+ },
+ "StreamAnalyzer.stats": {
+  "param": "features",
+  "tool": "audio_features"
+ },
+ "StreamBarChord": {
+  "alias_of": "StreamProgressiveEstimate"
+ },
+ "StreamChordChange": {
+  "alias_of": "StreamProgressiveEstimate"
+ },
+ "StreamFrames": {
+  "alias_of": "StreamAnalyzer.read_frames"
+ },
+ "StreamFramesI16": {
+  "alias_of": "StreamAnalyzer.read_quantized_frames_i16"
+ },
+ "StreamFramesU8": {
+  "alias_of": "StreamAnalyzer.read_quantized_frames_u8"
+ },
+ "StreamPatternScore": {
+  "alias_of": "StreamProgressiveEstimate"
+ },
+ "StreamProgressiveEstimate": {
+  "alias_of": "StreamStats"
+ },
+ "StreamQuantizeConfig": {
+  "alias_of": "StreamAnalyzer.read_quantized_frames_u8"
+ },
+ "StreamStats": {
+  "alias_of": "StreamAnalyzer.stats"
+ },
+ "StreamingEqualizer": {
+  "param": "report",
+  "tool": "audio_process",
+  "value": "eqResponse"
+ },
+ "StreamingEqualizer.clear": {
+  "excluded": "handleLifecycle",
+  "why": "clears the state of a live processor"
+ },
+ "StreamingEqualizer.clear_sidechain": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "StreamingEqualizer.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "StreamingEqualizer.last_auto_gain_db": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "StreamingEqualizer.latency_samples": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "StreamingEqualizer.magnitude_response": {
+  "param": "report",
+  "tool": "audio_process",
+  "value": "eqResponse"
+ },
+ "StreamingEqualizer.match": {
+  "param": "reference",
+  "tool": "audio_master"
+ },
+ "StreamingEqualizer.max_block_size": {
+  "excluded": "handleLifecycle",
+  "why": "block-size introspection of a live processor"
+ },
+ "StreamingEqualizer.non_finite_discard_count": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "StreamingEqualizer.process_mono": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "StreamingEqualizer.process_stereo": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "StreamingEqualizer.set_auto_gain": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "StreamingEqualizer.set_band": {
+  "param": "report",
+  "tool": "audio_process",
+  "value": "eqResponse"
+ },
+ "StreamingEqualizer.set_gain_scale": {
+  "param": "report",
+  "tool": "audio_process",
+  "value": "eqResponse"
+ },
+ "StreamingEqualizer.set_output_gain_db": {
+  "param": "report",
+  "tool": "audio_process",
+  "value": "eqResponse"
+ },
+ "StreamingEqualizer.set_output_pan": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "StreamingEqualizer.set_phase_mode": {
+  "param": "report",
+  "tool": "audio_process",
+  "value": "eqResponse"
+ },
+ "StreamingEqualizer.set_sidechain_mono": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "StreamingEqualizer.set_sidechain_stereo": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "StreamingEqualizer.spectrum": {
+  "param": "reference",
+  "tool": "audio_master"
+ },
+ "StreamingLoudnessGain": {
+  "alias_of": "streaming_loudness_gain"
+ },
+ "StreamingMasteringChain": {
+  "param": "preset",
+  "tool": "audio_master"
+ },
+ "StreamingMasteringChain.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "StreamingMasteringChain.flush_mono": {
+  "param": "preset",
+  "tool": "audio_master"
+ },
+ "StreamingMasteringChain.flush_stereo": {
+  "param": "preset",
+  "tool": "audio_master"
+ },
+ "StreamingMasteringChain.latency_samples": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "StreamingMasteringChain.max_block_size": {
+  "excluded": "handleLifecycle",
+  "why": "block-size introspection of a live processor"
+ },
+ "StreamingMasteringChain.non_finite_discard_count": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "StreamingMasteringChain.non_finite_substitution_count": {
+  "excluded": "engineCounter",
+  "why": "running-handle counter or readout"
+ },
+ "StreamingMasteringChain.process_mono": {
+  "param": "preset",
+  "tool": "audio_master"
+ },
+ "StreamingMasteringChain.process_stereo": {
+  "param": "preset",
+  "tool": "audio_master"
+ },
+ "StreamingMasteringChain.reset": {
+  "excluded": "handleLifecycle",
+  "why": "clears the state of a live processor"
+ },
+ "StreamingMasteringChain.set_parameter": {
+  "param": "overrides",
+  "tool": "audio_master"
+ },
+ "StreamingMasteringChain.stage_names": {
+  "alias_of": "capability_catalog"
+ },
+ "StreamingPlatform": {
+  "param": "platforms",
+  "tool": "audio_loudness"
+ },
+ "StreamingRetune": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "autotune"
+ },
+ "StreamingRetune.close": {
+  "excluded": "handleLifecycle",
+  "why": "releases the native handle"
+ },
+ "StreamingRetune.config": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "autotune"
+ },
+ "StreamingRetune.grain_size_samples": {
+  "excluded": "handleLifecycle",
+  "why": "live processor introspection"
+ },
+ "StreamingRetune.latency_samples": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "StreamingRetune.prepare": {
+  "excluded": "handleLifecycle",
+  "why": "live processor preparation"
+ },
+ "StreamingRetune.process_mono": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "autotune"
+ },
+ "StreamingRetune.reset": {
+  "excluded": "handleLifecycle",
+  "why": "clears the state of a live processor"
+ },
+ "StreamingRetune.set_config": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "autotune"
+ },
+ "StripRef": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setTrackRoute"
+ },
+ "SynthBodyType": {
+  "param": "patch",
+  "tool": "project_edit"
+ },
+ "SynthEngineMode": {
+  "param": "patch",
+  "tool": "project_edit"
+ },
+ "SynthFilterModel": {
+  "param": "patch",
+  "tool": "project_edit"
+ },
+ "SynthFilterOutput": {
+  "param": "patch",
+  "tool": "project_edit"
+ },
+ "SynthLfoShape": {
+  "param": "patch",
+  "tool": "project_edit"
+ },
+ "SynthModDestination": {
+  "param": "patch",
+  "tool": "project_edit"
+ },
+ "SynthModRouting": {
+  "alias_of": "SynthPatch"
+ },
+ "SynthModSource": {
+  "param": "patch",
+  "tool": "project_edit"
+ },
+ "SynthOscWaveform": {
+  "param": "patch",
+  "tool": "project_edit"
+ },
+ "SynthParamCondition": {
+  "alias_of": "SynthParamInfo"
+ },
+ "SynthParamInfo": {
+  "alias_of": "synth_engine_param_info"
+ },
+ "SynthPatch": {
+  "alias_of": "synth_preset_patch"
+ },
+ "SynthRetrigger": {
+  "param": "patch",
+  "tool": "project_edit"
+ },
+ "SynthWaveform": {
+  "param": "patch",
+  "tool": "project_edit"
+ },
+ "TakeAlignment": {
+  "alias_of": "AlignTakeToReferenceResult"
+ },
+ "TempogramMode": {
+  "param": "tempogram_mode",
+  "tool": "audio_features"
+ },
+ "TimbreFrame": {
+  "alias_of": "AnalysisResult"
+ },
+ "TimbreResult": {
+  "alias_of": "analyze_timbre"
+ },
+ "TimeSignature": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setTimeSignatures"
+ },
+ "TranscribeResult": {
+  "alias_of": "transcribe"
+ },
+ "TransportState": {
+  "alias_of": "RealtimeEngine.transport_state"
+ },
+ "TrimRange": {
+  "alias_of": "mastering_repair_detect_trim_range"
+ },
+ "TrimReport": {
+  "alias_of": "TrimSilenceResult"
+ },
+ "TrimResult": {
+  "alias_of": "trim_silence"
+ },
+ "TrimSilenceMode": {
+  "param": "mode",
+  "tool": "audio_edit",
+  "value": "lufsGated"
+ },
+ "TrimSilenceResult": {
+  "alias_of": "mastering_repair_trim_silence"
+ },
+ "TrimSilenceStereoResult": {
+  "alias_of": "mastering_repair_trim_silence_stereo"
+ },
+ "VectorscopeReport": {
+  "alias_of": "metering_vectorscope"
+ },
+ "VocalAnalysis": {
+  "alias_of": "VocalAnalysisResult"
+ },
+ "VocalAnalysisResult": {
+  "alias_of": "VocalEditSession.analysis"
+ },
+ "VocalCapabilities": {
+  "alias_of": "VocalEditSession.capabilities"
+ },
+ "VocalEditDraft": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalEditDraft.apply": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalEditDraft.cancel": {
+  "excluded": "handleLifecycle",
+  "why": "session handle state"
+ },
+ "VocalEditDraft.capture_render_snapshot": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "VocalEditDraft.commit": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalEditDraft.destination_sample_to_source_sample": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "VocalEditDraft.evaluate_pitch": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "VocalEditDraft.notes": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "VocalEditDraft.source_sample_to_destination_sample": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "VocalEditDraft.token": {
+  "excluded": "handleLifecycle",
+  "why": "session handle state"
+ },
+ "VocalEditError": {
+  "alias_of": "SonareError"
+ },
+ "VocalEditResult": {
+  "alias_of": "VocalEditDraft.apply"
+ },
+ "VocalEditSession": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalEditSession.analysis": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "VocalEditSession.begin_edit": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalEditSession.can_redo": {
+  "excluded": "handleLifecycle",
+  "why": "session history across calls"
+ },
+ "VocalEditSession.can_undo": {
+  "excluded": "handleLifecycle",
+  "why": "session history across calls"
+ },
+ "VocalEditSession.capabilities": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "VocalEditSession.capture_render_snapshot": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "VocalEditSession.destination_sample_to_source_sample": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalEditSession.evaluate_pitch": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalEditSession.export_state": {
+  "excluded": "handleLifecycle",
+  "why": "session state bytes across calls"
+ },
+ "VocalEditSession.history": {
+  "excluded": "handleLifecycle",
+  "why": "session history across calls"
+ },
+ "VocalEditSession.notes": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "VocalEditSession.output_length_samples": {
+  "excluded": "handleLifecycle",
+  "why": "session handle state"
+ },
+ "VocalEditSession.redo": {
+  "excluded": "handleLifecycle",
+  "why": "session history across calls"
+ },
+ "VocalEditSession.render": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "VocalEditSession.restore": {
+  "excluded": "handleLifecycle",
+  "why": "session state across calls"
+ },
+ "VocalEditSession.revision": {
+  "excluded": "handleLifecycle",
+  "why": "session handle state"
+ },
+ "VocalEditSession.source_sample_to_destination_sample": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalEditSession.token": {
+  "excluded": "handleLifecycle",
+  "why": "session handle state"
+ },
+ "VocalEditSession.undo": {
+  "excluded": "handleLifecycle",
+  "why": "session history across calls"
+ },
+ "VocalFormantMode": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalHistory": {
+  "alias_of": "VocalEditSession.history"
+ },
+ "VocalIdChange": {
+  "alias_of": "VocalEditResult"
+ },
+ "VocalMergeNotes": {
+  "alias_of": "VocalEditDraft.apply"
+ },
+ "VocalMergePolicy": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalNote": {
+  "alias_of": "VocalNotesResult"
+ },
+ "VocalNoteEdit": {
+  "alias_of": "VocalNote"
+ },
+ "VocalNotesResult": {
+  "alias_of": "VocalEditSession.notes"
+ },
+ "VocalOperation": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalPitchPoint": {
+  "alias_of": "VocalNoteEdit"
+ },
+ "VocalPitchResult": {
+  "alias_of": "VocalEditSession.evaluate_pitch"
+ },
+ "VocalRange": {
+  "alias_of": "VocalEditSession.render"
+ },
+ "VocalReason": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalRemoveTransition": {
+  "alias_of": "VocalEditDraft.apply"
+ },
+ "VocalRenderJob": {
+  "alias_of": "VocalEditSession.render"
+ },
+ "VocalRenderJob.abort": {
+  "excluded": "handleLifecycle",
+  "why": "background job handle"
+ },
+ "VocalRenderJob.finalize": {
+  "alias_of": "VocalEditSession.render"
+ },
+ "VocalRenderJob.next": {
+  "alias_of": "VocalEditSession.render"
+ },
+ "VocalRenderResult": {
+  "alias_of": "VocalEditSession.render"
+ },
+ "VocalRenderSnapshot": {
+  "alias_of": "VocalEditSession.render"
+ },
+ "VocalRenderSnapshot.begin_render_job": {
+  "alias_of": "VocalEditSession.render"
+ },
+ "VocalRenderSnapshot.output_length_samples": {
+  "excluded": "handleLifecycle",
+  "why": "session handle state"
+ },
+ "VocalRenderSnapshot.render": {
+  "alias_of": "VocalEditSession.render"
+ },
+ "VocalResetNotes": {
+  "alias_of": "VocalEditDraft.apply"
+ },
+ "VocalSetNoteEdit": {
+  "alias_of": "VocalEditDraft.apply"
+ },
+ "VocalSetNoteSourceSpan": {
+  "alias_of": "VocalEditDraft.apply"
+ },
+ "VocalSetTransition": {
+  "alias_of": "VocalEditDraft.apply"
+ },
+ "VocalSplitNote": {
+  "alias_of": "VocalEditDraft.apply"
+ },
+ "VocalStateToken": {
+  "alias_of": "VocalEditSession.token"
+ },
+ "VocalTargetMode": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "VocalTransition": {
+  "alias_of": "VocalNotesResult"
+ },
+ "VocoderCarrierSource": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "VocoderCarrierWave": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "VoiceEngine": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "VoicePresetId": {
+  "param": "voice_change",
+  "tool": "audio_vocal"
+ },
+ "WaveformPeaksReport": {
+  "alias_of": "waveform_peaks"
+ },
+ "WindowType": {
+  "alias_of": "spectral_edit"
+ },
+ "__version__": {
+  "used_by": "libsonare_mcp.tools.meta"
+ },
+ "abi_version": {
+  "used_by": "libsonare_mcp.tools.meta"
+ },
+ "align_take_to_reference": {
+  "param": "mode",
+  "tool": "audio_compare",
+  "value": "align"
+ },
+ "amplitude_to_db": {
+  "alias_of": "metering_peak_db"
+ },
+ "analyze": {
+  "param": "aspects",
+  "tool": "audio_analyze"
+ },
+ "analyze_bpm": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "tempo"
+ },
+ "analyze_dynamics": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "dynamics"
+ },
+ "analyze_impulse_response": {
+  "param": "mode",
+  "tool": "audio_acoustics",
+  "value": "ir"
+ },
+ "analyze_melody": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "melody"
+ },
+ "analyze_rhythm": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "rhythm"
+ },
+ "analyze_sections": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "sections"
+ },
+ "analyze_timbre": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "timbre"
+ },
+ "assign_note_targets": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "tuneToMidi"
+ },
+ "auto_tune": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "autotune"
+ },
+ "bass_chroma": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "bassChroma"
+ },
+ "biquad_filter": {
+  "alias_of": "mastering_apply_processor"
+ },
+ "capabilities": {
+  "used_by": "libsonare_mcp.tools.meta"
+ },
+ "capability_catalog": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processors"
+ },
+ "chirp": {
+  "param": "kind",
+  "tool": "audio_generate",
+  "value": "chirp"
+ },
+ "chord_functional_analysis": {
+  "param": "chords_functions",
+  "tool": "audio_analyze"
+ },
+ "chord_functions": {
+  "param": "chords_functions",
+  "tool": "audio_analyze"
+ },
+ "chord_symbol_from_analysis": {
+  "param": "analyze",
+  "tool": "project_create",
+  "value": "chords"
+ },
+ "chroma": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "chroma"
+ },
+ "chroma_cens": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "chromaCens"
+ },
+ "chroma_cqt": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "chromaCqt"
+ },
+ "clicks": {
+  "param": "kind",
+  "tool": "audio_generate",
+  "value": "click"
+ },
+ "controller_profile_names": {
+  "param": "controller_profile",
+  "tool": "project_edit"
+ },
+ "cqt": {
+  "param": "kind",
+  "tool": "audio_visualize",
+  "value": "cqt"
+ },
+ "cqt_to_audio": {
+  "param": "kind",
+  "tool": "audio_generate",
+  "value": "fromFeatures"
+ },
+ "cyclic_tempogram": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "cyclicTempogram"
+ },
+ "db_to_amplitude": {
+  "alias_of": "metering_peak_db"
+ },
+ "db_to_power": {
+  "alias_of": "metering_peak_db"
+ },
+ "decode_channels": {
+  "used_by": "libsonare_mcp.core.audio_io"
+ },
+ "decompose": {
+  "alias_of": "decompose_stems"
+ },
+ "decompose_note_pitch": {
+  "param": "note_pitch_detail",
+  "tool": "audio_pitch"
+ },
+ "decompose_stems": {
+  "param": "method",
+  "tool": "audio_separate",
+  "value": "nmf"
+ },
+ "decompose_stems_linked": {
+  "param": "method",
+  "tool": "audio_separate",
+  "value": "nmf"
+ },
+ "deemphasis": {
+  "alias_of": "mastering_apply_processor"
+ },
+ "detect_acoustic": {
+  "param": "mode",
+  "tool": "audio_acoustics",
+  "value": "estimate"
+ },
+ "detect_beats": {
+  "alias_of": "analyze"
+ },
+ "detect_boundaries": {
+  "param": "detail",
+  "tool": "audio_analyze",
+  "value": "full"
+ },
+ "detect_bpm": {
+  "alias_of": "analyze"
+ },
+ "detect_chords": {
+  "param": "chords_chroma_method",
+  "tool": "audio_analyze"
+ },
+ "detect_downbeats": {
+  "alias_of": "analyze"
+ },
+ "detect_key": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "key"
+ },
+ "detect_key_candidates": {
+  "param": "n_key_candidates",
+  "tool": "audio_analyze"
+ },
+ "detect_onsets": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "onsets"
+ },
+ "downmix": {
+  "param": "include_lfe",
+  "tool": "audio_edit"
+ },
+ "ebur128_loudness_range_lu": {
+  "alias_of": "lufs_interleaved"
+ },
+ "engine_abi_version": {
+  "param": "detail",
+  "tool": "music_capabilities",
+  "value": "full"
+ },
+ "estimate_meter": {
+  "alias_of": "analyze"
+ },
+ "estimate_room": {
+  "param": "mode",
+  "tool": "audio_acoustics",
+  "value": "estimate"
+ },
+ "estimate_tuning": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "tuning"
+ },
+ "extract_notes": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "extract_percussive_events": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "hits"
+ },
+ "fade": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "fadeIn"
+ },
+ "fix_frames": {
+  "alias_of": "stft"
+ },
+ "fix_length": {
+  "alias_of": "stft"
+ },
+ "fourier_tempogram": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "fourierTempogram"
+ },
+ "frame_signal": {
+  "alias_of": "stft"
+ },
+ "frames_to_samples": {
+  "alias_of": "stft"
+ },
+ "frames_to_time": {
+  "alias_of": "stft"
+ },
+ "griffin_lim": {
+  "param": "kind",
+  "tool": "audio_generate",
+  "value": "fromFeatures"
+ },
+ "harmonic": {
+  "param": "method",
+  "tool": "audio_separate",
+  "value": "hpss"
+ },
+ "hpss": {
+  "param": "method",
+  "tool": "audio_separate",
+  "value": "hpss"
+ },
+ "hybrid_cqt": {
+  "alias_of": "cqt"
+ },
+ "hz_to_mel": {
+  "alias_of": "mel_spectrogram"
+ },
+ "hz_to_midi": {
+  "param": "op",
+  "tool": "theory_lookup"
+ },
+ "hz_to_note": {
+  "param": "op",
+  "tool": "theory_lookup"
+ },
+ "key_mode_from_analysis": {
+  "param": "analyze",
+  "tool": "project_create",
+  "value": "key"
+ },
+ "lufs": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "lufs_interleaved": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "lufs_series_interleaved": {
+  "param": "resolution",
+  "tool": "audio_loudness"
+ },
+ "master_audio": {
+  "param": "preset",
+  "tool": "audio_master"
+ },
+ "master_audio_stereo": {
+  "param": "preset",
+  "tool": "audio_master"
+ },
+ "mastering": {
+  "param": "preset",
+  "tool": "audio_master"
+ },
+ "mastering_ab_match_loudness": {
+  "param": "mode",
+  "tool": "audio_compare",
+  "value": "reference"
+ },
+ "mastering_ab_match_loudness_stereo": {
+  "param": "mode",
+  "tool": "audio_compare",
+  "value": "reference"
+ },
+ "mastering_amp_preset_catalog": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "ampPresets"
+ },
+ "mastering_analyze_pair": {
+  "param": "mode",
+  "tool": "audio_compare",
+  "value": "reference"
+ },
+ "mastering_analyze_stereo": {
+  "param": "checks",
+  "tool": "audio_diagnose",
+  "value": "monoCompat"
+ },
+ "mastering_apply_pair_processor": {
+  "param": "reference",
+  "tool": "audio_master"
+ },
+ "mastering_apply_pair_processor_stereo": {
+  "param": "write_ab",
+  "tool": "audio_compare"
+ },
+ "mastering_apply_processor": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "mastering_apply_processor_stereo": {
+  "param": "chain",
+  "tool": "audio_process"
+ },
+ "mastering_assistant_suggest": {
+  "param": "target_lufs",
+  "tool": "audio_master"
+ },
+ "mastering_assistant_suggest_stereo": {
+  "param": "target_lufs",
+  "tool": "audio_master"
+ },
+ "mastering_audio_profile": {
+  "param": "checks",
+  "tool": "audio_diagnose",
+  "value": "masteringProfile"
+ },
+ "mastering_audio_profile_stereo": {
+  "param": "checks",
+  "tool": "audio_diagnose",
+  "value": "masteringProfile"
+ },
+ "mastering_chain_config_from_json": {
+  "param": "overrides",
+  "tool": "audio_master"
+ },
+ "mastering_dynamics_compressor": {
+  "alias_of": "mastering_apply_processor"
+ },
+ "mastering_dynamics_gate": {
+  "alias_of": "mastering_apply_processor"
+ },
+ "mastering_dynamics_transient_shaper": {
+  "alias_of": "mastering_apply_processor"
+ },
+ "mastering_insert_names": {
+  "alias_of": "capability_catalog"
+ },
+ "mastering_insert_param_info": {
+  "alias_of": "capability_catalog"
+ },
+ "mastering_insert_param_names": {
+  "alias_of": "capability_catalog"
+ },
+ "mastering_insert_timing": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "processor"
+ },
+ "mastering_pair_analysis_names": {
+  "alias_of": "capability_catalog"
+ },
+ "mastering_pair_processor_names": {
+  "alias_of": "capability_catalog"
+ },
+ "mastering_platform_names": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "masteringPlatforms"
+ },
+ "mastering_preset_names": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "masteringPresets"
+ },
+ "mastering_preset_params": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "masteringPresets"
+ },
+ "mastering_processor_catalog": {
+  "alias_of": "capability_catalog"
+ },
+ "mastering_processor_names": {
+  "alias_of": "capability_catalog"
+ },
+ "mastering_repair_analyze": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "mastering_repair_apply": {
+  "param": "stages",
+  "tool": "audio_repair"
+ },
+ "mastering_repair_declick": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_declick_stereo": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_declip": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_declip_stereo": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_decrackle": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_decrackle_stereo": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_dehum": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_dehum_stereo": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_denoise_classical": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_denoise_classical_linked": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_denoise_classical_stereo": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_dereverb_classical": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_dereverb_classical_linked": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_dereverb_classical_stereo": {
+  "alias_of": "mastering_repair_apply"
+ },
+ "mastering_repair_dereverb_config_for_room": {
+  "param": "dereverb_from_room",
+  "tool": "audio_repair"
+ },
+ "mastering_repair_detect_clicks": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "mastering_repair_detect_clipping": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "mastering_repair_detect_crackle": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "mastering_repair_detect_hum": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "mastering_repair_detect_noise_floor": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "mastering_repair_detect_reverb": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "mastering_repair_detect_trim_range": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "mastering_repair_detect_trim_range_stereo": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "mastering_repair_noise_band_bins": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "mastering_repair_trim_silence": {
+  "param": "mode",
+  "tool": "audio_edit",
+  "value": "lufsGated"
+ },
+ "mastering_repair_trim_silence_stereo": {
+  "param": "mode",
+  "tool": "audio_edit",
+  "value": "lufsGated"
+ },
+ "mastering_stereo_analysis_names": {
+  "alias_of": "capability_catalog"
+ },
+ "mastering_streaming_preview": {
+  "param": "platforms",
+  "tool": "audio_loudness"
+ },
+ "mastering_streaming_preview_stereo": {
+  "param": "platforms",
+  "tool": "audio_loudness"
+ },
+ "mel_delta": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "mfccDelta"
+ },
+ "mel_spectrogram": {
+  "param": "kind",
+  "tool": "audio_visualize",
+  "value": "mel"
+ },
+ "mel_to_audio": {
+  "param": "kind",
+  "tool": "audio_generate",
+  "value": "fromFeatures"
+ },
+ "mel_to_hz": {
+  "alias_of": "mel_spectrogram"
+ },
+ "mel_to_stft": {
+  "alias_of": "mel_to_audio"
+ },
+ "merge_notes": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "metering_crest_factor_db": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "metering_crest_factor_db_stereo": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "metering_dc_offset": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "metering_detect_clipping": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "metering_dynamic_range": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "metering_peak_db": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "metering_phase_scope": {
+  "param": "kind",
+  "tool": "audio_visualize",
+  "value": "phaseScope"
+ },
+ "metering_rms_db": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "metering_silence_ratio": {
+  "used_by": "libsonare_mcp.tools.diagnostics"
+ },
+ "metering_spectrum": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "spectrum"
+ },
+ "metering_spectrum_frame": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "spectrum"
+ },
+ "metering_stereo_correlation": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "metering_stereo_width": {
+  "used_by": "libsonare_mcp.tools.analysis"
+ },
+ "metering_true_peak_dbtp": {
+  "used_by": "libsonare_mcp.tools.dsp"
+ },
+ "metering_vectorscope": {
+  "param": "kind",
+  "tool": "audio_visualize",
+  "value": "vectorscope"
+ },
+ "mfcc": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "mfcc"
+ },
+ "mfcc_to_audio": {
+  "param": "kind",
+  "tool": "audio_generate",
+  "value": "fromFeatures"
+ },
+ "mfcc_to_mel": {
+  "alias_of": "mfcc_to_audio"
+ },
+ "midi_to_hz": {
+  "param": "op",
+  "tool": "theory_lookup"
+ },
+ "mix_stereo": {
+  "param": "source",
+  "tool": "project_render"
+ },
+ "mixing_assistant_source_class_from_name": {
+  "alias_of": "mixing_assistant_suggest"
+ },
+ "mixing_assistant_source_class_names": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "mixSourceClasses"
+ },
+ "mixing_assistant_suggest": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "suggestMix"
+ },
+ "mixing_scene_preset": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setMixerScene"
+ },
+ "mixing_scene_preset_names": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "mixerPresets"
+ },
+ "momentary_lufs": {
+  "alias_of": "lufs_series_interleaved"
+ },
+ "nn_filter": {
+  "param": "method",
+  "tool": "audio_separate",
+  "value": "nnFilter"
+ },
+ "nnls_chroma": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "nnlsChroma"
+ },
+ "normalize": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "normalize"
+ },
+ "normalize_stereo": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "normalize"
+ },
+ "note_move": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "moveRegion"
+ },
+ "note_segments": {
+  "alias_of": "extract_notes"
+ },
+ "note_stretch": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "stretchRegion"
+ },
+ "note_targets_from_smf": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "tuneToMidi"
+ },
+ "note_to_hz": {
+  "param": "op",
+  "tool": "theory_lookup"
+ },
+ "onset_backtrack": {
+  "alias_of": "detect_onsets"
+ },
+ "onset_strength": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "onsetStrength"
+ },
+ "onset_strength_multi": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "onsetStrengthMulti"
+ },
+ "pad_center": {
+  "alias_of": "stft"
+ },
+ "pcen": {
+  "param": "pcen",
+  "tool": "audio_visualize"
+ },
+ "peak_pick": {
+  "alias_of": "detect_onsets"
+ },
+ "percussive": {
+  "param": "method",
+  "tool": "audio_separate",
+  "value": "hpss"
+ },
+ "phase_vocoder": {
+  "alias_of": "time_stretch"
+ },
+ "piptrack": {
+  "alias_of": "pitch_pyin"
+ },
+ "pitch_correct_timevarying": {
+  "param": "target_note",
+  "tool": "audio_vocal"
+ },
+ "pitch_correct_to_midi": {
+  "alias_of": "pitch_shift"
+ },
+ "pitch_pyin": {
+  "param": "method",
+  "tool": "audio_pitch",
+  "value": "pyin"
+ },
+ "pitch_shift": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "pitchShift"
+ },
+ "pitch_tuning": {
+  "alias_of": "estimate_tuning"
+ },
+ "pitch_yin": {
+  "param": "method",
+  "tool": "audio_pitch",
+  "value": "yin"
+ },
+ "plp": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "plp"
+ },
+ "poly_features": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "poly"
+ },
+ "power_to_db": {
+  "alias_of": "metering_peak_db"
+ },
+ "preemphasis": {
+  "alias_of": "mastering_apply_processor"
+ },
+ "project_abi_version": {
+  "param": "detail",
+  "tool": "music_capabilities",
+  "value": "full"
+ },
+ "pseudo_cqt": {
+  "alias_of": "cqt"
+ },
+ "realtime_voice_changer_preset_config": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "voicePresets"
+ },
+ "realtime_voice_changer_preset_json": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "voicePresets"
+ },
+ "realtime_voice_changer_preset_names": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "voicePresets"
+ },
+ "realtime_voice_changer_render": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "voiceChange"
+ },
+ "reassigned_spectrogram": {
+  "param": "kind",
+  "tool": "audio_visualize",
+  "value": "reassigned"
+ },
+ "reference_hz_to_tuning": {
+  "alias_of": "estimate_tuning"
+ },
+ "remix": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "rearrange"
+ },
+ "remix_aligned_intervals": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "rearrange"
+ },
+ "render_notes": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "editNotes"
+ },
+ "render_percussive_events": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "editHits"
+ },
+ "render_playback": {
+  "param": "playback_render",
+  "tool": "audio_process"
+ },
+ "resample": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "resample"
+ },
+ "rms_energy": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "rms"
+ },
+ "room_geometry_from_estimate": {
+  "param": "like",
+  "tool": "audio_generate"
+ },
+ "room_morph": {
+  "alias_of": "mastering_apply_processor"
+ },
+ "room_morph_stereo": {
+  "alias_of": "mastering_apply_processor"
+ },
+ "samples_to_frames": {
+  "alias_of": "stft"
+ },
+ "scale_correction_semitones": {
+  "param": "op",
+  "tool": "theory_lookup"
+ },
+ "scale_mask_for_mode": {
+  "param": "op",
+  "tool": "theory_lookup"
+ },
+ "scale_pitch_class_enabled": {
+  "param": "op",
+  "tool": "theory_lookup"
+ },
+ "scale_quantize_midi": {
+  "param": "op",
+  "tool": "theory_lookup"
+ },
+ "segment_agglomerative": {
+  "alias_of": "analyze_sections"
+ },
+ "segment_cross_similarity": {
+  "param": "mode",
+  "tool": "audio_compare",
+  "value": "similarity"
+ },
+ "segment_lag_to_recurrence": {
+  "alias_of": "analyze_sections"
+ },
+ "segment_path_enhance": {
+  "alias_of": "analyze_sections"
+ },
+ "segment_recurrence_matrix": {
+  "param": "kind",
+  "tool": "audio_visualize",
+  "value": "selfSimilarity"
+ },
+ "segment_recurrence_to_lag": {
+  "alias_of": "analyze_sections"
+ },
+ "segment_subsegment": {
+  "alias_of": "analyze_sections"
+ },
+ "short_term_lufs": {
+  "alias_of": "lufs_series_interleaved"
+ },
+ "spectral_bandwidth": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "bandwidth"
+ },
+ "spectral_centroid": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "centroid"
+ },
+ "spectral_contrast": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "contrast"
+ },
+ "spectral_edit": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "spectralEdit"
+ },
+ "spectral_flatness": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "flatness"
+ },
+ "spectral_flux": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "spectralFlux"
+ },
+ "spectral_rolloff": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "rolloff"
+ },
+ "split_note": {
+  "alias_of": "VocalEditSession.begin_edit"
+ },
+ "split_silence": {
+  "param": "by",
+  "tool": "audio_split",
+  "value": "silence"
+ },
+ "split_silence_common": {
+  "param": "paths",
+  "tool": "audio_split"
+ },
+ "split_silence_common_with_report": {
+  "param": "paths",
+  "tool": "audio_split"
+ },
+ "stft": {
+  "param": "kind",
+  "tool": "audio_visualize",
+  "value": "spectrogram"
+ },
+ "streaming_loudness_gain": {
+  "alias_of": "master_audio"
+ },
+ "streaming_loudness_gain_stereo": {
+  "alias_of": "master_audio"
+ },
+ "synth_engine_param_info": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "synthEngine"
+ },
+ "synth_enum_tables": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "synthEngine"
+ },
+ "synth_gs_drum_kit_is_voiced_apart": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "gsRhythmSets"
+ },
+ "synth_gs_drum_kit_name": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "gsRhythmSets"
+ },
+ "synth_gs_variation_is_voiced_apart": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "gmPrograms"
+ },
+ "synth_patch_param_info": {
+  "param": "patch",
+  "tool": "project_edit"
+ },
+ "synth_preset_names": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "synthPresets"
+ },
+ "synth_preset_patch": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "synthPresets"
+ },
+ "synthesize_rir": {
+  "param": "kind",
+  "tool": "audio_generate",
+  "value": "roomIr"
+ },
+ "system_info": {
+  "param": "detail",
+  "tool": "music_capabilities",
+  "value": "full"
+ },
+ "tempogram": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "tempogram"
+ },
+ "tempogram_ratio": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "tempogramRatio"
+ },
+ "time_stretch": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "timeStretch"
+ },
+ "time_to_frames": {
+  "alias_of": "stft"
+ },
+ "tone": {
+  "param": "kind",
+  "tool": "audio_generate",
+  "value": "tone"
+ },
+ "tonnetz": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "tonnetz"
+ },
+ "transcribe": {
+  "used_by": "libsonare_mcp.tools.vocal"
+ },
+ "trim": {
+  "alias_of": "trim_silence"
+ },
+ "trim_silence": {
+  "param": "op",
+  "tool": "audio_edit",
+  "value": "trimSilence"
+ },
+ "tuning_to_reference_hz": {
+  "param": "aspects",
+  "tool": "audio_analyze",
+  "value": "tuning"
+ },
+ "validate_realtime_voice_changer_preset_json": {
+  "param": "config",
+  "tool": "audio_vocal"
+ },
+ "vector_normalize": {
+  "alias_of": "chroma"
+ },
+ "version": {
+  "used_by": "libsonare_mcp.tools.meta"
+ },
+ "vocal_edit_abi_version": {
+  "param": "detail",
+  "tool": "music_capabilities",
+  "value": "full"
+ },
+ "voice_change": {
+  "param": "mode",
+  "tool": "audio_vocal",
+  "value": "voiceChange"
+ },
+ "voice_changer_abi_version": {
+  "param": "detail",
+  "tool": "music_capabilities",
+  "value": "full"
+ },
+ "voice_character_preset_id": {
+  "alias_of": "realtime_voice_changer_preset_names"
+ },
+ "vqt": {
+  "param": "gamma",
+  "tool": "audio_visualize"
+ },
+ "vqt_to_audio": {
+  "param": "kind",
+  "tool": "audio_generate",
+  "value": "fromFeatures"
+ },
+ "waveform_peak_pyramid": {
+  "alias_of": "waveform_peaks"
+ },
+ "waveform_peaks": {
+  "param": "kind",
+  "tool": "audio_visualize",
+  "value": "waveform"
+ },
+ "zero_crossing_rate": {
+  "param": "features",
+  "tool": "audio_features",
+  "value": "zcr"
+ },
+ "zero_crossings": {
+  "alias_of": "zero_crossing_rate"
+ }
+}
