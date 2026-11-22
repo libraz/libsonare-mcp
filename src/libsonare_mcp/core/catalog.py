@@ -145,12 +145,16 @@ def voice_preset_names() -> list[str]:
     return list(libsonare.realtime_voice_changer_preset_names())
 
 
-def require_name(tool: str, kind: str, name: str, valid: Sequence[str]) -> str:
-    """Return ``name`` if it is in ``valid``; otherwise a ``ToolError`` with suggestions."""
+def require_name(subject: str, kind: str, name: str, valid: Sequence[str]) -> str:
+    """Return ``name`` if it is in ``valid``; otherwise a ``ToolError`` with suggestions.
+
+    ``subject`` opens the message: the tool name, or the tool and the op it is in
+    (``"midi_edit: ops[2] (foldToRange)"``).
+    """
     if name in valid:
         return name
     raise ToolError(
-        f"{tool}: {_unknown(kind, name, valid)} List the valid names with music_catalog."
+        f"{subject}: {_unknown(kind, name, valid)} List the valid names with music_catalog."
     )
 
 

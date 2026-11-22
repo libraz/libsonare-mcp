@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 import libcantus
 from pydantic import Field, model_validator
 
-from ..core import jobs
+from ..core import catalog, jobs
 from ..core.catalog import PLAYABILITY_PROFILES, cantus, instrument_profile
 from ..core.errors import ToolError
 from ..core.piece import (
@@ -797,11 +797,7 @@ def _apply(n: int, op: Any, st: _State) -> None:
             ]
         detail = f"kept {sum(len(p.notes) for p in parts)} of {before} notes"
     elif isinstance(op, FoldToRangeOp):
-        if op.instrument not in FOLD_INSTRUMENTS:
-            raise ToolError(
-                f"{EDIT}: {where}: unknown instrument '{op.instrument}'; use one of "
-                f"{', '.join(FOLD_INSTRUMENTS)}."
-            )
+        catalog.require_name(f"{EDIT}: {where}", "instrument", op.instrument, FOLD_INSTRUMENTS)
         profile = instrument_profile(EDIT, op.instrument)
         lc = cantus()
         for p in parts:

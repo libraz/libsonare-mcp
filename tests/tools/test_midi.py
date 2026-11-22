@@ -473,7 +473,9 @@ def test_fold_to_range_moves_notes_by_octaves() -> None:
     piece, _ = _edit_parts([_lead(20, 100)], [{"op": "foldToRange", "instrument": "bass4"}])
     low, high = _pitches(piece)
     assert 28 <= low <= 67 and 28 <= high <= 67 and low % 12 == 20 % 12 and high % 12 == 100 % 12
-    with pytest.raises(midi_edit.ToolError, match="unknown instrument 'tuba'"):
+    with pytest.raises(
+        midi_edit.ToolError, match=r"midi_edit: ops\[0\] \(foldToRange\): unknown instrument 'tuba'"
+    ):
         _edit_parts([_lead(60)], [{"op": "foldToRange", "instrument": "tuba"}])
 
 
