@@ -204,7 +204,7 @@ def test_missing_record_key_is_a_value_error(case: str) -> None:
     pytest.fail("set_tempo_segments accepted a segment without bpm")
 
 
-# --- second batch: devices, offline metronome, automation targets, controllers, tags -----------
+# --- devices, offline metronome, automation targets, controllers, tags ------------------------
 
 
 class ExpectedLiveSession:
@@ -267,7 +267,7 @@ def encode_audio(data, sample_rate, format, *, tags=None, bit_depth=None, qualit
 
 
 # (case id, dotted name under ``libsonare``, expected entry)
-ENTRIES_BATCH2: list[tuple[str, str, Callable[..., Any]]] = [
+DOTTED_ENTRIES: list[tuple[str, str, Callable[..., Any]]] = [
     ("c11_audio_outputs", "LiveSession.audio_outputs", ExpectedLiveSession.audio_outputs),
     ("c11_midi_inputs", "LiveSession.midi_inputs", ExpectedLiveSession.midi_inputs),
     ("c11_live_open", "LiveSession.open", ExpectedLiveSession.open),
@@ -280,7 +280,7 @@ ENTRIES_BATCH2: list[tuple[str, str, Callable[..., Any]]] = [
 ]
 
 # (case id, dotted name, keyword parameters with their defaults)
-PARAMETERS_BATCH2: list[tuple[str, str, tuple[tuple[str, Any], ...]]] = [
+KEYWORD_PARAMETERS: list[tuple[str, str, tuple[tuple[str, Any], ...]]] = [
     ("c13_bounce_metronome", "Project.bounce", (("metronome", None), ("count_in_bars", 0))),
     (
         "c15_bounce_controllers",
@@ -290,7 +290,7 @@ PARAMETERS_BATCH2: list[tuple[str, str, tuple[tuple[str, Any], ...]]] = [
 ]
 
 # (case id, record, fields it must carry)
-RECORD_FIELDS_BATCH2: list[tuple[str, str, tuple[str, ...]]] = [
+DOTTED_RECORD_FIELDS: list[tuple[str, str, tuple[str, ...]]] = [
     ("c16_decoded_tags", "DecodedChannels", ("tags",)),
 ]
 
@@ -307,9 +307,9 @@ def _resolve(dotted: str) -> Any:
 
 
 @pytest.mark.parametrize(
-    ("case", "dotted", "expected"), ENTRIES_BATCH2, ids=[case for case, *_ in ENTRIES_BATCH2]
+    ("case", "dotted", "expected"), DOTTED_ENTRIES, ids=[case for case, *_ in DOTTED_ENTRIES]
 )
-def test_second_batch_entry(case: str, dotted: str, expected: Callable[..., Any]) -> None:
+def test_dotted_entry(case: str, dotted: str, expected: Callable[..., Any]) -> None:
     actual = _resolve(dotted)
     want = f"{dotted}{inspect.signature(expected)}"
     assert actual is not None, f"libsonare does not provide {want}"
@@ -318,8 +318,8 @@ def test_second_batch_entry(case: str, dotted: str, expected: Callable[..., Any]
 
 @pytest.mark.parametrize(
     ("case", "dotted", "parameters"),
-    PARAMETERS_BATCH2,
-    ids=[case for case, *_ in PARAMETERS_BATCH2],
+    KEYWORD_PARAMETERS,
+    ids=[case for case, *_ in KEYWORD_PARAMETERS],
 )
 def test_keyword_parameters(
     case: str, dotted: str, parameters: tuple[tuple[str, Any], ...]
@@ -341,10 +341,10 @@ def test_keyword_parameters(
 
 @pytest.mark.parametrize(
     ("case", "record", "fields"),
-    RECORD_FIELDS_BATCH2,
-    ids=[case for case, *_ in RECORD_FIELDS_BATCH2],
+    DOTTED_RECORD_FIELDS,
+    ids=[case for case, *_ in DOTTED_RECORD_FIELDS],
 )
-def test_second_batch_record_fields(case: str, record: str, fields: tuple[str, ...]) -> None:
+def test_dotted_record_fields(case: str, record: str, fields: tuple[str, ...]) -> None:
     """``decode_channels`` returns the container's text tags."""
     cls = _resolve(record)
     assert cls is not None, f"libsonare does not provide {record}"
