@@ -29,7 +29,7 @@ What `range` does depends on the tool:
 
 ## Bars and beats in audio results
 
-The time-stamped results of `audio_analyze` (beats, onsets, chords, sections) carry `bar` and `beat` next to the seconds. Both count from 1, and `beat` is the position within the bar on the detected beat grid. With a `range`, bar 1 is the bar at the start of the window. They are present even when the meter estimate is weak, and a meter confidence below 0.5 adds a warning, because a 4/4 song read as 3/4 shifts every bar number after the first. Only when no beat grid is found at all are both `null`.
+The time-stamped results of `audio_analyze` (beats, onsets, chords, sections) carry `bar` and `beat` next to the seconds. Both count from 1, and `beat` is the position within the bar on the detected beat grid. With a `range`, bar 1 is the bar at the start of the window. They are present even when the meter estimate is weak, and a meter confidence below 0.5 adds a warning, because a 4/4 song read as 3/4 shifts every bar number after the first. Only when no beat grid is found at all are both left out, because nothing was measured.
 
 `audio_split` with `by: "bars"` or `by: "beats"` cuts on the same grid.
 
