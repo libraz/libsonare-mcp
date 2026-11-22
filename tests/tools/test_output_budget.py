@@ -113,3 +113,17 @@ async def test_a_record_is_sized_by_its_duration(call_tool, server, budget) -> N
     args = {"op": "record", "duration_sec": 1, "dry_run": True}
     text, result = await call_tool("audio_device", args, server=server)
     assert result.is_error and "48,000 samples (48,000 frames x 1 channels)" in text, text
+
+
+SURROUND = {"config": {"target": {"kind": "speakers", "layout": "5.1"}}}
+
+
+async def test_a_playback_render_is_sized_by_its_target(call_tool, server, tmp_path, budget):
+    path = _one_second(tmp_path, channels=2)
+    args = {"path": path, "playback_render": SURROUND, "dry_run": True}
+    data, result = await call_tool("audio_process", args, server=server)
+    assert data["output"]["channels"] == 6, data
+    budget(200_000)
+    text, result = await call_tool("audio_process", {**args, "dry_run": False}, server=server)
+    assert result.is_error, text
+    assert "the playback render would make 288,000 samples (48,000 frames x 6" in text, text

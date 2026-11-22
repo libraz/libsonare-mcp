@@ -1428,8 +1428,7 @@
   "why": "live renderer introspection"
  },
  "PlaybackRenderer.num_output_channels": {
-  "excluded": "handleLifecycle",
-  "why": "live renderer introspection"
+  "used_by": "libsonare_mcp.tools.process"
  },
  "PlaybackRenderer.process_interleaved": {
   "param": "playback_render",

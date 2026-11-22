@@ -350,6 +350,12 @@ def _eq_response(entries: Sequence[ChainEntry], sample_rate: int) -> dict[str, A
     }
 
 
+def _render_channels(request: PlaybackRender, sample_rate: int) -> int:
+    """Channel count the playback render produces, read from the renderer before it runs."""
+    with libsonare.PlaybackRenderer(request.config, sample_rate=sample_rate) as renderer:
+        return renderer.num_output_channels
+
+
 def _render_playback(
     data: np.ndarray, sample_rate: int, request: PlaybackRender, hrtf_bytes: bytes | None
 ) -> np.ndarray:
@@ -402,22 +408,33 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
         if args.hrtf_path is not None
         else None
     )
+    out_channels = buffer.n_channels
+    if args.playback_render is not None:
+        out_channels = _render_channels(args.playback_render, buffer.sample_rate)
+        audio_io.check_output_size(
+            PROCESS,
+            "the playback render",
+            buffer.frames,
+            out_channels,
+            "Render to a target with fewer channels or a shorter range",
+        )
     tag = audio_io.output_tag(PROCESS, *[e["processor"].split(".")[-1] for e in entries[:3]])
     resolved = [
         _step_json({"processor": e["processor"], "params": e["params"]}, args.detail)
         for e in entries
     ]
     if args.dry_run:
-        plan = audio_io.write_audio_output(
+        plan = audio_io.plan_audio_output(
             PROCESS,
             args,
-            buffer.channels,
-            buffer.sample_rate,
+            sample_rate=buffer.sample_rate,
+            channels=out_channels,
+            frames=buffer.frames,
             source=buffer.info,
             stem=stem,
             tag=tag,
-            warnings=warnings,
         )
+        warnings += plan.pop("warnings")
         measured = (
             {"eq_response": _eq_response(entries, buffer.sample_rate)}
             if args.report == "eqResponse"
