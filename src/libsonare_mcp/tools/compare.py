@@ -16,7 +16,7 @@ from pydantic import Field, field_validator
 
 from ..core import audio_io, jobs, leadsheet, metering
 from ..core.errors import ToolError
-from ..core.response import num
+from ..core.response import ABSENT, Absent, Reported, num, stated
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -129,7 +129,7 @@ def _meters(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
         "rms_db": num(metering.rms_db(buffer.channels, sr), 2),
         "crest_factor_db": num(metering.crest_db(buffer.channels, sr), 2),
         "clipped_samples": sum(int(a.detect_clipping().clipped_samples) for a in channels),
-        "stereo_correlation": None,
+        "stereo_correlation": ABSENT,
     }
     if buffer.n_channels == 2:
         left, right = (audio_io.as_f32(c) for c in buffer.channels)
@@ -138,12 +138,12 @@ def _meters(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
 
 
 def _music(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
-    """Tempo and key estimates; ``None`` fields when the audio is too short."""
+    """Tempo and key estimates; left out (key ``None``) when the audio is too short."""
     out: dict[str, Any] = {
-        "tempo_bpm": None,
-        "tempo_confidence": None,
+        "tempo_bpm": ABSENT,
+        "tempo_confidence": ABSENT,
         "key": None,
-        "key_confidence": None,
+        "key_confidence": ABSENT,
     }
     if buffer.duration < MIN_MUSIC_SECONDS:
         return out
@@ -187,7 +187,11 @@ _CONCISE_DROP = (
 )
 
 
-def _diff(a: float | None, b: float | None, digits: int = 2) -> float | None:
+def _diff(a: Reported, b: Reported, digits: int = 2) -> Reported:
+    """A difference of two reported numbers: a silent side makes it silent (null), and an
+    unmeasured side leaves it unmeasured."""
+    if isinstance(a, Absent) or isinstance(b, Absent):
+        return ABSENT
     return None if a is None or b is None else num(a - b, digits)
 
 
@@ -271,7 +275,7 @@ def _pair_row(
     }
 
 
-def _eq_curve(result: Any) -> list[dict[str, float | None]]:
+def _eq_curve(result: Any) -> list[dict[str, Reported]]:
     """The match-EQ curve resampled to log-spaced points."""
     freqs = np.asarray(result.frequencies, dtype=float)
     gains = np.asarray(result.gain_db, dtype=float)
@@ -590,14 +594,16 @@ def _compare_summary(args: CompareArgs, out: dict[str, Any], rows: list[dict[str
         level = (
             f"{names[1]} is {lu:+.1f} LU relative to the reference {names[0]} "
             f"({rows[1]['integrated_lufs']} vs {rows[0]['integrated_lufs']} LUFS)"
-            if lu is not None
-            else f"{names[1]} against the reference {names[0]}: no integrated loudness"
+            if isinstance(lu, float)
+            else f"{names[1]} against the reference {names[0]}: no loudness difference "
+            f"({stated(rows[1]['integrated_lufs'], 'LUFS')} vs "
+            f"{stated(rows[0]['integrated_lufs'], 'LUFS')})"
         )
         return f"{level}; its content is {diff['offset']['offset_sec']} s later than the reference."
     loud = [
         f"{n} {d['loudness_diff_lu']:+.1f} LU"
         for n, d in zip(names[1:], out["differences"], strict=True)
-        if d["loudness_diff_lu"] is not None
+        if isinstance(d["loudness_diff_lu"], float)
     ]
     return (
         f"Compared {len(rows) - 1} file(s) against {names[0]}"

@@ -1,7 +1,7 @@
 """Reading a libsonare room estimate whose unmeasured values come back as NaN.
 
 ``estimate_room`` reports a value it could not measure (no fittable decay, silence) as NaN
-rather than refusing. Tools show such a value as ``null`` and name it in one warning.
+rather than refusing. Tools leave such a value out and name it in one warning.
 """
 
 from __future__ import annotations
@@ -24,5 +24,5 @@ def room_warning(estimate: Any) -> str | None:
         return None
     return (
         f"The room estimate has no measured {', '.join(missing)} (no fittable reverb decay, "
-        "or silence); those values are null."
+        "or silence); those values are left out."
     )

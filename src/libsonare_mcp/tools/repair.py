@@ -242,7 +242,6 @@ def _idle_stage_warnings(reports: Sequence[Any], warnings: list[str]) -> None:
         ]
         if flat:
             level_db = audio_io.amplitude_db(max(d.flat_level for d in flat))
-            assert level_db is not None
             below = math.floor(level_db * 10 - 0.5) / 10
             text += (
                 f"; it found {sum(d.flat_run_count for d in flat)} flat runs at "

@@ -75,14 +75,10 @@ def report(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
 def loudness_sentence(report: dict[str, Any]) -> str:
     b, a = report["before"], report["after"]
     return (
-        f"Loudness {_level(b['integrated_lufs'], 'LUFS')} -> "
-        f"{_level(a['integrated_lufs'], 'LUFS')}, true peak "
-        f"{_level(b['true_peak_dbtp'], 'dBTP')} -> {_level(a['true_peak_dbtp'], 'dBTP')}."
+        f"Loudness {stated(b['integrated_lufs'], 'LUFS')} -> "
+        f"{stated(a['integrated_lufs'], 'LUFS')}, true peak "
+        f"{stated(b['true_peak_dbtp'], 'dBTP')} -> {stated(a['true_peak_dbtp'], 'dBTP')}."
     )
-
-
-def _level(value: float | None, unit: str) -> str:
-    return stated(value, unit, "silent")
 
 
 def load(

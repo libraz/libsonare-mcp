@@ -108,7 +108,7 @@ async def test_instructions_listing_and_image() -> None:
         text = result.content[0]
         assert isinstance(text, types.TextContent)
         assert '"level":3' in text.text
-        assert '"nan":null' in text.text
+        assert '"nan"' not in text.text and "is left out" in text.text
         assert "not finite" in text.text
         assert seen == [(0.5, 1.0, "halfway")]
 

@@ -15,6 +15,7 @@ import libsonare
 import numpy as np
 
 from . import audio_io
+from .response import num
 
 MOMENTARY_WINDOW_SEC = 0.4
 SHORT_TERM_WINDOW_SEC = 3.0
@@ -23,14 +24,14 @@ LOW_BAND_HZ = 250.0
 HIGH_BAND_HZ = 4000.0
 
 
-def peak_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float | None:
-    """The highest sample peak over the channels (rows); ``None`` for digital silence."""
+def peak_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float:
+    """The highest sample peak over the channels (rows); -inf for digital silence."""
     level = max(libsonare.metering_peak_db(audio_io.as_f32(c), sample_rate) for c in channels)
-    return level if math.isfinite(level) else None
+    return level if math.isfinite(level) else -math.inf
 
 
-def rms_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float | None:
-    """RMS level of the channels together (mean power); ``None`` for digital silence.
+def rms_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float:
+    """RMS level of the channels together (mean power); -inf for digital silence.
 
     The core meters one channel at a time, so the per-channel levels are combined in power;
     a channel at -inf contributes no power.
@@ -41,9 +42,10 @@ def rms_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> flo
     return audio_io.power_db(total / len(levels))
 
 
-def crest_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float | None:
+def crest_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float:
     """Peak over RMS of the channels together: the core's crest factor for mono and stereo,
     and the highest peak over the mean-power RMS (the same measure) for more channels.
+    NaN when there is no signal to take a ratio of.
     """
     rows = [audio_io.as_f32(c) for c in channels]
     if len(rows) == 1:
@@ -51,9 +53,8 @@ def crest_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> f
     elif len(rows) == 2:
         level = libsonare.metering_crest_factor_db_stereo(rows[0], rows[1], sample_rate)
     else:
-        peak, rms = peak_db(rows, sample_rate), rms_db(rows, sample_rate)
-        return None if peak is None or rms is None else peak - rms
-    return level if math.isfinite(level) else None
+        level = peak_db(rows, sample_rate) - rms_db(rows, sample_rate)
+    return level if math.isfinite(level) else math.nan
 
 
 def grid_db(values: np.ndarray, *, power: bool, top_db: float, ref: float = 1.0) -> np.ndarray:
@@ -82,10 +83,9 @@ def average_spectrum(
 BAND_EDGE_KEYS = ("low_band_max_hz", "high_band_min_hz")
 
 
-def _share_db(part: float, total: float) -> float | None:
+def _share_db(part: float, total: float) -> float:
     # A zero total means every band is empty too: no energy, not an undefined ratio.
-    share = audio_io.power_db(part / total) if total > 0 else None
-    return None if share is None else round(share, 2)
+    return audio_io.power_db(part / total) if total > 0 else -math.inf
 
 
 def band_balance(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
@@ -95,8 +95,8 @@ def band_balance(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
     in dB: below ``LOW_BAND_HZ``, from ``LOW_BAND_HZ`` to ``HIGH_BAND_HZ`` inclusive, and above
     ``HIGH_BAND_HZ``. The power is the Hann STFT average at the file's own sample rate
     (4096-point frames from 32 kHz up, 2048 below, half overlap), so content above 11 kHz
-    counts. ``tilt_db`` is ``high_db - low_db``. A band with no power reads ``None``, and so
-    does a tilt that needs it.
+    counts. ``tilt_db`` is ``high_db - low_db``. A band with no power reads ``None`` (-inf),
+    and so does a tilt that needs it.
     """
     freqs, power = average_spectrum(mono, sample_rate, 4096 if sample_rate >= 32000 else 2048)
     total = float(power.sum())
@@ -106,8 +106,9 @@ def band_balance(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
     return {
         "low_band_max_hz": LOW_BAND_HZ,
         "high_band_min_hz": HIGH_BAND_HZ,
-        "low_db": low,
-        "mid_db": mid,
-        "high_db": high,
-        "tilt_db": None if low is None or high is None else round(high - low, 2),
+        "low_db": num(low, 2),
+        "mid_db": num(mid, 2),
+        "high_db": num(high, 2),
+        # An empty band makes the tilt infinite; silence reads as silent either way.
+        "tilt_db": num(high - low, 2) if math.isfinite(low) and math.isfinite(high) else None,
     }

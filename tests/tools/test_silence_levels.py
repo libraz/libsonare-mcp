@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from libsonare_mcp.core import audio_io, processing
+from libsonare_mcp.core import audio_io, processing, response
+from libsonare_mcp.core.response import ABSENT
 from libsonare_mcp.server import build_server, collect_tools
 from libsonare_mcp.tools import diagnose
 
@@ -54,17 +56,17 @@ SIGNALS = {
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        (lambda: audio_io.amplitude_db(0.0), None),
+        (lambda: audio_io.amplitude_db(0.0), -math.inf),
         (lambda: audio_io.amplitude_db(10 ** (QUIET_DBFS / 20)), QUIET_DBFS),
-        (lambda: audio_io.power_db(0.0), None),
+        (lambda: audio_io.power_db(0.0), -math.inf),
         (lambda: audio_io.power_db(10 ** (QUIET_DBFS / 10)), QUIET_DBFS),
     ],
     ids=["amplitude_zero", "amplitude_quiet", "power_zero", "power_quiet"],
 )
-def test_conversions_report_null_for_no_energy(value, expected) -> None:
+def test_conversions_read_no_energy_as_minus_infinity(value, expected) -> None:
     got = value()
-    if expected is None:
-        assert got is None
+    if math.isinf(expected):
+        assert got == expected and response.num(got) is None
     else:
         assert got == pytest.approx(expected, abs=1e-6)
 
@@ -93,7 +95,7 @@ def test_bandwidth_peak_is_null_only_without_energy(tmp_path: Path, signal: str)
     left, _ = SIGNALS[signal](_tone())
     out = diagnose.bandwidth_limit(left, SR)
     if signal == "silence":
-        assert out["peak_db"] is None and out["limit_hz"] is None
+        assert out["peak_db"] is None and out["limit_hz"] is ABSENT
     else:
         assert out["peak_db"] is not None and out["limit_hz"] is not None
 
@@ -133,6 +135,24 @@ def test_a_silent_report_states_silence() -> None:
 
 AUDIO_SUFFIXES = (".wav", ".flac", ".mp3", ".ogg", ".aiff")
 AUDIO_TOOLS = sorted(t.name for t in collect_tools() if t.name.startswith("audio_"))
+LEVEL_SUFFIXES = ("_db", "_dbfs", "_dbtp", "_lufs")
+# Reported settings, not measurements of the audio: silence leaves them as they were set.
+SETTINGS = frozenset({"target_lufs", "ceiling_dbtp"})
+# The core reads silence as a finite floor (-120 dB peaks and RMS, -200 dB dynamics, 0 dB
+# crest) and its repair analysis fails on silence.
+CORE_FLOORS = frozenset(
+    {
+        "audio_analyze",
+        "audio_compare",
+        "audio_info",
+        "audio_loudness",
+        "audio_master",
+        "audio_process",
+        "audio_separate",
+    }
+)
+CORE_SILENCE_FAILS = frozenset({"audio_diagnose", "audio_repair"})
+INPUTS = ("silent", "normal", "short")
 
 
 def _onto(value: Any, path: str) -> Any:
@@ -146,20 +166,112 @@ def _onto(value: Any, path: str) -> Any:
     return value
 
 
+def _levels(node: Any, path: str = "") -> dict[str, list[Any]]:
+    """Every level key in a reply, by path (list items share a ``[]`` path)."""
+    out: dict[str, list[Any]] = {}
+    items = node.items() if isinstance(node, dict) else []
+    for key, value in items:
+        where = f"{path}.{key}"
+        if key.endswith(LEVEL_SUFFIXES) and not isinstance(value, dict | list):
+            out.setdefault(where, []).append(value)
+            continue
+        children = value if isinstance(value, list) else [value]
+        suffix = "[]" if isinstance(value, list) else ""
+        for child in children:
+            for k, v in _levels(child, where + suffix).items():
+                out.setdefault(k, []).extend(v)
+    return out
+
+
 @pytest.fixture(scope="module")
 def full_server() -> Any:
     return build_server()
 
 
+@pytest.fixture(scope="module")
+def inputs(tmp_path_factory) -> dict[str, str]:
+    """A silent file, broadband noise, and noise too short for any windowed measure."""
+    rng = np.random.default_rng(0)
+    signals = {
+        "silent": np.zeros((SR * 3, 2)),
+        "normal": 0.1 * rng.standard_normal((SR * 3, 2)),
+        "short": 0.1 * rng.standard_normal((SR // 20, 2)),
+    }
+    root = tmp_path_factory.mktemp("levels")
+    for name, data in signals.items():
+        sf.write(root / f"{name}.wav", data.astype(np.float32), SR, subtype="FLOAT")
+    return {name: str(root / f"{name}.wav") for name in signals}
+
+
+_REPLIES: dict[tuple[str, str], tuple[Any, bool]] = {}
+
+
+async def _reply(call_tool, server, fx, inputs, tool: str, kind: str) -> tuple[Any, bool]:
+    if (tool, kind) not in _REPLIES:
+        definition = next(t for t in collect_tools() if t.name == tool)
+        args = _onto(definition.budget_probe(fx), inputs[kind])
+        if "dry_run" in args:
+            args["dry_run"] = False
+        if "overwrite" in definition.input_model.model_fields:
+            args["overwrite"] = True
+        text, result = await call_tool(tool, args, server=server)
+        _REPLIES[tool, kind] = (text, bool(result.is_error))
+    return _REPLIES[tool, kind]
+
+
+def _core(tools: frozenset[str]) -> list[Any]:
+    return [pytest.param(t, marks=pytest.mark.needs_core) if t in tools else t for t in AUDIO_TOOLS]
+
+
+@pytest.mark.parametrize("kind", ["silent", "short"])
 @pytest.mark.parametrize("tool", AUDIO_TOOLS)
-async def test_a_silent_file_reads_as_silence(call_tool, full_server, fx, tmp_path, tool) -> None:
-    silent = _write(tmp_path / "silent.wav", *SIGNALS["silence"](_tone()))
-    probe = next(t for t in collect_tools() if t.name == tool).budget_probe(fx)
-    args = _onto(probe, str(silent))
-    if "dry_run" in args:
-        args["dry_run"] = False
-    text, result = await call_tool(tool, args, server=full_server)
+async def test_degenerate_input_replies_cleanly(
+    call_tool, full_server, fx, inputs, tool, kind
+) -> None:
+    text, is_error = await _reply(call_tool, full_server, fx, inputs, tool, kind)
     assert "internal error" not in str(text), text
-    if not result.is_error:
+    if not is_error:
         assert "NaN" not in json.dumps(text) and "Infinity" not in json.dumps(text)
-        assert "None" not in text["summary"], text["summary"]
+        assert "None" not in text["summary"] and "ABSENT" not in text["summary"], text
+
+
+@pytest.mark.parametrize("tool", _core(CORE_SILENCE_FAILS))
+async def test_silence_keeps_every_level_key(call_tool, full_server, fx, inputs, tool) -> None:
+    normal, normal_error = await _reply(call_tool, full_server, fx, inputs, tool, "normal")
+    silent, silent_error = await _reply(call_tool, full_server, fx, inputs, tool, "silent")
+    if normal_error:
+        return
+    assert not silent_error, silent
+    have = _levels(silent)
+    # A key under a list is compared only when the silent reply has rows in that list.
+    rowed = {k[: k.rindex("[]") + 2] for k in have if "[]" in k}
+    lost = [
+        k
+        for k in _levels(normal)
+        if k not in have and ("[]" not in k or k[: k.rindex("[]") + 2] in rowed)
+    ]
+    assert lost == [], f"silence left these level keys out instead of null: {lost}"
+
+
+@pytest.mark.parametrize("tool", AUDIO_TOOLS)
+async def test_an_unmeasurable_level_is_absent(call_tool, full_server, fx, inputs, tool) -> None:
+    short, is_error = await _reply(call_tool, full_server, fx, inputs, tool, "short")
+    if is_error:
+        return
+    nulls = [k for k, values in _levels(short).items() if any(v is None for v in values)]
+    assert nulls == [], f"a short noise burst reported these levels as silent: {nulls}"
+
+
+@pytest.mark.parametrize("tool", _core(CORE_FLOORS | CORE_SILENCE_FAILS))
+async def test_silence_reads_null_not_a_floor(call_tool, full_server, fx, inputs, tool) -> None:
+    silent, is_error = await _reply(call_tool, full_server, fx, inputs, tool, "silent")
+    _, normal_error = await _reply(call_tool, full_server, fx, inputs, tool, "normal")
+    if normal_error:
+        return
+    assert not is_error, silent
+    finite = {
+        k: [v for v in values if isinstance(v, int | float) and not isinstance(v, bool)]
+        for k, values in _levels(silent).items()
+        if k.rsplit(".", 1)[-1] not in SETTINGS and "gain" not in k.rsplit(".", 1)[-1]
+    }
+    assert {k: v for k, v in finite.items() if v} == {}

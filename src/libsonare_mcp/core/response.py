@@ -1,7 +1,10 @@
 """Response shaping: JSON sanitizing and the character budget.
 
-A tool returns one JSON text block. Non-finite numbers become ``null`` with a warning,
-numpy scalars and arrays and libsonare's record dataclasses become plain Python values
+A tool returns one JSON text block. A number follows the library's wire rule: ``null`` is a
+level at its infinite end (silence, -inf dB) and an absent key is a value that was not
+measured. :func:`num` maps a computed value onto that rule, :data:`ABSENT` marks a key to
+drop, and a raw non-finite number that bypassed :func:`num` is mapped the same way with a
+warning. Numpy scalars and arrays and libsonare's record dataclasses become plain Python values
 (record fields are already snake_case), and a payload over the budget is
 cut down field by field in the tool's declared ``truncatable`` order, each array to the
 longest prefix that fits (binary search). When the non-array part alone is over budget,
@@ -28,11 +31,29 @@ DEFAULT_MAX_CHARS = 20000
 CURSOR_KEYS: tuple[str, ...] = ("time_sec", "start_sec", "start_ppq", "position_ppq")
 
 
-def num(value: Any, digits: int = 3) -> float | None:
-    """Round a number; non-finite and missing values become ``None``."""
-    if value is None:
-        return None
+class Absent:
+    """The value of a key that was not measured; :func:`sanitize` drops the key."""
+
+    def __bool__(self) -> bool:
+        return False
+
+    def __repr__(self) -> str:
+        return "ABSENT"
+
+
+ABSENT = Absent()
+
+# A reported number: a float, ``None`` for a level at its infinite end, or ABSENT.
+Reported = float | None | Absent
+
+
+def num(value: Any, digits: int = 3) -> Reported:
+    """Round a number onto the wire rule: +-inf is ``None``, missing or NaN is ABSENT."""
+    if value is None or isinstance(value, Absent):
+        return ABSENT
     number = float(value)
+    if math.isnan(number):
+        return ABSENT
     return round(number, digits) if math.isfinite(number) else None
 
 
@@ -60,26 +81,29 @@ def max_chars() -> int:
 def sanitize(value: Any, warnings: list[str], where: str = "") -> Any:
     """Convert to JSON-native values; NaN/Inf become ``None`` with one warning per field."""
     if isinstance(value, Mapping):
-        return {
+        out = {
             str(k): sanitize(v, warnings, f"{where}.{k}" if where else str(k))
             for k, v in value.items()
         }
+        return {k: v for k, v in out.items() if not isinstance(v, Absent)}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         fields = {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
         return sanitize(fields, warnings, where)
     if isinstance(value, np.ndarray):
         return sanitize(value.tolist(), warnings, where)
     if isinstance(value, list | tuple):
-        return [sanitize(v, warnings, where) for v in value]
+        items = [sanitize(v, warnings, where) for v in value]
+        return [None if isinstance(v, Absent) else v for v in items]
     if isinstance(value, np.generic):
         return sanitize(value.item(), warnings, where)
     if isinstance(value, Path):
         return str(value)
     if isinstance(value, float) and not math.isfinite(value):
-        note = f"{where or 'a value'} was not finite ({value}) and is returned as null"
+        shown = "left out" if math.isnan(value) else "returned as null"
+        note = f"{where or 'a value'} was not finite ({value}) and is {shown}"
         if note not in warnings:
             warnings.append(note)
-        return None
+        return num(value)
     return value
 
 
@@ -231,9 +255,11 @@ def summary_first(data: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
     return out
 
 
-def stated(value: float | None, unit: str, missing: str) -> str:
-    """A reported number for a summary sentence; ``missing`` says what a null means there."""
-    return missing if value is None else f"{value} {unit}"
+def stated(value: Reported, unit: str) -> str:
+    """A reported number for a summary sentence, worded by the same rule as the data."""
+    if isinstance(value, Absent):
+        return "not measured"
+    return "silent" if value is None else f"{value} {unit}"
 
 
 def round_to(value: float, digits: int = 3) -> float:

@@ -29,7 +29,7 @@ from ..core import audio_io, catalog, jobs, paths, processing
 from ..core.audio_io import AudioWriteArgs
 from ..core.catalog import MAX_CHAIN_STEPS, ChainEntry, ChainStep
 from ..core.errors import ToolError
-from ..core.response import num
+from ..core.response import ABSENT, num
 from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange, TimeValue
 
@@ -301,7 +301,7 @@ def _apply_automated(
         )
     out = np.asarray(bounced.interleaved, dtype=np.float32).reshape(-1, count).T
     steps = [
-        {"processor": e["processor"], "params": dict(e["params"]), "applied_gain_db": None}
+        {"processor": e["processor"], "params": dict(e["params"]), "applied_gain_db": ABSENT}
         for e in entries
     ]
     return np.ascontiguousarray(out), steps

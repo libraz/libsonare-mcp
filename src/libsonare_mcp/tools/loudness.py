@@ -17,6 +17,7 @@ from pydantic import Field, field_validator, model_validator
 from ..core import audio_io, jobs, metering, paths
 from ..core.errors import ToolError
 from ..core.response import (
+    ABSENT,
     RESOLUTION_HELP,
     Resolution,
     num,
@@ -130,7 +131,7 @@ def _measure_levels(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
         "clipped_samples": clip_total,
         "clipped_region_count": clip_regions,
         "silence_ratio": num(audio_io.to_sonare(buffer).silence_ratio(), 4),
-        "stereo_correlation": None,
+        "stereo_correlation": ABSENT,
     }
     if buffer.duration >= metering.MOMENTARY_WINDOW_SEC:
         lufs = libsonare.lufs_interleaved(
@@ -138,7 +139,7 @@ def _measure_levels(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
         )
         out["integrated_lufs"] = num(lufs.integrated_lufs, 2)
     else:
-        out["integrated_lufs"] = None
+        out["integrated_lufs"] = ABSENT
     if buffer.n_channels == 2:
         left, right = _planes(buffer)
         out["stereo_correlation"] = num(libsonare.metering_stereo_correlation(left, right, sr), 3)
@@ -191,9 +192,10 @@ def _info_summary(entries: list[dict[str, Any]]) -> str:
         f"{format_time(e['duration_sec'])}",
         f"{e['sample_rate']} Hz {layout}.",
     ]
-    if e["integrated_lufs"] is not None:
-        parts.append(f"Integrated {e['integrated_lufs']} LUFS,")
-    parts.append(f"true peak {e['true_peak_dbtp']} dBTP, sample peak {e['peak_db']} dBFS.")
+    parts.append(
+        f"Integrated {stated(e['integrated_lufs'], 'LUFS')}, true peak "
+        f"{stated(e['true_peak_dbtp'], 'dBTP')}, sample peak {stated(e['peak_db'], 'dBFS')}."
+    )
     if e["clipped_samples"]:
         parts.append(f"{e['clipped_samples']} clipped samples.")
     return " ".join(parts)
@@ -341,8 +343,8 @@ def _measure_loudness(buffer: audio_io.AudioBuffer, names: list[str]) -> dict[st
         ),
         "playback_program_lufs": num(_program_lufs(buffer), 2),
         "clipped_samples": sum(int(a.detect_clipping().clipped_samples) for a in auds),
-        "stereo_correlation": None,
-        "stereo_width": None,
+        "stereo_correlation": ABSENT,
+        "stereo_width": ABSENT,
     }
     if n == 2:
         left, right = _planes(buffer)
@@ -391,9 +393,9 @@ def _loudness_blocking(
     risky = [p["platform"] for p in measured["platforms"] if p["ceiling_risk"]]
     data: dict[str, Any] = {
         "summary": (
-            f"Integrated {stated(lv['integrated_lufs'], 'LUFS', 'silent')}, loudness range "
-            f"{stated(lv['loudness_range_lu'], 'LU', 'not measured')}, true peak "
-            f"{stated(lv['true_peak_dbtp'], 'dBTP', 'silent')}. "
+            f"Integrated {stated(lv['integrated_lufs'], 'LUFS')}, loudness range "
+            f"{stated(lv['loudness_range_lu'], 'LU')}, true peak "
+            f"{stated(lv['true_peak_dbtp'], 'dBTP')}. "
             + (
                 f"True-peak ceiling risk after normalization on: {', '.join(risky)}."
                 if risky

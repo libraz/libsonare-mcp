@@ -141,12 +141,12 @@ def _estimate_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]
 def _acoustics_summary(mode: str, out: dict[str, Any]) -> str:
     if mode == "ir":
         return (
-            f"RT60 {stated(out['rt60_sec'], 's', 'not measured')}, "
-            f"EDT {stated(out['edt_sec'], 's', 'not measured')}, "
-            f"C50 {stated(out['c50_db'], 'dB', 'not measured')}, "
-            f"C80 {stated(out['c80_db'], 'dB', 'not measured')} (confidence {out['confidence']})."
+            f"RT60 {stated(out['rt60_sec'], 's')}, "
+            f"EDT {stated(out['edt_sec'], 's')}, "
+            f"C50 {stated(out['c50_db'], 'dB')}, "
+            f"C80 {stated(out['c80_db'], 'dB')} (confidence {out['confidence']})."
         )
-    if out["volume_m3"] is None:
+    if not isinstance(out["volume_m3"], float):
         return "The room could not be estimated: no measurable decay."
     dims = out["dimensions"]
     return (

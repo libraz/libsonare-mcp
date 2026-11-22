@@ -18,7 +18,7 @@ import numpy as np
 from pydantic import Field, field_validator
 
 from ..core import audio_io, jobs, metering
-from ..core.response import num
+from ..core.response import ABSENT, num
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -89,8 +89,8 @@ def bandwidth_limit(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
     usable = freqs >= BANDWIDTH_MIN_HZ
     peak_power = float(smooth[usable].max())
     peak = audio_io.power_db(peak_power)
-    if peak is None:
-        return {**out, "limit_hz": None, "limited": False, "peak_db": None}
+    if not math.isfinite(peak):
+        return {**out, "limit_hz": ABSENT, "limited": False, "peak_db": None}
     floor = peak_power * libsonare.db_to_power([-BANDWIDTH_DROP_DB])[0]
     above = np.nonzero(usable & (smooth >= floor))[0]
     limit = float(freqs[above[-1]])
@@ -243,17 +243,17 @@ def _phase(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     p_right = float(np.mean(right.astype(np.float64) ** 2))
     p_mid = float(np.mean(((left.astype(np.float64) + right) / 2.0) ** 2))
     mean_power = (p_left + p_right) / 2.0
-    # A silent pair has no fold ratio; pure side (infinite width) has no side-to-mid ratio.
-    fold = audio_io.power_db(p_mid / mean_power) if mean_power > 0 else None
-    ms = audio_io.amplitude_db(width) if math.isfinite(width) else None
+    # A silent pair reads as silent; a cancelling fold and pure side are infinite.
+    fold = audio_io.power_db(p_mid / mean_power) if mean_power > 0 else -math.inf
+    ms = math.inf if math.isinf(width) else audio_io.amplitude_db(width)
+    if mean_power == 0:
+        ms = -math.inf
     return {
         "applicable": True,
         "stereo_correlation": num(corr),
         "side_to_mid_db": num(ms, 2),
         "mono_fold_loss_db": num(fold, 2),
-        "flagged": bool(
-            corr < 0 or (mean_power > 0 and (fold is None or fold < MONO_FOLD_LOSS_FLAG_DB))
-        ),
+        "flagged": bool(corr < 0 or (mean_power > 0 and fold < MONO_FOLD_LOSS_FLAG_DB)),
     }
 
 

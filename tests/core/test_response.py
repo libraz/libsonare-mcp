@@ -34,8 +34,8 @@ class _Record:
 def test_sanitize_dataclass_records() -> None:
     warnings: list[str] = []
     data = response.sanitize({"r": _Record("x", _Inner(float("nan")), (1.0, 2.0))}, warnings)
-    assert data == {"r": {"name": "x", "inner": {"gain_db": None}, "values": [1.0, 2.0]}}
-    assert warnings == ["r.inner.gain_db was not finite (nan) and is returned as null"]
+    assert data == {"r": {"name": "x", "inner": {}, "values": [1.0, 2.0]}}
+    assert warnings == ["r.inner.gain_db was not finite (nan) and is left out"]
 
 
 def test_under_budget_is_untouched() -> None:

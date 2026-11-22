@@ -7,7 +7,7 @@ in ``core.cache.analysis_cache``.
 
 Bar/beat positions come from the analysis beat grid, extended backwards to the start of the
 audio and forwards to its end, so every time maps to a bar and beat; a grid with fewer than
-two beats yields ``null`` instead.
+two beats leaves both keys out.
 """
 
 from __future__ import annotations
@@ -132,9 +132,10 @@ class BeatGrid:
         return bar, index - self.starts[bar - 1] + 1
 
     def tag(self, t: float) -> dict[str, Any]:
-        """``{bar, beat}`` for a slice-relative time, as a response fragment."""
+        """``{bar, beat}`` for a slice-relative time, as a response fragment (empty without a
+        grid: the position was not measured)."""
         bar, beat = self.locate(t)
-        return {"bar": bar, "beat": beat}
+        return {} if bar is None else {"bar": bar, "beat": beat}
 
 
 Aspect = Literal[
@@ -373,7 +374,7 @@ def _analyze_blocking(
         return {"time_sec": round(t + offset, 3), **grid.tag(t)}
 
     if not grid.valid:
-        warnings.append("no beat grid was found, so bar and beat are null")
+        warnings.append("no beat grid was found, so bar and beat are left out")
     if buffer.window:
         warnings.append(
             f"times are on the file's timeline; bar numbers count from {format_time(offset)}"

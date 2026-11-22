@@ -41,7 +41,7 @@ A result's JSON has the same top-level shape for every tool:
 }
 ```
 
-`files` and `truncated` appear only when there is something to report. Tables are always arrays of objects, and a value that is not a finite number is returned as `null` with a warning. The one exception is a dB level of something with no measurable energy (digital silence, an empty band, a mono fold that cancels out): it is `null` without a warning, because there is no level to report.
+`files` and `truncated` appear only when there is something to report. Tables are always arrays of objects. A number field has three states: a number; `null`, a level at its infinite end (−∞ dB: digital silence, an empty band, a mono fold that cancels out); and an absent key, a value that was not measured (input too short for the window, a measure that does not apply). Summaries word the same two cases as "silent" and "not measured".
 
 ## What the server does not do
 

@@ -498,8 +498,8 @@ async def test_acoustics_estimate_of_silence_says_so(tmp_path, call_tool) -> Non
     path = _write(tmp_path / "silence.wav", np.zeros(48000, np.float32), 48000)
     data, result = await call_tool("audio_acoustics", {"path": str(path), "mode": "estimate"})
     assert not result.is_error, data
-    assert data["volume_m3"] is None
-    assert data["dimensions"] == {"length_m": None, "width_m": None, "height_m": None}
+    assert "volume_m3" not in data
+    assert data["dimensions"] == {}
     assert any("no measured volume, length_m, width_m, height_m" in w for w in data["warnings"])
 
 

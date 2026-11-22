@@ -94,7 +94,7 @@ async def test_info_single_file(fx, call_tool) -> None:
     # A 0.5-amplitude sine: peak -6.02 dB, RMS -9.03 dB.
     assert entry["peak_db"] == pytest.approx(-6.02, abs=0.1)
     assert entry["rms_db"] == pytest.approx(-9.03, abs=0.1)
-    assert entry["stereo_correlation"] is None
+    assert "stereo_correlation" not in entry
     assert entry["clipped_samples"] == 0
 
 
@@ -473,7 +473,9 @@ async def test_pitch_yin_and_series(fx, call_tool) -> None:
     )
     cents = 1200 * math.log2(data["f0"]["median_hz"] / 440.0)
     assert abs(cents) <= 10
-    assert set(data["f0_series"][0]) == {"time_sec", "f0_hz"}
+    # An unvoiced frame has no f0: its point keeps the time and leaves f0_hz out.
+    assert all(set(p) in ({"time_sec"}, {"time_sec", "f0_hz"}) for p in data["f0_series"])
+    assert any("f0_hz" in p for p in data["f0_series"])
 
 
 async def test_pitch_deviation_against_key(fx, call_tool) -> None:
