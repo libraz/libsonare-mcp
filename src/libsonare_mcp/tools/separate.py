@@ -19,7 +19,7 @@ from ..core.audio_io import (
     AudioBuffer,
     MultiAudioWriteArgs,
 )
-from ..core.response import num
+from ..core.response import Reported, num
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -43,7 +43,7 @@ NAMING_ALLOW: dict[str, str] = {
 # --- audio_separate -------------------------------------------------------------------------
 
 
-def _rms_db(data: np.ndarray) -> float | None:
+def _rms_db(data: np.ndarray) -> Reported:
     power = float(np.mean(np.square(data, dtype=np.float64))) if data.size else 0.0
     return num(10 * np.log10(power), 2) if power > 0 else None
 
