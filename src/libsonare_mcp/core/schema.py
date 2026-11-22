@@ -20,9 +20,12 @@ from pydantic_core import core_schema
 
 
 class StrictModel(BaseModel):
-    """Base of every tool input model: unknown keys are errors and nothing is coerced."""
+    """Base of every tool input model: unknown keys are errors and nothing is coerced.
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    Non-finite numbers are refused, so ``NaN`` / ``Infinity`` never reach a handler.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
 
 class OneOf:
@@ -56,6 +59,12 @@ DETAIL_FIELD: Any = Field(
 )
 
 
+class DetailArgs(StrictModel):
+    """Base of every tool input model: the ``detail`` level every tool accepts."""
+
+    detail: Detail = DETAIL_FIELD
+
+
 class Fixtures(Protocol):
     """Paths of the generated test inputs; the implementation lives in ``tests/conftest.py``."""
 
@@ -75,6 +84,12 @@ class Fixtures(Protocol):
     def song_3min(self) -> Path: ...
     @property
     def smf_two_tracks(self) -> Path: ...
+    @property
+    def song_am(self) -> Path: ...
+    @property
+    def song_am_offset(self) -> Path: ...
+    @property
+    def project_song(self) -> Path: ...
 
 
 ProgressFn = Callable[[float, float | None, str | None], Awaitable[None]]

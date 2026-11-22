@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -18,6 +19,25 @@ def test_sanitize_numpy_and_non_finite() -> None:
     assert warnings == ["c.d was not finite (inf) and is returned as null"]
 
 
+@dataclasses.dataclass(frozen=True)
+class _Inner:
+    gain_db: float
+
+
+@dataclasses.dataclass(frozen=True)
+class _Record:
+    name: str
+    inner: _Inner
+    values: tuple[float, ...]
+
+
+def test_sanitize_dataclass_records() -> None:
+    warnings: list[str] = []
+    data = response.sanitize({"r": _Record("x", _Inner(float("nan")), (1.0, 2.0))}, warnings)
+    assert data == {"r": {"name": "x", "inner": {"gain_db": None}, "values": [1.0, 2.0]}}
+    assert warnings == ["r.inner.gain_db was not finite (nan) and is returned as null"]
+
+
 def test_under_budget_is_untouched() -> None:
     data = {"summary": "s", "rows": [1, 2, 3]}
     assert response.fit_budget(data, ("rows",), limit=1000) is data
@@ -26,7 +46,7 @@ def test_under_budget_is_untouched() -> None:
 def test_truncates_in_declared_order_to_longest_prefix() -> None:
     data = {
         "summary": "s",
-        "first": [{"t": i, "value": i} for i in range(20)],
+        "first": [{"time_sec": i, "value": i} for i in range(20)],
         "second": list(range(1000)),
     }
     out = response.fit_budget(data, ("second", "first"), limit=1200, offsets={"first": 50})
@@ -42,12 +62,12 @@ def test_truncates_in_declared_order_to_longest_prefix() -> None:
 
 
 def test_cursor_carries_next_offset_and_start() -> None:
-    data = {"summary": "s", "series": [{"t": i * 0.5, "value": i} for i in range(400)]}
+    data = {"summary": "s", "series": [{"time_sec": i * 0.5, "value": i} for i in range(400)]}
     out = response.fit_budget(data, ("series",), limit=2000, offsets={"series": 10})
     record = out["truncated"][0]
     n = record["returned"]
     assert record["next_offset"] == 10 + n
-    assert record["next_start"] == n * 0.5
+    assert record["next_time_sec"] == n * 0.5
 
 
 def test_dotted_field_and_original_unchanged() -> None:

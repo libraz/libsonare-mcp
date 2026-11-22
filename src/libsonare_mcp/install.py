@@ -3,6 +3,8 @@
 Each file keeps every other key; one backup generation ``<file>.libsonare-mcp.bak`` is
 written before a change. The launch command is this interpreter's absolute path with
 ``-m libsonare_mcp``, so the server runs from the environment it was installed into.
+Registration first checks that this environment loads libsonare's shared library at the
+ABI its binding expects; libcantus is reported but optional, as the server runs without it.
 Codex's TOML is edited as text (the standard library only reads TOML) and re-parsed
 afterwards to prove the result is still valid.
 """
@@ -32,6 +34,35 @@ class InstallError(Exception):
 def launch_command() -> tuple[str, list[str]]:
     """The command and arguments a client runs to start this server."""
     return sys.executable, ["-m", "libsonare_mcp"]
+
+
+def environment() -> list[str]:
+    """Check the libraries this environment loads; return one report line per library.
+
+    Raises ``InstallError`` when libsonare cannot load, since the server could not start.
+    """
+    import libcantus
+    import libsonare
+    from libsonare import _ffi
+
+    try:
+        path = _ffi.resolved_library_path()
+        abi = libsonare.abi_version()
+        version = libsonare.version()
+    except (OSError, libsonare.SonareError) as exc:
+        raise InstallError(
+            f"libsonare cannot load in {sys.executable} ({type(exc).__name__}: {exc}); "
+            "build its shared library (or set SONARE_LIB_PATH) and run again."
+        ) from exc
+    lines = [f"libsonare {version} (ABI {abi:#010x}) from {path}"]
+    try:
+        lines.append(f"libcantus {libcantus.version()} from {libcantus._ffi.find_library()}")
+    except (OSError, libcantus.CantusError) as exc:
+        lines.append(
+            f"libcantus unavailable ({exc}); theory_* and midi_compose will fail until its "
+            "shared library is built (make build-shared in ../libcantus)"
+        )
+    return lines
 
 
 def _home() -> Path:
@@ -165,9 +196,10 @@ def _read_toml_text(path: Path) -> str:
 
 
 def init(names: list[str] | None = None) -> list[str]:
-    """Register the server in each selected client; return one report line per client."""
-    lines = []
-    for client in _select(names):
+    """Register the server in each selected client; return the environment and client lines."""
+    clients = _select(names)
+    lines = environment()
+    for client in clients:
         path = client.path()
         if client.name == "codex":
             command, args = launch_command()

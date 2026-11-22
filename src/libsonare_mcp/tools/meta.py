@@ -1,42 +1,61 @@
 """music_capabilities and music_catalog.
 
-``music_capabilities`` reports versions, readable and writable formats, the output
-directory, the limits with their environment variables, and the tool family guide; a
-libcantus that cannot load is reported with its cause instead of failing the call.
-``music_catalog`` is a thin surface over ``core.catalog`` (listing, paging, lookup by id).
+``music_capabilities`` reports the server and library versions (libsonare by its loaded
+shared library and ABI), readable and writable formats, the output directory, the limits
+with their environment variables, and the tool family guide; a libcantus that cannot
+load is reported with its cause instead of failing the call. ``music_catalog`` is a thin
+surface over ``core.catalog`` (listing, paging, lookup by id).
 """
 
 from __future__ import annotations
 
+import dataclasses
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 import libsonare
 import soundfile
+from libsonare import _ffi
 from pydantic import Field
 
 from .. import __version__
 from ..core import audio_io, cache, catalog, jobs, paths, response
 from ..core.errors import ToolError
-from ..core.schema import Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
+from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
 
 MAX_OFFSET = 2**31 - 1
 MAX_LIMIT = 1000
 
-FAMILY_GUIDE: dict[str, str] = {
-    "music_*": "capabilities, and catalogs of processor, preset, scale and style names",
-    "audio_*": (
-        "audio files: audio_info / audio_analyze / audio_loudness / audio_pitch / "
-        "audio_features to measure, audio_edit / audio_split / audio_process / audio_master / "
-        "audio_repair / audio_mix / audio_separate / audio_vocal to change, audio_generate "
-        "to make, audio_transcribe to turn audio into notes, audio_visualize / audio_play "
-        "to look and listen"
-    ),
-    "midi_*": (
-        "MIDI files and score JSON: midi_read, midi_write, midi_edit, midi_render, midi_compose"
-    ),
-    "theory_*": "music theory: theory_lookup, theory_analyze, theory_check, theory_call",
+NAMING_ALLOW: dict[str, str] = {
+    "value": "a limit's value; its unit is part of the limit's name and meaning",
+    "default": "a parameter descriptor's default, in the unit its 'unit' field names",
+    "min": "a parameter descriptor's lower bound, in the unit its 'unit' field names",
+    "max": "a parameter descriptor's upper bound, in the unit its 'unit' field names",
+    "typical": "a parameter descriptor's display range, in the unit its 'unit' field names",
+    "lowest_pitch": "a MIDI note number, like pitch",
+    "highest_pitch": "a MIDI note number, like pitch",
+    "tuning": "open-string MIDI note numbers, like pitch",
+    "degrees": "scale degrees of a progression (1-7), an ordinal with no unit",
 }
+
+_FAMILIES: dict[str, str] = {
+    "music": "capabilities, and catalogs of processor, preset, scale and style names",
+    "audio": (
+        "audio files: audio_info / audio_analyze / audio_loudness / audio_pitch / "
+        "audio_features / audio_compare / audio_diagnose / audio_acoustics to measure, "
+        "audio_edit / audio_split / audio_process / audio_master / audio_repair / "
+        "audio_separate / audio_vocal to change, audio_generate to make, audio_transcribe "
+        "to turn audio into a .mid, audio_visualize / audio_play to look and listen"
+    ),
+    "midi": "notes in .mid files and projects: midi_read, midi_write, midi_edit, "
+    "midi_compose, midi_visualize",
+    "project": "songs as .sonare.json projects: project_create, project_read, "
+    "project_edit (tracks, clips, mix, tempo, annotations) and project_render to audio",
+    "theory": "music theory: theory_analyze, theory_check, theory_lookup",
+}
+FAMILY_GUIDE: tuple[dict[str, str], ...] = tuple(
+    {"family": family, "summary": summary} for family, summary in _FAMILIES.items()
+)
 
 
 def _version(package: str) -> str | None:
@@ -51,7 +70,11 @@ def _cantus_status() -> dict[str, Any]:
         module = catalog.cantus()
     except ToolError as exc:
         return {"available": False, "version": _version("libcantus"), "error": str(exc)}
-    return {"available": True, "version": _version("libcantus"), "library": module.version()}
+    return {
+        "available": True,
+        "version": _version("libcantus"),
+        "library_version": module.version(),
+    }
 
 
 def _formats() -> dict[str, Any]:
@@ -138,15 +161,34 @@ def _limits() -> list[dict[str, Any]]:
 # --- music_capabilities -------------------------------------------------------------------
 
 
-class CapabilitiesInput(StrictModel):
-    """music_capabilities takes no arguments."""
+class CapabilitiesInput(DetailArgs):
+    """music_capabilities takes only ``detail``."""
+
+
+def _libsonare_status(full: bool) -> dict[str, Any]:
+    caps = libsonare.capabilities()
+    status: dict[str, Any] = {
+        "library_version": caps.version,
+        "library_path": _ffi.resolved_library_path(),
+        "abi_version": f"{libsonare.abi_version():#010x}",
+        "platform": caps.platform,
+    }
+    if full:
+        status["abi"] = dataclasses.asdict(caps.abi)
+        status["simd"] = caps.simd
+        status["features"] = dataclasses.asdict(caps.features)
+        status["decode"] = dataclasses.asdict(caps.decode)
+    return status
 
 
 async def _capabilities(args: CapabilitiesInput, ctx: ToolContext) -> ToolResult:
-    caps = libsonare.capabilities()
+    full = args.detail == "full"
+    sonare = _libsonare_status(full)
     cantus = _cantus_status()
     abandoned = jobs.abandoned_threads()
     formats = _formats()
+    if not full:
+        formats.pop("write_notes")
     warnings: list[str] = []
     if not cantus["available"]:
         warnings.append(
@@ -158,28 +200,21 @@ async def _capabilities(args: CapabilitiesInput, ctx: ToolContext) -> ToolResult
         )
     data: dict[str, Any] = {
         "summary": (
-            f"libsonare-mcp {__version__} with libsonare {caps['version']} and libcantus "
+            f"libsonare-mcp {__version__} with libsonare {sonare['library_version']} "
+            f"(ABI {sonare['abi_version']}) and libcantus "
             f"{cantus['version'] or 'unknown'} "
             f"({'ready' if cantus['available'] else 'libcantus not loaded'}); "
             f"ffmpeg {'found' if formats['ffmpeg'] else 'not found'}; "
             f"outputs go to {paths.output_dir()}."
         ),
         "server": {"version": __version__},
-        "libsonare": {
-            "version": _version("libsonare"),
-            "library": caps["version"],
-            "abi": caps["abi"],
-            "platform": caps["platform"],
-            "simd": caps.get("simd"),
-            "features": caps["features"],
-            "decode": caps["decode"],
-        },
+        "libsonare": sonare,
         "libcantus": cantus,
         "formats": formats,
         "output_dir": str(paths.output_dir()),
         "limits": _limits(),
-        "abandoned_threads": abandoned,
-        "family_guide": FAMILY_GUIDE,
+        "abandoned_thread_count": abandoned,
+        "family_guide": list(FAMILY_GUIDE),
     }
     if warnings:
         data["warnings"] = warnings
@@ -189,16 +224,17 @@ async def _capabilities(args: CapabilitiesInput, ctx: ToolContext) -> ToolResult
 # --- music_catalog ------------------------------------------------------------------------
 
 
-class CatalogInput(StrictModel):
+class CatalogInput(DetailArgs):
     """Arguments of music_catalog."""
 
     kind: catalog.CatalogKind = Field(
         description=(
             "What to list: processors (audio_process / audio_master chain steps), processor "
             "(one processor's parameters; needs id), mastering_presets, mastering_platforms, "
-            "mixing_scenes, synth_presets, synth_engine, voice_presets, gm_programs, gm_drums, "
-            "progression_styles, drum_styles, bass_styles, instruments, scales, "
-            "chord_qualities or theory_ops."
+            "mixer_presets (mixer scenes with their strip ids, for project_edit setMixerScene "
+            "and setTrackRoute), synth_presets, synth_engine, voice_presets, gm_programs, "
+            "gm_drums, progression_styles, drum_styles, bass_styles, instruments, scales, "
+            "chord_qualities or theory_ops (the libcantus functions theory_lookup calls)."
         )
     )
     id: str | None = Field(
@@ -234,12 +270,13 @@ async def _catalog(args: CatalogInput, ctx: ToolContext) -> ToolResult:
         query=args.query,
         offset=args.offset,
         limit=args.limit,
+        full=args.detail == "full",
     )
     if args.id is not None:
         entry = payload["entry"]
         what = f"{args.kind} '{args.id}'"
-        if "params_total" in entry:
-            what += f" with {entry['params_total']} matching parameter(s)"
+        if "matching_param_count" in entry:
+            what += f" with {entry['matching_param_count']} matching parameter(s)"
         summary = f"Entry for {what}."
     else:
         total, shown = payload["total"], len(payload["items"])
@@ -251,7 +288,7 @@ async def _catalog(args: CatalogInput, ctx: ToolContext) -> ToolResult:
 
 def _catalog_probe(fx: Fixtures) -> dict[str, Any]:
     # The processor with the most parameters is the largest single entry the catalog has.
-    largest = max(catalog.list_entries("processors"), key=lambda p: p["params"])
+    largest = max(catalog.list_entries("processors"), key=lambda p: p["param_count"])
     return {"kind": "processor", "id": largest["id"], "limit": MAX_LIMIT}
 
 
@@ -263,13 +300,15 @@ def tools() -> list[ToolDef]:
             title="Server capabilities and limits",
             description=(
                 "Reports what this server can do right now: the versions of the server, "
-                "libsonare and libcantus, which audio formats can be read and written "
+                "libsonare (its shared library path and ABI) and libcantus, which audio "
+                "formats can be read and written "
                 "(and whether ffmpeg is present), the output directory, the size and time "
                 "limits with the environment variables that change them, cancelled jobs "
                 "still running, and a short guide to which tool family does what. Use it "
                 "first when a file will not open, an output format is refused, a result "
                 "looks cut off, or you need to know where files are written. Not for "
-                "names of processors, presets or scales (use music_catalog). Example: {}."
+                "names of processors, presets or scales (use music_catalog). detail 'full' "
+                "adds the build features and decoders. Example: {}."
             ),
             input_model=CapabilitiesInput,
             handler=_capabilities,
@@ -282,14 +321,15 @@ def tools() -> list[ToolDef]:
             title="Catalog of processors, presets, scales and styles",
             description=(
                 "Lists the names other tools accept: audio processors and their parameters, "
-                "mastering presets and delivery platforms, mixing scenes, synth and voice "
-                "presets, General MIDI programs and drums, progression, drum and bass "
-                "styles, instruments, scales, chord qualities and theory operations, with "
-                "paging and a text filter. Use it to find the exact processor id or preset "
-                "name before audio_process, audio_master, audio_repair, audio_mix or "
-                "midi_render, or kind 'processor' with an id to get every parameter's "
-                "range, unit and default for building a chain. Not for looking up one "
-                "chord or scale's notes (use theory_lookup). Example: "
+                "mastering presets and delivery platforms, mixer scene presets, synth and "
+                "voice presets, General MIDI programs and drums, progression, drum and bass "
+                "styles, instruments, scales, chord qualities and the libcantus functions "
+                "theory_lookup calls, with paging and a text filter. Use it to find the "
+                "exact processor id or preset name before audio_process, audio_master, "
+                "audio_repair or project_edit, or kind 'processor' with an id to get every "
+                "parameter's range, unit and default for building a chain. detail 'full' "
+                "lists every entry in its detailed form. Not for looking up one chord or "
+                "scale's notes (use theory_lookup). Example: "
                 '{"kind": "processor", "id": "eq.parametric"}.'
             ),
             input_model=CatalogInput,

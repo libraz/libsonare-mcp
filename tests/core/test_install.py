@@ -5,6 +5,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import libcantus
+import libsonare
 import pytest
 
 from libsonare_mcp import install
@@ -84,3 +86,37 @@ def test_invalid_existing_file_is_left_alone(home: Path) -> None:
     with pytest.raises(install.InstallError, match="not valid JSON"):
         install.init()
     assert cfg.read_text() == "{not json"
+
+
+def test_init_reports_the_loaded_libraries(home: Path) -> None:
+    from libsonare import _ffi
+
+    lines = install.init(["claude-desktop"])
+    assert lines[0].startswith("libsonare ") and _ffi.resolved_library_path() in lines[0]
+    assert f"ABI {libsonare.abi_version():#010x}" in lines[0]
+    assert lines[1].startswith("libcantus ")
+    assert lines[-1].startswith("claude-desktop: registered in ")
+
+
+def test_unloadable_libsonare_registers_nothing(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> int:
+        raise libsonare.SonareError(int(libsonare.ErrorCode.ABI_MISMATCH), "ABI mismatch")
+
+    monkeypatch.setattr(libsonare, "abi_version", broken)
+    with pytest.raises(install.InstallError, match=r"libsonare cannot load.*ABI mismatch"):
+        install.init(["claude-desktop"])
+    assert not _desktop(home).exists()
+
+
+def test_missing_libcantus_is_reported_not_fatal(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> str:
+        raise OSError("no libcantus shared library")
+
+    monkeypatch.setattr(libcantus, "version", broken)
+    lines = install.init(["claude-desktop"])
+    assert any("libcantus unavailable (no libcantus shared library)" in line for line in lines)
+    assert _desktop(home).exists()

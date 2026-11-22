@@ -4,25 +4,35 @@ from __future__ import annotations
 
 from typing import Any
 
+import libsonare
 import pytest
+from libsonare import _ffi
 
 from libsonare_mcp.core import audio_io, catalog, paths
 from libsonare_mcp.core.schema import ToolDef
-from libsonare_mcp.server import build_server
 from libsonare_mcp.tools import meta
 
 pytestmark = pytest.mark.anyio
 
+MODULES = ("libsonare_mcp.tools.meta",)
+
 
 @pytest.fixture
-def call_tool(call_tool):
+def call_tool(call_tool, module_server):
     """``call_tool`` against a server that lists only the meta tools."""
-    server = build_server(meta.tools())
 
     async def call(name: str, arguments: dict[str, Any] | None = None):
-        return await call_tool(name, arguments, server=server)
+        return await call_tool(name, arguments, server=module_server)
 
     return call
+
+
+async def test_server_lists_only_the_meta_tools(module_server) -> None:
+    from mcp import Client
+
+    async with Client(module_server) as client:
+        listed = await client.list_tools()
+    assert [t.name for t in listed.tools] == ["music_capabilities", "music_catalog"]
 
 
 async def test_capabilities_fields(call_tool) -> None:
@@ -30,8 +40,11 @@ async def test_capabilities_fields(call_tool) -> None:
     assert result.is_error is False, data
     assert data["summary"]
     assert data["server"]["version"]
-    assert data["libsonare"]["version"] and data["libsonare"]["features"]
-    assert "builtin" in data["libsonare"]["decode"]
+    sonare = data["libsonare"]
+    assert sonare["library_path"] == _ffi.resolved_library_path()
+    assert sonare["abi_version"] == f"{libsonare.abi_version():#010x}"
+    assert sonare["abi_version"] in data["summary"]
+    assert "features" not in sonare and "write_notes" not in data["formats"]
     assert data["libcantus"]["available"] is True and data["libcantus"]["version"]
     assert {"wav", "mp3", "flac"} <= set(data["formats"]["readable"])
     assert {"wav", "mp3", "flac"} <= set(data["formats"]["writable"])
@@ -41,8 +54,18 @@ async def test_capabilities_fields(call_tool) -> None:
     assert limits["max_seconds"]["env"] == audio_io.MAX_SECONDS_ENV
     assert limits["max_seconds"]["value"] == audio_io.max_seconds()
     assert {"max_heavy_seconds", "max_response_chars", "cache_mb", "max_concurrency"} <= set(limits)
-    assert data["abandoned_threads"] == 0
-    assert {"music_*", "audio_*", "midi_*", "theory_*"} == set(data["family_guide"])
+    assert data["abandoned_thread_count"] == 0
+    families = [entry["family"] for entry in data["family_guide"]]
+    assert families == ["music", "audio", "midi", "project", "theory"]
+
+
+async def test_capabilities_full_detail(call_tool) -> None:
+    data, result = await call_tool("music_capabilities", {"detail": "full"})
+    assert result.is_error is False, data
+    sonare = data["libsonare"]
+    assert sonare["features"]["project"] is True and "builtin" in sonare["decode"]
+    assert set(sonare["abi"]) == {"project", "engine"}
+    assert data["formats"]["write_notes"]["pcm_formats"]
 
 
 async def test_capabilities_rejects_arguments(call_tool) -> None:
@@ -81,7 +104,7 @@ async def test_processor_lookup_has_descriptors(call_tool) -> None:
     data, _ = await call_tool("music_catalog", {"kind": "processor", "id": "eq.parametric"})
     entry = data["entry"]
     assert entry["id"] == "eq.parametric" and entry["usable_in_chain"] is True
-    assert entry["params_total"] >= len(entry["params"]) > 0
+    assert entry["matching_param_count"] >= len(entry["params"]) > 0
     assert all("name" in p and "type" in p for p in entry["params"])
 
 
@@ -108,13 +131,38 @@ async def test_unknown_kind_is_rejected(call_tool) -> None:
 
 async def test_unknown_preset_name_suggests(call_tool) -> None:
     name = catalog.mixing_scene_names()[0]
-    data, result = await call_tool("music_catalog", {"kind": "mixing_scenes", "id": name + "x"})
+    data, result = await call_tool("music_catalog", {"kind": "mixerPresets", "id": name + "x"})
     assert result.is_error and name in data
 
 
+async def test_mixer_presets_name_their_strips(call_tool) -> None:
+    data, result = await call_tool("music_catalog", {"kind": "mixerPresets"})
+    assert result.is_error is False, data
+    first = data["items"][0]
+    assert first["strips"] and "master" in first["buses"]
+
+
+async def test_full_detail_lists_detailed_entries(call_tool) -> None:
+    data, result = await call_tool(
+        "music_catalog", {"kind": "voicePresets", "limit": 2, "detail": "full"}
+    )
+    assert result.is_error is False, data
+    assert all("document" in item for item in data["items"])
+
+
+async def test_theory_ops_are_python_function_names(call_tool) -> None:
+    data, _ = await call_tool("music_catalog", {"kind": "theoryOps", "id": "detect_chord_best"})
+    assert data["entry"]["op"] == "detect_chord_best"
+    assert data["entry"]["parameters"][0] == {
+        "name": "pitches",
+        "kind": "positional_only",
+        "required": True,
+    }
+
+
 async def test_paging(call_tool) -> None:
-    first, _ = await call_tool("music_catalog", {"kind": "gm_programs", "limit": 10})
-    second, _ = await call_tool("music_catalog", {"kind": "gm_programs", "limit": 10, "offset": 10})
+    first, _ = await call_tool("music_catalog", {"kind": "gmPrograms", "limit": 10})
+    second, _ = await call_tool("music_catalog", {"kind": "gmPrograms", "limit": 10, "offset": 10})
     assert first["total"] == 128 and len(first["items"]) == 10 and first["offset"] == 0
     assert second["offset"] == 10
     assert second["items"][0]["program"] == 10
@@ -122,14 +170,21 @@ async def test_paging(call_tool) -> None:
 
 
 async def test_query_filters(call_tool) -> None:
-    data, _ = await call_tool("music_catalog", {"kind": "gm_programs", "query": "piano"})
+    data, _ = await call_tool("music_catalog", {"kind": "gmPrograms", "query": "piano"})
     assert 0 < data["total"] < 128
     assert all("piano" in i["name"].lower() for i in data["items"])
 
 
 @pytest.mark.parametrize(
     "arguments",
-    [{"limit": 0}, {"limit": 1001}, {"offset": -1}, {"offset": 2**31}, {"limit": 1.5}],
+    [
+        {"limit": 0},
+        {"limit": 1001},
+        {"offset": -1},
+        {"offset": 2**31},
+        {"limit": 1.5},
+        {"detail": "short"},
+    ],
 )
 async def test_bounds_are_rejected(call_tool, arguments: dict[str, Any]) -> None:
     _, result = await call_tool("music_catalog", {"kind": "scales", **arguments})
@@ -160,6 +215,6 @@ async def test_catalog_probe_is_truncated_with_a_cursor(call_tool, fx) -> None:
 
 
 async def test_large_listing_is_truncated_with_a_cursor(call_tool) -> None:
-    data, _ = await call_tool("music_catalog", {"kind": "theory_ops", "limit": 1000})
+    data, _ = await call_tool("music_catalog", {"kind": "theoryOps", "limit": 1000})
     cut = next(t for t in data["truncated"] if t["field"] == "items")
     assert cut["returned"] == len(data["items"]) < cut["total"]

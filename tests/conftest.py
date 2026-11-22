@@ -1,4 +1,8 @@
-"""Shared test setup: generated inputs, an isolated output directory, and an MCP client helper."""
+"""Shared test setup: generated inputs, an isolated output directory, and an MCP client helper.
+
+The server is never imported here, so a test module that builds a server over its own tool
+modules (``tests/tools/conftest.py``) does not depend on every other module importing.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +14,14 @@ from typing import Any
 import pytest
 from mcp import Client, types
 
-from libsonare_mcp.server import build_server
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--only",
+        action="store",
+        default=None,
+        help="Comma-separated case ids the per-file contract and naming tests run.",
+    )
 
 
 class FixtureSet:
@@ -22,9 +33,8 @@ class FixtureSet:
 
     def generators(self) -> dict[str, Callable[[Path], Path]]:
         import fixtures
-        import fixtures_score
 
-        return {**fixtures.GENERATORS, **fixtures_score.GENERATORS}
+        return dict(fixtures.GENERATORS)
 
     def __getattr__(self, name: str) -> Path:
         if name.startswith("_"):
@@ -61,12 +71,15 @@ ToolCall = Callable[..., Awaitable[tuple[Any, types.CallToolResult]]]
 
 @pytest.fixture
 def call_tool() -> ToolCall:
-    """Call a tool over an in-memory MCP connection; returns (parsed JSON or text, result)."""
+    """Call a tool on ``server`` over an in-memory MCP connection.
+
+    Returns (parsed JSON or text, result).
+    """
 
     async def call(
-        name: str, arguments: dict[str, Any] | None = None, *, server: Any = None
+        name: str, arguments: dict[str, Any] | None = None, *, server: Any
     ) -> tuple[Any, types.CallToolResult]:
-        async with Client(server or build_server()) as client:
+        async with Client(server) as client:
             result = await client.call_tool(name, arguments or {})
         text = next(b.text for b in result.content if isinstance(b, types.TextContent))
         try:

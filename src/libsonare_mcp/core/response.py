@@ -1,7 +1,8 @@
 """Response shaping: JSON sanitizing and the character budget.
 
 A tool returns one JSON text block. Non-finite numbers become ``null`` with a warning,
-numpy scalars and arrays become plain Python values, and a payload over the budget is
+numpy scalars and arrays and libsonare's record dataclasses become plain Python values
+(record fields are already snake_case), and a payload over the budget is
 cut down field by field in the tool's declared ``truncatable`` order, each array to the
 longest prefix that fits (binary search). When the non-array part alone is over budget,
 the full payload is spilled to a JSON file and the response carries the summary and
@@ -10,6 +11,7 @@ the file path only.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
@@ -21,6 +23,9 @@ import numpy as np
 
 MAX_CHARS_ENV = "SONARE_MCP_MAX_RESPONSE_CHARS"
 DEFAULT_MAX_CHARS = 20000
+
+# Position keys a truncated list's next item may carry; the cursor repeats it as ``next_<key>``.
+CURSOR_KEYS: tuple[str, ...] = ("time_sec", "start_sec", "start_ppq", "position_ppq")
 
 
 def max_chars() -> int:
@@ -35,6 +40,9 @@ def sanitize(value: Any, warnings: list[str], where: str = "") -> Any:
             str(k): sanitize(v, warnings, f"{where}.{k}" if where else str(k))
             for k, v in value.items()
         }
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        fields = {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
+        return sanitize(fields, warnings, where)
     if isinstance(value, np.ndarray):
         return sanitize(value.tolist(), warnings, where)
     if isinstance(value, list | tuple):
@@ -87,9 +95,9 @@ def _cursor(items: Sequence[Any], returned: int, offset: int) -> dict[str, Any]:
     entry: dict[str, Any] = {"next_offset": offset + returned}
     nxt = items[returned] if returned < len(items) else None
     if isinstance(nxt, Mapping):
-        for key in ("t", "start", "time"):
+        for key in CURSOR_KEYS:
             if key in nxt:
-                entry["next_start"] = nxt[key]
+                entry[f"next_{key}"] = nxt[key]
                 break
     return entry
 

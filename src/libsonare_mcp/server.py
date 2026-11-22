@@ -9,6 +9,7 @@ message that says how to fix the call; nothing escapes as a JSON-RPC error.
 from __future__ import annotations
 
 import base64
+import importlib
 import json
 import logging
 import sys
@@ -32,19 +33,6 @@ from .core.errors import (
     validation_message,
 )
 from .core.schema import ToolContext, ToolDef
-from .tools import (
-    analysis,
-    compose,
-    diagnostics,
-    dsp,
-    editing,
-    meta,
-    midi,
-    perception,
-    playback,
-    theory,
-    vocal,
-)
 
 log = logging.getLogger("libsonare_mcp")
 
@@ -69,7 +57,6 @@ TOOL_ORDER: tuple[str, ...] = (
     "audio_process",
     "audio_master",
     "audio_repair",
-    "audio_mix",
     "audio_separate",
     "audio_vocal",
     "audio_transcribe",
@@ -77,72 +64,87 @@ TOOL_ORDER: tuple[str, ...] = (
     "midi_read",
     "midi_write",
     "midi_edit",
-    "midi_render",
+    "project_create",
+    "project_read",
+    "project_edit",
+    "project_render",
     "theory_analyze",
     "theory_lookup",
     "theory_check",
     "midi_compose",
-    "theory_call",
 )
 
-TOOL_MODULES = (
-    meta,
-    analysis,
-    diagnostics,
-    perception,
-    editing,
-    dsp,
-    vocal,
-    playback,
-    midi,
-    theory,
-    compose,
+# Dotted names of the tool modules; each is imported only when ``collect_tools`` needs it.
+TOOL_MODULES: tuple[str, ...] = (
+    "libsonare_mcp.tools.meta",
+    "libsonare_mcp.tools.analysis",
+    "libsonare_mcp.tools.diagnostics",
+    "libsonare_mcp.tools.perception",
+    "libsonare_mcp.tools.editing",
+    "libsonare_mcp.tools.dsp",
+    "libsonare_mcp.tools.vocal",
+    "libsonare_mcp.tools.playback",
+    "libsonare_mcp.tools.midi",
+    "libsonare_mcp.tools.project",
+    "libsonare_mcp.tools.theory",
+    "libsonare_mcp.tools.compose",
 )
 
 # Tools whose effect leaves the filesystem (audio_play drives the speakers).
 OPEN_WORLD_TOOLS = frozenset({"audio_play"})
 
 INSTRUCTIONS = """\
-libsonare-mcp measures, edits, generates and explains music: audio files (analysis, \
-loudness, DSP, mastering, repair, mixing, transcription) and symbolic music (MIDI files, \
-score JSON, music theory, generation).
+libsonare-mcp measures, edits, generates, arranges and explains music: audio files, MIDI \
+files, project files and music theory.
 
-Tool families: music_* (capabilities and catalogs), audio_* (audio files), midi_* (MIDI \
-files, score JSON, generation), theory_* (theory lookup, analysis and checks).
+Tool families: music_* (capabilities and name catalogs), audio_* (measure and change one \
+audio file), midi_* (write, edit, compose and read notes), project_* (arrange tracks and \
+clips, mix, and render a song), theory_* (analysis, checks and lookups).
 
-Start with audio_info or audio_analyze for an audio file and midi_read for a MIDI file. \
-Before audio_process, audio_master or audio_repair, look up processor, preset and \
-parameter names with music_catalog.
+Every song is passed by path: an audio file, a .mid/.midi file, or a project file whose name \
+ends in .sonare.json. Start with audio_info or audio_analyze for audio, midi_read for MIDI \
+and project_read for a project. Look up processor, preset and parameter names with \
+music_catalog before audio_process, audio_master or audio_repair.
 
-Time units: audio times are seconds (a number, or 'm:ss' / 'm:ss.fff' / 'h:mm:ss') in \
-arguments named range, start, end, times. Symbolic music times are quarter-note beats in \
-arguments named with _beat / _beats (range_beats, start_beat). Times outside a file are \
-rejected, never clamped.
+Units are in the argument name: _sec for audio time (start_sec, end_sec; numbers only), \
+_ppq for musical positions in quarter notes (start_ppq, length_ppq), _db, _hz, _bpm and so \
+on. Times outside a file are rejected or cut to its length with a warning.
 
-Files: tools take file paths and write new files. Outputs go to $SONARE_MCP_OUTPUT_DIR, \
-else ./sonare-out/ under the server's working directory, else ~/Music/libsonare-mcp/. \
-Existing files are never replaced unless overwrite: true. Every writing tool accepts \
-dry_run: true to report what it would do without writing.
+Files: new outputs go to $SONARE_MCP_OUTPUT_DIR, else ./sonare-out/, else \
+~/Music/libsonare-mcp/, and existing files are replaced only with overwrite: true. \
+project_edit (and midi_edit on a project) update the project file in place and keep no \
+undo history: use dry_run: true to preview, or output to write a new project and keep the \
+old one. To process one MIDI part as audio: project_render it with that track soloed, \
+audio_process the result, add it back with project_edit addAudioClip, and mute the MIDI \
+track.
 
 You cannot hear audio. Judge it from the numbers and images these tools return \
-(audio_visualize, midi_visualize), and let the user listen with audio_play or by \
-opening the output path. Estimates (tempo, key, chords, meter) come with confidence \
-and alternatives; report the uncertainty instead of picking silently.
+(audio_visualize, midi_visualize), and let the user listen with audio_play or by opening \
+the output path. Estimates (tempo, key, chords, meter) come with confidence and \
+alternatives; report the uncertainty instead of picking silently.
 """
 
 
-def collect_tools(modules: Iterable[Any] = TOOL_MODULES) -> list[ToolDef]:
-    """Gather each module's ``tools()`` and order them by ``TOOL_ORDER``."""
+def collect_tools(modules: Iterable[str] | None = None) -> list[ToolDef]:
+    """Import the named tool modules, gather their ``tools()`` and order them by ``TOOL_ORDER``.
+
+    With every module (the default) the tools must be exactly ``TOOL_ORDER``; a subset of
+    modules may cover only part of it.
+    """
+    names = TOOL_MODULES if modules is None else tuple(modules)
     found: dict[str, ToolDef] = {}
-    for module in modules:
+    for dotted in names:
+        module = importlib.import_module(dotted)
         for tool in module.tools():
             if tool.name not in TOOL_ORDER:
-                raise RuntimeError(
-                    f"tool {tool.name!r} from {module.__name__} is not in TOOL_ORDER"
-                )
+                raise RuntimeError(f"tool {tool.name!r} from {dotted} is not in TOOL_ORDER")
             if tool.name in found:
                 raise RuntimeError(f"tool {tool.name!r} is defined twice")
             found[tool.name] = tool
+    if set(names) >= set(TOOL_MODULES):
+        missing = [name for name in TOOL_ORDER if name not in found]
+        if missing:
+            raise RuntimeError(f"tools in TOOL_ORDER that no module defines: {missing}")
     return [found[name] for name in TOOL_ORDER if name in found]
 
 
@@ -267,9 +269,15 @@ async def run_tool(
         )
 
 
-def build_server(tool_defs: Sequence[ToolDef] | None = None) -> Server[Any]:
-    """Build the low-level MCP server over ``tool_defs`` (default: every registered tool)."""
-    defs = list(collect_tools() if tool_defs is None else tool_defs)
+def build_server(
+    tool_defs: Sequence[ToolDef] | None = None, *, modules: Iterable[str] | None = None
+) -> Server[Any]:
+    """Build the low-level MCP server over ``tool_defs``.
+
+    Without ``tool_defs`` the tools come from ``collect_tools(modules)``: every registered
+    tool, or only those of the named modules.
+    """
+    defs = list(collect_tools(modules) if tool_defs is None else tool_defs)
     by_name = {t.name: t for t in defs}
     listing = [
         types.Tool(
