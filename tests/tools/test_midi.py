@@ -746,3 +746,12 @@ async def test_edit_smf_keeps_tempo_and_meter(call_tool, fx, tmp_path) -> None:
     project = libsonare.Project()
     project.import_smf(out.read_bytes())
     assert [round(s["bpm"], 3) for s in project.tempo_segments()] == [120.0, 90.0]
+
+
+async def test_write_names_the_output_after_the_whole_project_stem(fx, tmp_path, call_tool) -> None:
+    source = tmp_path / "my.song.sonare.json"
+    source.write_bytes(fx.project_song.read_bytes())
+    data, result = await call_tool("midi_write", {"source": str(source), "dry_run": True})
+    assert result.is_error is False, data
+    name = Path(data["files"][0]["path"]).name
+    assert name.startswith("my.song") and ".sonare" not in name, name

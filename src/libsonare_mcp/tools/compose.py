@@ -28,9 +28,9 @@ from ..core.leadsheet import Component, Leadsheet, derive_leadsheet
 from ..core.pitch import PITCH_CLASS_NAMES
 from ..core.project import (
     DEFAULT_TEMPO_BPM,
-    PROJECT_SUFFIX,
     default_tempo,
     load,
+    project_stem,
     reference_kind,
     seconds_to_ppq_fn,
 )
@@ -703,10 +703,7 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
     context = _derive(args)
     piece = _setup(args, context)
     if context:
-        name = context.sheet.path.name
-        piece.stem = (
-            name.removesuffix(PROJECT_SUFFIX) if name.endswith(PROJECT_SUFFIX) else Path(name).stem
-        )
+        piece.stem = project_stem(context.sheet.path)
     ts, bpm = piece.meter, piece.bpm
     gen = _gen_ctx(args, bpm)
     report(0.1, "preparing")

@@ -754,7 +754,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
 
 
 async def _analyze(args: AnalyzeArgs, ctx: ToolContext) -> ToolResult:
-    ctx.stem = Path(args.source).stem if isinstance(args.source, str) else "theory"
+    ctx.stem = project.project_stem(Path(args.source)) if isinstance(args.source, str) else "theory"
     data = await jobs.run_blocking(_analyze_sync, args, ctx, ctx=ctx)
     return ToolResult(data, paged=("chords", "roman", "reduction"))
 
@@ -1011,7 +1011,7 @@ _CHECKS: dict[str, Callable[[str, Any, bool], dict[str, Any]]] = {
 
 async def _check(args: CheckArgs, ctx: ToolContext) -> ToolResult:
     source = getattr(args.check, "source", None)
-    ctx.stem = Path(source).stem if isinstance(source, str) else "theory"
+    ctx.stem = project.project_stem(Path(source)) if isinstance(source, str) else "theory"
     run = _CHECKS[args.check.kind]
     data = await jobs.run_blocking(run, ctx.tool, args.check, args.detail == "full", ctx=ctx)
     return ToolResult({**data, "check": args.check.kind})

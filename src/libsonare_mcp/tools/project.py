@@ -162,7 +162,7 @@ def _read_blocking(args: ReadArgs) -> dict[str, Any]:
 
 
 async def _read(args: ReadArgs, ctx: ToolContext) -> ToolResult:
-    ctx.stem = Path(args.path).name.removesuffix(project.PROJECT_SUFFIX) or "project"
+    ctx.stem = project_stem(Path(args.path))
     paged = (args.paged_list,) if args.paged_list is not None else ()
     return ToolResult(await jobs.run_blocking(_read_blocking, args, ctx=ctx), paged=paged)
 

@@ -43,6 +43,7 @@ from ..core.project import (
     default_tempo,
     load,
     ppq_to_seconds_fn,
+    project_stem,
     reference_kind,
 )
 from ..core.response import page
@@ -265,7 +266,7 @@ def _write_blocking(args: MidiWriteInput) -> tuple[bytes, str, list[dict[str, An
 async def _write(args: MidiWriteInput, ctx: ToolContext) -> ToolResult:
     _validate_maps(args)
     data, described, rows = await jobs.run_blocking(_write_blocking, args, ctx=ctx)
-    stem = "inline" if isinstance(args.source, list) else Path(args.source).name.split(".")[0]
+    stem = "inline" if isinstance(args.source, list) else project_stem(Path(args.source))
     ctx.stem = stem
     target = write_target(ctx.tool, args, stem, "write")
     if not args.dry_run:
