@@ -50,7 +50,7 @@ python -m venv .venv && .venv/bin/pip install .
 
 ## ソースからビルド
 
-開発には [rye](https://rye.astral.sh/) を使います。`rye sync` で、サーバと PyPI の libsonare、libcantus が入ります。
+開発には [uv](https://docs.astral.sh/uv/) を使います。`uv sync` で、サーバと PyPI の libsonare、libcantus が入ります。
 
 ```sh
 make format         # ruff format と安全な lint 修正

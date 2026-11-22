@@ -50,7 +50,7 @@ Written files land in `./sonare-out/` under the client's working directory, or i
 
 ## Build from source
 
-Development uses [rye](https://rye.astral.sh/); `rye sync` installs the server with libsonare and libcantus from PyPI.
+Development uses [uv](https://docs.astral.sh/uv/); `uv sync` installs the server with libsonare and libcantus from PyPI.
 
 ```sh
 make format         # ruff format and safe lint fixes

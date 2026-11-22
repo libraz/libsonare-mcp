@@ -31,16 +31,16 @@ The rest of this document has two parts. [Checklist](#checklist) describes what 
 
 ## Development setup
 
-Python 3.11 or later (`.python-version` pins the development interpreter) and [rye](https://rye.astral.sh/). Use rye; the Makefile runs every tool through it.
+Python 3.11 or later (`.python-version` pins the development interpreter) and [uv](https://docs.astral.sh/uv/). Use uv; the Makefile runs every tool through it.
 
 ```sh
-rye sync              # the server, libsonare and libcantus from PyPI, and the dev tools
+uv sync               # the server, libsonare and libcantus from PyPI, and the dev tools
 make format           # ruff format and safe lint fixes
 make lint             # ruff check and pyright
 make test             # pytest
 make docs             # regenerate the tool reference
 make ci               # format-check, lint, test and docs-check
-rye run pytest tests/tools/test_analysis.py   # one file
+uv run pytest tests/tools/test_analysis.py    # one file
 ```
 
 ## What CI requires

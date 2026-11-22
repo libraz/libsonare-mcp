@@ -30,7 +30,7 @@ python -m venv .venv
 
 サーバは stdio の MCP で話すので、起動するのはクライアントで、常駐させておくものはありません。起動コマンドは `.venv/bin/python` の絶対パスと `-m libsonare_mcp` で、次の登録がそのとおりに書き込みます。チェックアウトせずに同じサーバを起動するには `uvx --from git+https://github.com/libraz/libsonare-mcp libsonare-mcp` があり、クライアントのエントリには、`uvx` をこの引数で実行する形で書きます。
 
-サーバ自体を開発するときは、チェックアウトで `rye sync` を実行します。libsonare と libcantus は PyPI から入ります。
+サーバ自体を開発するときは、チェックアウトで `uv sync` を実行します。libsonare と libcantus は PyPI から入ります。
 
 ## クライアントへの登録
 
