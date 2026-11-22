@@ -623,3 +623,20 @@ async def test_every_band_balance_reads_the_same(fx) -> None:
     for name, balance in seen.items():
         assert balance == pytest.approx(reference, abs=1e-9), name
         assert all(balance[k] is not None for k in keys), name
+
+
+async def test_master_dry_run_explains_the_suggestion_it_shows(fx, call_tool, monkeypatch) -> None:
+    calls: list[Any] = []
+    real = master_tools._assistant
+
+    def counted(planes: Any, sr: int, params: dict[str, Any]) -> Any:
+        calls.append(real(planes, sr, params))
+        return calls[-1]
+
+    monkeypatch.setattr(master_tools, "_assistant", counted)
+    data, result = await call_tool(
+        "audio_master", {"path": str(fx.song_am), "target_lufs": -10, "dry_run": True}
+    )
+    ok(result)
+    assert len(calls) == 1
+    assert data["reasons"] == list(calls[0].explanation)

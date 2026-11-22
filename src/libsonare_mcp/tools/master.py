@@ -204,9 +204,13 @@ def _document_overrides(document: Mapping[str, Any]) -> dict[str, Any]:
 
 def _resolve_master(
     args: MasterArgs, planes: list[np.ndarray], sr: int, warnings: list[str]
-) -> tuple[str, dict[str, Any], dict[str, Any]]:
-    """Base preset, overrides and the effective chain config of one mastering run."""
+) -> tuple[str, dict[str, Any], dict[str, Any], Any]:
+    """Base preset, overrides, effective chain config and assistant suggestion of one run.
+
+    The suggestion is ``None`` when a preset is named.
+    """
     target, ceiling = args.target_lufs, args.ceiling_dbtp
+    suggestion = None
     named = _document_overrides(args.overrides) if args.overrides is not None else {}
     if args.preset is None:
         params: dict[str, Any] = {}
@@ -216,7 +220,8 @@ def _resolve_master(
             params["targetLufs"] = target
         if ceiling is not None:
             params["ceilingDbtp"] = ceiling
-        overrides = dict(_assistant(planes, sr, params).chain_config)
+        suggestion = _assistant(planes, sr, params)
+        overrides = dict(suggestion.chain_config)
         base = ASSISTANT_BASE_PRESET
         effective = dict(overrides)
     else:
@@ -240,7 +245,7 @@ def _resolve_master(
         overrides["loudness.ceilingDbtp"] = float(ceiling)
         overrides["maximizer.truePeakLimiter.ceilingDbtp"] = float(ceiling)
     effective.update(overrides)
-    return base, overrides, effective
+    return base, overrides, effective, suggestion
 
 
 async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
@@ -303,16 +308,14 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
                 ]
         resolved = args.model_copy(update={"target_lufs": args_target})
         progress(0.05, "suggest")
-        base, overrides, effective = _resolve_master(resolved, planes, sr, warnings)
+        base, overrides, effective, suggestion = _resolve_master(resolved, planes, sr, warnings)
         out["base_preset"] = base
         out["chain"] = _enabled_stages(effective)
         target = effective.get("loudness.targetLufs") if effective.get("loudness.enabled") else None
         out["target_lufs"] = processing.r(target)
         out["ceiling_dbtp"] = processing.r(effective.get("loudness.ceilingDbtp"))
         if args.dry_run:
-            if args.preset is None:
-                params = {"targetPlatform": args.platform} if args.platform else {}
-                suggestion = _assistant(planes, sr, params)
+            if suggestion is not None:
                 out["reasons"] = list(suggestion.explanation)
                 out["profile"] = _profile_json(suggestion.profile)
             out["streaming_preview"] = _preview(planes, sr)
