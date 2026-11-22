@@ -30,7 +30,7 @@ labels: bug
 - libsonare-mcp version:
 - libsonare and libcantus versions: <!-- music_capabilities reports both -->
 - MCP client: <!-- e.g. Claude Code, Claude Desktop, Codex -->
-- OS:
+- OS and its display language:
 
 <!--
 The maintainer tests on macOS. For a problem that depends on Linux, describe what you see there.

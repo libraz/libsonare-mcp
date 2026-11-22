@@ -1,6 +1,6 @@
 # Contributing to libsonare-mcp
 
-Contributions are welcome, including small and unfinished ones. A maintainer reviews every pull request, finishes what is missing, and merges it, so you do not need to get everything in this document right, or even read all of it.
+Contributions are welcome, including small and unfinished ones: a rough patch, a test case that fails, or just an issue describing what went wrong. A maintainer reviews every pull request, finishes what is missing, and merges it, so you do not need to get everything in this document right, or even read all of it.
 
 ## What a pull request needs
 
@@ -49,17 +49,16 @@ There is no hosted CI workflow yet. `make ci` is the gate, and the maintainer ru
 
 ## Checklist
 
-This is what a change looks like by the time it is merged. The maintainer checks it and fills in what is missing, so you are not expected to know all of it.
+This is what a change looks like by the time it is merged. The maintainer checks it and fills in what is missing, so none of it is needed for a first pull request.
 
 - Keep `tools/*` modules importing `core/*` only, never each other.
-- Derive every tool input model from `core.schema.StrictModel` and give every parameter a `description`.
+- Derive tool input models from `core.schema.StrictModel` and give every parameter a `description`.
 - Raise `core.errors.ToolError` for a tool failure, worded as "<tool>: <what is wrong>. <how to fix>".
-- Add a new tool to `server.TOOL_ORDER` and run `make docs`.
-- Map every public libsonare name the change starts or stops using in `tests/libsonare_coverage.json`.
-- Generate test inputs in `tests/fixtures.py`; do not commit audio files.
-- Where a change fixes a defect, include a test that fails without the fix.
-- Update `docs/en/` and `docs/ja/` together when a guide page changes. English text in the Japanese tree is fine; the maintainer translates it.
-- Write comments in English and give public functions a docstring.
+- List a new tool in `server.TOOL_ORDER` and regenerate the reference with `make docs`.
+- Map a public libsonare name the change starts or stops using in `tests/libsonare_coverage.json`.
+- Generate test inputs in `tests/fixtures.py` rather than committing audio files.
+- Add a test that fails without the fix when a change fixes a defect.
+- Change a guide page in `docs/en/` and `docs/ja/` together. English text in the Japanese tree is fine; the maintainer translates it.
 
 ### Commit messages
 
@@ -77,7 +76,7 @@ Nothing in this section asks anything of you; read it when a checklist item or a
 
 ## Reporting issues
 
-Search the existing issues first, then include the tool call (tool name and arguments), what happened, what you expected, the libsonare-mcp, libsonare and libcantus versions (`music_capabilities` reports them), the MCP client, and your OS. For a problem with a particular file, the file matters more than anything else in the report.
+Search the existing issues first, then include the tool call (tool name and arguments), what happened, what you expected, the libsonare-mcp, libsonare and libcantus versions (`music_capabilities` reports them), the MCP client, and your OS and its display language. For a problem with a particular file, the file matters more than anything else in the report.
 
 Security vulnerabilities go through the process in [SECURITY.md](SECURITY.md), not the public issue tracker.
 
