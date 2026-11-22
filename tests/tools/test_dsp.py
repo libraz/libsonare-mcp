@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import typing
 from pathlib import Path
 from typing import Any
 
@@ -216,6 +217,42 @@ async def test_repair_stages_report_repairs(fx, call_tool) -> None:
     assert report["stage"] == "declick"
     assert report["reports"][0]["repaired_runs"] >= 1
     assert Path(data["files"][0]["path"]).exists()
+
+
+def test_every_repair_stage_names_its_work_field() -> None:
+    assert set(repair_tools.REPAIR_STAGE_WORK) == set(typing.get_args(repair_tools.RepairStageName))
+
+
+async def test_repair_stage_that_changes_nothing_says_so(fx, call_tool) -> None:
+    """damaged.wav is flat-topped at 0.5, below declip's default threshold."""
+    data, result = await call_tool(
+        "audio_repair", {"path": str(fx.damaged), "stages": [{"stage": "declip"}]}
+    )
+    ok(result)
+    (warning,) = [w for w in data["warnings"] if w.startswith("stage 'declip'")]
+    assert "left the audio unchanged" in warning
+    assert "at -6.0 dBFS" in warning and "clipThresholdDb: -6.1" in warning
+    with_noise, _ = await call_tool(
+        "audio_repair", {"path": str(fx.damaged), "stages": [{"stage": "declick"}]}
+    )
+    assert not [w for w in with_noise.get("warnings", []) if "left the audio unchanged" in w]
+
+
+@pytest.mark.needs_core
+async def test_declip_stays_bounded_on_heavy_clipping(call_tool, tmp_path) -> None:
+    """A sine clipped on more than half its samples is rebuilt near its true peak."""
+    sr = 48000
+    t = np.arange(sr * 2) / sr
+    clipped = np.clip(1.6 * np.sin(2 * np.pi * 220 * t), -1.0, 1.0).astype(np.float32)
+    path = tmp_path / "heavy.wav"
+    sf.write(path, clipped, sr, subtype="FLOAT")
+    data, result = await call_tool(
+        "audio_repair",
+        {"path": str(path), "stages": [{"stage": "declip"}], "bit_depth": "float32"},
+    )
+    ok(result)
+    out, _ = read(data["files"][0]["path"])
+    assert float(np.max(np.abs(out))) < 2.0
 
 
 async def test_repair_auto_applies_recommended_stages(fx, call_tool) -> None:

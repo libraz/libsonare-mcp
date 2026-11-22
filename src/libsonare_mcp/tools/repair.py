@@ -10,6 +10,7 @@ pairs so that no data name is a response key.
 from __future__ import annotations
 
 import dataclasses
+import math
 import re
 from collections.abc import Sequence
 from typing import Any, Literal, cast
@@ -43,6 +44,15 @@ REPAIR_PROCESSORS: dict[str, str] = {
     "dehum": "repair.dehum",
     "denoise": "repair.denoiseClassical",
     "dereverb": "repair.dereverbClassical",
+}
+# The report field that measures what a stage changed; zero on every channel means nothing.
+REPAIR_STAGE_WORK: dict[str, str] = {
+    "declip": "repaired_samples",
+    "declick": "repaired_samples",
+    "decrackle": "replaced_samples",
+    "dehum": "notched_harmonics",
+    "denoise": "mean_reduction_db",
+    "dereverb": "mean_reduction_db",
 }
 RepairPreset = Literal["vinyl", "tapeHiss", "fieldRecording", "voiceMemo", "shellac78"]
 
@@ -218,6 +228,31 @@ def _room_dereverb(
     return out, room
 
 
+def _idle_stage_warnings(reports: Sequence[Any], warnings: list[str]) -> None:
+    """Name every stage that changed nothing, and why declip passed over flat runs."""
+    for entry in reports:
+        if any(getattr(rep, REPAIR_STAGE_WORK[entry.stage]) for rep in entry.reports):
+            continue
+        text = f"stage '{entry.stage}' left the audio unchanged"
+        flat = [
+            rep.detected
+            for rep in entry.reports
+            if entry.stage == "declip" and rep.detected.flat_run_count and rep.detected.flat_level
+        ]
+        if flat:
+            level_db = audio_io.amplitude_db(max(d.flat_level for d in flat))
+            assert level_db is not None
+            below = math.floor(level_db * 10 - 0.5) / 10
+            text += (
+                f"; it found {sum(d.flat_run_count for d in flat)} flat runs at "
+                f"{level_db:.1f} dBFS, below its clip threshold. Pass params "
+                f"{{clipThresholdDb: {below}}} to treat them as clipping"
+            )
+        else:
+            text += ": it found nothing to repair"
+        warnings.append(text + ".")
+
+
 def _stage_json(stage: Any, detail: str) -> dict[str, Any]:
     """A stage record for a response: its settings only at detail 'full'."""
     out: dict[str, Any] = {"stage": stage.stage}
@@ -297,6 +332,7 @@ async def _repair(args: RepairArgs, ctx: ToolContext) -> ToolResult:
                 }
                 for r in applied.reports
             ]
+            _idle_stage_warnings(applied.reports, warnings)
         else:
             data = np.asarray(buffer.channels, dtype=np.float32)
             warnings.append("the analysis recommended no repair; the output equals the input")
