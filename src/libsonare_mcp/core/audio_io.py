@@ -209,6 +209,16 @@ def db_to_gain(db: float) -> float:
     return float(libsonare.db_to_amplitude([db])[0])
 
 
+def amplitude_db(amplitude: float) -> float | None:
+    """An amplitude (or amplitude ratio) in dB; ``None`` when it is 0, the wire form of -inf."""
+    return 20.0 * math.log10(amplitude) if amplitude > 0 else None
+
+
+def power_db(power: float) -> float | None:
+    """A power (or power ratio) in dB; ``None`` when it is 0, the wire form of -inf."""
+    return 10.0 * math.log10(power) if power > 0 else None
+
+
 def stem(buffer: AudioBuffer, fallback: str) -> str:
     """The input file's stem, or ``fallback``'s when the buffer has no file."""
     return buffer.info.path.stem if buffer.info.path is not None else Path(fallback).stem

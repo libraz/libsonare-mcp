@@ -194,10 +194,6 @@ RESOLUTION_HELP = (
 )
 
 
-def db(power: float) -> float | None:
-    return num(10.0 * math.log10(power), 2) if power > 0 else None
-
-
 def series_grid(times: np.ndarray, resolution: str) -> np.ndarray:
     """Indices into ``times`` closest to a regular grid at the resolution's rate."""
     step = 1.0 / POINTS_PER_SECOND[resolution]

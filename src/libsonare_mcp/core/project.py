@@ -763,10 +763,6 @@ def suggest_mix(
 # --- reading -----------------------------------------------------------------------------
 
 
-def _gain_db(gain: float) -> float | None:
-    return 20.0 * math.log10(gain) if gain > 0 else None
-
-
 def _program(
     read_events: Callable[[int], Sequence[libsonare.ProjectMidiEvent]], clip_ids: Sequence[int]
 ) -> int | None:
@@ -809,7 +805,7 @@ def summary(project: libsonare.Project) -> dict[str, Any]:
             "id": track.id,
             "kind": track.kind,
             "name": track.name,
-            "gain_db": _gain_db(track.gain),
+            "gain_db": audio_io.amplitude_db(track.gain),
             "pan": track.pan,
             "mute": track.mute,
             "solo": track.solo,
@@ -837,7 +833,7 @@ def summary(project: libsonare.Project) -> dict[str, Any]:
             "start_ppq": clip.start_ppq,
             "length_ppq": clip.length_ppq,
             "source_offset_ppq": clip.source_offset_ppq,
-            "gain_db": _gain_db(clip.gain),
+            "gain_db": audio_io.amplitude_db(clip.gain),
             "loop_mode": clip.loop_mode,
             "loop_length_ppq": clip.loop_length_ppq,
         }

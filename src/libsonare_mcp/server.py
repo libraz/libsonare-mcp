@@ -122,7 +122,9 @@ music_catalog before audio_process, audio_master or audio_repair.
 
 Units are in the argument name: _sec for audio time (start_sec, end_sec; numbers only), \
 _ppq for musical positions in quarter notes (start_ppq, length_ppq), _db, _hz, _bpm and so \
-on. Times outside a file are rejected or cut to its length with a warning.
+on. Times outside a file are rejected or cut to its length with a warning. A dB level of \
+something with no measurable energy (digital silence, an empty band, a fold that cancels \
+out) is null.
 
 Files: new outputs go to $SONARE_MCP_OUTPUT_DIR, else ./sonare-out/, else \
 ~/Music/libsonare-mcp/, and existing files are replaced only with overwrite: true. \

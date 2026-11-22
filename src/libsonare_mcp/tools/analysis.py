@@ -13,7 +13,6 @@ two beats yields ``null`` instead.
 from __future__ import annotations
 
 import bisect
-import math
 from collections.abc import Sequence
 from typing import Any, Literal, cast
 
@@ -523,7 +522,7 @@ def _analyze_blocking(
             if full:
                 row.update(
                     end_sec=num(h.offset_sample / sr + offset),
-                    peak_db=num(20.0 * math.log10(max(h.peak_amplitude, 1e-9)), 1),
+                    peak_db=num(audio_io.amplitude_db(h.peak_amplitude), 1),
                     percussive_ratio=num(h.percussive_ratio),
                 )
             rows.append(row)

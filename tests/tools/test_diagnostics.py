@@ -120,7 +120,8 @@ async def test_diagnose_flags_out_of_phase_stereo(tmp_path, call_tool) -> None:
     phase = _issue(data, "phase")
     assert phase["flagged"] is True
     assert phase["metrics"]["stereo_correlation"] == pytest.approx(-1.0, abs=0.01)
-    assert phase["metrics"]["mono_fold_loss_db"] < -30
+    # The mono fold cancels to nothing, so it has no level.
+    assert phase["metrics"]["mono_fold_loss_db"] is None
 
 
 async def test_diagnose_full_adds_per_channel_detectors(fx, call_tool) -> None:

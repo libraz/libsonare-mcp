@@ -52,7 +52,7 @@ Tool families: music_* (capabilities and name catalogs), audio_* (measure and ch
 
 Every song is passed by path: an audio file, a .mid/.midi file, or a project file whose name ends in .sonare.json. Start with audio_info or audio_analyze for audio, midi_read for MIDI and project_read for a project. Look up processor, preset and parameter names with music_catalog before audio_process, audio_master or audio_repair.
 
-Units are in the argument name: _sec for audio time (start_sec, end_sec; numbers only), _ppq for musical positions in quarter notes (start_ppq, length_ppq), _db, _hz, _bpm and so on. Times outside a file are rejected or cut to its length with a warning.
+Units are in the argument name: _sec for audio time (start_sec, end_sec; numbers only), _ppq for musical positions in quarter notes (start_ppq, length_ppq), _db, _hz, _bpm and so on. Times outside a file are rejected or cut to its length with a warning. A dB level of something with no measurable energy (digital silence, an empty band, a fold that cancels out) is null.
 
 Files: new outputs go to $SONARE_MCP_OUTPUT_DIR, else ./sonare-out/, else ~/Music/libsonare-mcp/, and existing files are replaced only with overwrite: true. project_edit (and midi_edit on a project) update the project file in place and keep no undo history: use dry_run: true to preview, or output to write a new project and keep the old one. To process one MIDI part as audio: project_render it with that track soloed, audio_process the result, add it back with project_edit addAudioClip, and mute the MIDI track.
 

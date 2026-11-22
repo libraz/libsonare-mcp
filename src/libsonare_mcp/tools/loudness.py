@@ -7,7 +7,6 @@ loudness, per-channel peaks).
 from __future__ import annotations
 
 import glob
-import math
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal, cast, get_args
@@ -45,9 +44,9 @@ NAMING_ALLOW: dict[str, str] = {
 }
 
 
-def _mean_power_db(levels_db: Sequence[float]) -> float:
+def _mean_power_db(levels_db: Sequence[float]) -> float | None:
     """Combine per-channel dB levels into one level by averaging power."""
-    return 10.0 * math.log10(float(np.mean(libsonare.db_to_power(list(levels_db)))))
+    return audio_io.power_db(float(np.mean(libsonare.db_to_power(list(levels_db)))))
 
 
 def _channel_audio(buffer: audio_io.AudioBuffer) -> list[libsonare.Audio]:

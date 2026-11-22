@@ -7,10 +7,11 @@ a momentary or short-term level uses these windows, and every band balance comes
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
 import numpy as np
+
+from . import audio_io
 
 MOMENTARY_WINDOW_SEC = 0.4
 SHORT_TERM_WINDOW_SEC = 3.0
@@ -38,7 +39,9 @@ BAND_EDGE_KEYS = ("low_band_max_hz", "high_band_min_hz")
 
 
 def _share_db(part: float, total: float) -> float | None:
-    return round(10.0 * math.log10(part / total), 2) if total > 0 and part > 0 else None
+    # A zero total means every band is empty too: no energy, not an undefined ratio.
+    share = audio_io.power_db(part / total) if total > 0 else None
+    return None if share is None else round(share, 2)
 
 
 def band_balance(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:

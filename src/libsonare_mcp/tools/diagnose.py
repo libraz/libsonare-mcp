@@ -18,7 +18,7 @@ import numpy as np
 from pydantic import Field
 
 from ..core import audio_io, jobs, metering
-from ..core.response import db, num
+from ..core.response import num
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -77,19 +77,21 @@ def bandwidth_limit(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
     freqs, power = metering.average_spectrum(mono, sample_rate, BANDWIDTH_FFT)
     nyquist = sample_rate / 2.0
     out: dict[str, Any] = {"nyquist_hz": nyquist, "drop_db": BANDWIDTH_DROP_DB}
-    level = 10.0 * np.log10(np.maximum(power, 1e-30))
+    # An odd-window median commutes with the dB scale, so the power is smoothed directly.
     pad = BANDWIDTH_SMOOTH_BINS // 2
     smooth = np.median(
         np.lib.stride_tricks.sliding_window_view(
-            np.pad(level, pad, mode="edge"), BANDWIDTH_SMOOTH_BINS
+            np.pad(power, pad, mode="edge"), BANDWIDTH_SMOOTH_BINS
         ),
         axis=1,
     )
     usable = freqs >= BANDWIDTH_MIN_HZ
-    peak = float(smooth[usable].max())
-    if peak < -200.0:
+    peak_power = float(smooth[usable].max())
+    peak = audio_io.power_db(peak_power)
+    if peak is None:
         return {**out, "limit_hz": None, "limited": False, "peak_db": None}
-    above = np.nonzero(usable & (smooth >= peak - BANDWIDTH_DROP_DB))[0]
+    floor = peak_power * libsonare.db_to_power([-BANDWIDTH_DROP_DB])[0]
+    above = np.nonzero(usable & (smooth >= floor))[0]
     limit = float(freqs[above[-1]])
     return {
         **out,
@@ -238,14 +240,17 @@ def _phase(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     p_right = float(np.mean(right.astype(np.float64) ** 2))
     p_mid = float(np.mean(((left.astype(np.float64) + right) / 2.0) ** 2))
     mean_power = (p_left + p_right) / 2.0
-    fold = 10.0 * math.log10(max(p_mid, 1e-30) / mean_power) if mean_power > 0 else None
-    ms = 20.0 * math.log10(width) if math.isfinite(width) and width > 0 else None
+    # A silent pair has no fold ratio; pure side (infinite width) has no side-to-mid ratio.
+    fold = audio_io.power_db(p_mid / mean_power) if mean_power > 0 else None
+    ms = audio_io.amplitude_db(width) if math.isfinite(width) else None
     return {
         "applicable": True,
         "stereo_correlation": num(corr),
         "side_to_mid_db": num(ms, 2),
         "mono_fold_loss_db": num(fold, 2),
-        "flagged": bool(corr < 0 or (fold is not None and fold < MONO_FOLD_LOSS_FLAG_DB)),
+        "flagged": bool(
+            corr < 0 or (mean_power > 0 and (fold is None or fold < MONO_FOLD_LOSS_FLAG_DB))
+        ),
     }
 
 
@@ -298,14 +303,14 @@ def _mono_compat(buffer: audio_io.AudioBuffer, warnings: list[str]) -> dict[str,
         "likely_mono_compatible": bool(cast(Any, whole).likely_mono_compatible),
         "stereo_correlation": num(cast(Any, whole).correlation),
         "side_to_mid_ratio": num(cast(Any, whole).width),
-        "mono_peak_db": db(cast(Any, whole).mono_peak ** 2),
-        "side_rms_db": db(cast(Any, whole).side_rms ** 2),
+        "mono_peak_db": num(audio_io.amplitude_db(cast(Any, whole).mono_peak), 2),
+        "side_rms_db": num(audio_io.amplitude_db(cast(Any, whole).side_rms), 2),
         "bands": [
             {
                 "low_hz": num(b.low_hz, 1),
                 "high_hz": num(b.high_hz, 1),
                 "stereo_correlation": num(b.correlation),
-                "side_rms_db": db(b.side_rms**2),
+                "side_rms_db": num(audio_io.amplitude_db(b.side_rms), 2),
             }
             for b in cast(Any, bands).bands
         ],
