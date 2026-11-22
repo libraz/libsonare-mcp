@@ -1,7 +1,10 @@
 RYE ?= rye
 PY_PATHS := src tests scripts
+## Narrow `lint` to these paths (ruff and pyright both); empty means the whole tree.
+LINT_PATHS ?=
+PYTEST_ARGS ?=
 
-.PHONY: format format-check lint test docs docs-check
+.PHONY: format format-check lint test docs docs-check ci
 
 ## Rewrite every Python file into canonical form and apply safe lint fixes.
 format:
@@ -14,11 +17,11 @@ format-check:
 
 ## Static analysis: ruff lint rules and pyright type checking.
 lint:
-	$(RYE) run ruff check $(PY_PATHS)
-	$(RYE) run pyright
+	$(RYE) run ruff check $(or $(LINT_PATHS),$(PY_PATHS))
+	$(RYE) run pyright $(LINT_PATHS)
 
 test:
-	$(RYE) run pytest
+	$(RYE) run pytest $(PYTEST_ARGS)
 
 ## Regenerate the tool reference pages from the tool definitions.
 docs:
@@ -27,3 +30,6 @@ docs:
 ## Fail when the generated tool reference is out of date.
 docs-check:
 	$(RYE) run python scripts/gen_tool_docs.py --check
+
+## Everything CI runs: formatting, lint, tests and the generated reference check.
+ci: format-check lint test docs-check

@@ -9,6 +9,8 @@
 #   generate-hashes: false
 #   universal: false
 
+-e ../libsonare/bindings/python
+    # via libsonare-mcp
 -e file:.
 annotated-types==0.8.0
     # via pydantic
@@ -43,8 +45,6 @@ jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
     # via jsonschema
 ../libcantus/bindings/python
-    # via libsonare-mcp
-libsonare==1.10.0
     # via libsonare-mcp
 mcp==2.3.0
     # via libsonare-mcp
