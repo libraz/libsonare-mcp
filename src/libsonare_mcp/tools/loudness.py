@@ -264,7 +264,9 @@ class LoudnessArgs(DetailArgs):
         min_length=1,
         description=(
             "Streaming/broadcast targets to preview: spotify, appleMusic, youtube, "
-            "amazonMusic, tidal, deezer, broadcastR128, podcast. Omit for all eight."
+            "amazonMusic, tidal, deezer, broadcastR128, podcast. Omit for all eight. Each "
+            "row carries the service's target_lufs and ceiling_dbtp, which audio_master takes "
+            "as is; its 'platform' names delivery classes (streaming, broadcast, ...) instead."
         ),
     )
     resolution: Resolution = Field(default="none", description=RESOLUTION_HELP)

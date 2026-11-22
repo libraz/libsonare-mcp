@@ -103,7 +103,9 @@ class MasterArgs(AudioWriteArgs, DetailArgs):
         description=(
             "Delivery target whose loudness and ceiling to use (music_catalog kind "
             "'masteringPlatforms'): streaming, youtube, broadcast, podcast, audiobook, "
-            "cinema, club, cd. Explicit target_lufs / ceiling_dbtp win."
+            "cinema, club, cd. Explicit target_lufs / ceiling_dbtp win. These are delivery "
+            "classes, not services: to master for one service, pass the target_lufs and "
+            "ceiling_dbtp audio_loudness previews for it (spotify, appleMusic, ...)."
         ),
     )
     reference: str | None = Field(

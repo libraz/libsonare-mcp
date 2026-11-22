@@ -14,7 +14,7 @@ Measures loudness the way delivery standards do: integrated, momentary and short
 | --- | --- | --- | --- |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `path` | string | required | Audio file to measure (mono or stereo). |
-| `platforms` | array of one of `"spotify"`, `"appleMusic"`, `"youtube"`, `"amazonMusic"`, `"tidal"`, `"deezer"`, `"broadcastR128"`, `"podcast"` (≥ 1 items) | optional | Streaming/broadcast targets to preview: spotify, appleMusic, youtube, amazonMusic, tidal, deezer, broadcastR128, podcast. Omit for all eight. |
+| `platforms` | array of one of `"spotify"`, `"appleMusic"`, `"youtube"`, `"amazonMusic"`, `"tidal"`, `"deezer"`, `"broadcastR128"`, `"podcast"` (≥ 1 items) | optional | Streaming/broadcast targets to preview: spotify, appleMusic, youtube, amazonMusic, tidal, deezer, broadcastR128, podcast. Omit for all eight. Each row carries the service's target_lufs and ceiling_dbtp, which audio_master takes as is; its 'platform' names delivery classes (streaming, broadcast, ...) instead. |
 | `resolution` | one of `"none"`, `"coarse"`, `"medium"`, `"fine"` | `"none"` | Time-series density: none returns summary statistics only; coarse 0.5, medium 1 and fine 4 points per second return a list of points with time_sec and the measured value. |
 | `range` | [TimeRange](#timerange) | optional | Analyze only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
 
