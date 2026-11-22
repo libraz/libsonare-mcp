@@ -15,7 +15,7 @@ Synthesizes audio from scratch: a sine tone, a frequency sweep (chirp), white or
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `format` | one of `"wav"`, `"flac"`, `"ogg"`, `"opus"`, `"mp3"`, `"aiff"`, `"m4a"` | optional | Output format: wav, flac, ogg (Vorbis), opus, mp3, aiff, or m4a (AAC, needs ffmpeg). Default: the explicit output's extension, else the input's format, else wav. |
 | `bit_depth` | one of `16`, `24`, `"float32"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or 'float32' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
-| `quality` | number (≥ 0.0, ≤ 1.0) | optional | Lossy encoder setting for ogg/opus/mp3, 0..1 (soundfile compression_level: 0 = best quality, 1 = smallest file). Default 0.3. Excludes bit_depth. |
+| `quality` | number (≥ 0.0, ≤ 1.0) | optional | Lossy encoder setting for ogg/opus/mp3, 0..1 (soundfile compression_level, variable bit rate): 0 = best quality, 1 = smallest file. On 48 kHz stereo music, mp3 0 / 0.3 / 1 is about 192 / 120 / 55 kbit/s (no 320 kbit/s setting), ogg about 330 / 150 / 45 and opus about 510 / 360 / 13. Default 0.3. Excludes bit_depth. |
 | `sample_rate` | integer (≥ 8000, ≤ 384000) | `48000` | Sample rate in Hz of the generated audio and the file (default 48000). For fromFeatures: the rate the features were computed at. |
 | `overwrite` | boolean | `false` | Replace an existing output file. Without it an existing file is an error. |
 | `dry_run` | boolean | `false` | Report the resolved output plan and paths without processing or writing. |

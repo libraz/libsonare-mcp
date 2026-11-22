@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -322,6 +324,31 @@ def test_write_args_accept_edges_and_describe_every_field() -> None:
 # --- writing --------------------------------------------------------------------------------
 
 
+LONG_OGG = """
+import sys
+import numpy as np
+import soundfile as sf
+from pathlib import Path
+from libsonare_mcp.core import audio_io
+sr = 48000
+rng = np.random.default_rng(0)
+data = (0.3 * rng.standard_normal((2, sr * 100))).astype(np.float32)
+plan = audio_io.WritePlan("ogg", sr, 2, None, 0.3, {})
+audio_io.encode("audio_edit", Path(sys.argv[1]), data, plan)
+print(sf.info(sys.argv[1]).frames)
+"""
+
+
+def test_long_ogg_is_written_without_crashing_the_process(tmp_path: Path) -> None:
+    """One write of 100 s of stereo kills libsndfile 1.2.2's Vorbis encoder outright."""
+    target = tmp_path / "long.ogg"
+    run = subprocess.run(
+        [sys.executable, "-c", LONG_OGG, str(target)], capture_output=True, text=True, timeout=300
+    )
+    assert run.returncode == 0, run.stderr[-2000:]
+    assert int(run.stdout.split()[-1]) == 48000 * 100
+
+
 def _source(tmp_path: Path, name: str = "in.wav", **kwargs: Any) -> audio_io.AudioBuffer:
     kwargs = kwargs or {"subtype": "PCM_24"}
     return audio_io.load_audio("t", str(write(tmp_path / name, stereo(), **kwargs)))
@@ -339,6 +366,7 @@ def _source(tmp_path: Path, name: str = "in.wav", **kwargs: Any) -> audio_io.Aud
         ("ogg", {"quality": 0.3}, "VORBIS", SR, None),
         ("opus", {}, "OPUS", 48000, None),
         ("mp3", {"quality": 0.8}, "MPEG_LAYER_III", SR, None),
+        ("mp3", {"quality": 1.0}, "MPEG_LAYER_III", SR, None),
     ],
 )
 def test_round_trip_per_format(

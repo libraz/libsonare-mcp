@@ -62,6 +62,11 @@ _M4A_BITRATE = "192k"
 # A written file shorter than this share of the frames, less the slack, counts as truncated.
 _TRUNCATION_FLOOR = 0.9
 _TRUNCATION_SLACK_FRAMES = 4096
+# Frames per soundfile write: libsndfile 1.2.2's Vorbis encoder crashes the process on one
+# write of about 4M frames (90 s at 48 kHz); 2^20 at a time is safe.
+_WRITE_BLOCK_FRAMES = 1 << 20
+# libsndfile refuses an mp3 compression level of exactly 1.0; just below it is the same size.
+_MP3_MAX_LEVEL = 0.999
 MP3_SAMPLE_RATES = (8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000)
 
 _SONARE_FORMATS = frozenset({"wav", "mp3"})
@@ -529,9 +534,11 @@ class AudioFormatArgs(StrictModel):
         ge=0.0,
         le=1.0,
         description=(
-            "Lossy encoder setting for ogg/opus/mp3, 0..1 (soundfile compression_level: "
-            f"0 = best quality, 1 = smallest file). Default {DEFAULT_QUALITY}. Excludes "
-            "bit_depth."
+            "Lossy encoder setting for ogg/opus/mp3, 0..1 (soundfile compression_level, "
+            "variable bit rate): 0 = best quality, 1 = smallest file. On 48 kHz stereo music, "
+            "mp3 0 / 0.3 / 1 is about 192 / 120 / 55 kbit/s (no 320 kbit/s setting), ogg "
+            "about 330 / 150 / 45 and opus about 510 / 360 / 13. "
+            f"Default {DEFAULT_QUALITY}. Excludes bit_depth."
         ),
     )
     sample_rate: int | None = Field(
@@ -790,11 +797,17 @@ def encode(tool: str, path: Path, channels: np.ndarray, plan: WritePlan) -> None
                 channels=data.shape[0],
                 subtype=subtype,
                 format=container,
-                compression_level=plan.quality,
+                compression_level=(
+                    min(plan.quality, _MP3_MAX_LEVEL)
+                    if plan.format == "mp3" and plan.quality is not None
+                    else plan.quality
+                ),
             ) as handle:
                 for key, value in plan.tags.items():
                     setattr(handle, key, value)
-                handle.write(np.ascontiguousarray(frames.T))
+                interleaved = np.ascontiguousarray(frames.T)
+                for start in range(0, len(interleaved), _WRITE_BLOCK_FRAMES):
+                    handle.write(interleaved[start : start + _WRITE_BLOCK_FRAMES])
         except (sf.LibsndfileError, RuntimeError, ValueError) as exc:
             raise ToolError(
                 f"{tool}: writing {plan.format} failed ({exc}). Choose another format or "
