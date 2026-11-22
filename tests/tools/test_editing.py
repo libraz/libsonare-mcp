@@ -966,7 +966,6 @@ async def test_generate_click_accents_downbeats(call_tool) -> None:
         call_tool,
         kind="click",
         tempo_bpm=120,
-        numerator=4,
         bar_count=2,
         accent_db=6,
         bit_depth="float32",
@@ -978,6 +977,24 @@ async def test_generate_click_accents_downbeats(call_tool) -> None:
     assert peaks[4] / peaks[5] == pytest.approx(2.0, rel=0.05)
     assert peaks[1] == pytest.approx(peaks[2], rel=0.05)
     assert data["signal"]["beat_count"] == 8
+    assert data["signal"]["time_signature"] == {"numerator": 4, "denominator": 4}
+
+
+async def test_generate_click_follows_the_beat_unit(call_tool) -> None:
+    data, out, sr = await generate(
+        call_tool,
+        kind="click",
+        tempo_bpm=120,
+        time_signature={"numerator": 6, "denominator": 8},
+        bar_count=1,
+        bit_depth="float32",
+    )
+    # 6/8 at 120 quarter notes per minute: six eighth-note clicks, 0.25 s apart.
+    assert out.shape[1] / sr == pytest.approx(1.5, abs=1e-3)
+    eighth = sr // 4
+    peaks = [float(np.max(np.abs(out[0, i * eighth : i * eighth + 2400]))) for i in range(6)]
+    assert min(peaks) > 0 and peaks[0] / peaks[1] == pytest.approx(2.0, rel=0.05)
+    assert data["signal"]["beat_count"] == 6
 
 
 async def test_generate_silence_and_room_impulse_response(call_tool) -> None:

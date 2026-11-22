@@ -6,7 +6,7 @@
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Synthesizes audio from scratch: a sine tone, a frequency sweep (chirp), white or pink noise (seeded), a metronome click track with accented downbeats at a BPM and time signature, silence, a synthetic room impulse response from room size, absorption or wall material, source and listener positions (or imitating the room of a recording with 'like'), or audio rebuilt from a feature matrix exported by audio_features (fromFeatures). The default sample rate is 48000 Hz and the file is mono. Use it for test signals, a click to play along to, or an IR for convolution reverb. Do not use it to render MIDI or a project (use project_render) or to process existing audio (use audio_edit or audio_process). Example: {"kind": "click", "tempo_bpm": 100, "numerator": 3, "bar_count": 8}.
+Synthesizes audio from scratch: a sine tone, a frequency sweep (chirp), white or pink noise (seeded), a metronome click track with accented downbeats at a BPM and time signature, silence, a synthetic room impulse response from room size, absorption or wall material, source and listener positions (or imitating the room of a recording with 'like'), or audio rebuilt from a feature matrix exported by audio_features (fromFeatures). The default sample rate is 48000 Hz and the file is mono. Use it for test signals, a click to play along to, or an IR for convolution reverb. Do not use it to render MIDI or a project (use project_render) or to process existing audio (use audio_edit or audio_process). Example: {"kind": "click", "tempo_bpm": 100, "time_signature": {"numerator": 3, "denominator": 4}, "bar_count": 8}.
 
 ## Parameters
 
@@ -21,7 +21,7 @@ Synthesizes audio from scratch: a sine tone, a frequency sweep (chirp), white or
 | `dry_run` | boolean | `false` | Report the resolved output plan and paths without processing or writing. |
 | `output` | string | optional | Output file path. Default: an auto-named new file '&lt;input stem>.&lt;tool>.&lt;ext>' in the output directory. |
 | `kind` | one of `"tone"`, `"chirp"`, `"noise"`, `"click"`, `"silence"`, `"roomIr"`, `"fromFeatures"` | required | Signal: tone (sine), chirp (sweep), noise (white or pink), click (metronome with accented downbeats), silence, roomIr (synthetic room impulse response) or fromFeatures (audio rebuilt from a feature matrix saved by audio_features with aggregate 'export'). |
-| `duration_sec` | number (> 0, ≤ 600.0) | optional | Length in seconds. Required for every kind except click (default: 'bar_count' worth of beats), roomIr (default: the response's natural length; a given value trims or zero-pads it) and fromFeatures (the matrix sets the length). |
+| `duration_sec` | number (> 0, ≤ 600.0) | optional | Length in seconds. Required for every kind except click (default: 'bar_count' bars), roomIr (default: the response's natural length; a given value trims or zero-pads it) and fromFeatures (the matrix sets the length). |
 | `frequency_hz` | number (> 0) | optional | tone: frequency in Hz (default 440), below Nyquist. |
 | `amplitude` | number (> 0, ≤ 1) | optional | tone, chirp, noise: peak level 0..1 (default 0.5). |
 | `fmin_hz` | number (> 0) | optional | chirp: start frequency in Hz (default 20). fromFeatures mel / mfcc / cqt / vqt: lowest frequency of the features (default 0 for mel and mfcc, 32.7 for cqt and vqt). |
@@ -29,8 +29,8 @@ Synthesizes audio from scratch: a sine tone, a frequency sweep (chirp), white or
 | `linear` | boolean | optional | chirp: linear sweep when true, logarithmic when false (default). |
 | `color` | one of `"white"`, `"pink"` | optional | noise: 'white' (default) or 'pink' (1/f). |
 | `seed` | integer (≥ 0, ≤ 4294967295) | optional | noise, roomIr: random seed 0..4294967295 (default 0); the same seed gives the same audio. |
-| `tempo_bpm` | number (≥ 20, ≤ 400) | optional | click: tempo in BPM (default 120). |
-| `numerator` | integer (≥ 1, ≤ 16) | optional | click: beats per bar (default 4). |
+| `tempo_bpm` | number (≥ 20, ≤ 400) | optional | click: tempo in quarter notes per minute (default 120). |
+| `time_signature` | [TimeSignature](#timesignature) | optional | click: the meter; one click per beat unit, accented on each downbeat, so 6/8 clicks eighth notes in bars of six (default 4/4). |
 | `bar_count` | integer (≥ 1, ≤ 10000) | optional | click: number of bars (default: fill duration_sec). |
 | `accent_db` | number (≥ 0, ≤ 12) | optional | click: extra level in dB on the first beat of each bar (default 6). |
 | `material_preset` | one of `"none"`, `"concrete"`, `"wood"`, `"curtain"`, `"carpet"`, `"glass"` | optional | roomIr: wall material whose frequency-dependent absorption replaces 'absorption': none (default), concrete, wood, curtain, carpet or glass. |
@@ -49,3 +49,12 @@ Synthesizes audio from scratch: a sine tone, a frequency sweep (chirp), white or
 | `absorption` | number (> 0, < 1) | optional | roomIr: average wall absorption coefficient (default 0.2); lower is more reverberant. |
 | `source` | array of number (3 to 3 items) | optional | roomIr: [x, y, z] of the sound source in meters, inside the room (default: the same relative spot as in the default room). |
 | `listener` | array of number (3 to 3 items) | optional | roomIr: [x, y, z] of the listener in meters, inside the room (default: the same relative spot as in the default room). |
+
+### TimeSignature
+
+A time signature.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `numerator` | integer (≥ 1, ≤ 32) | required | Beats per bar, 1-32. |
+| `denominator` | one of `1`, `2`, `4`, `8`, `16`, `32` | required | Beat unit: 1, 2, 4, 8, 16 or 32. |

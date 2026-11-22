@@ -23,6 +23,7 @@ from ..core.response import round_to
 from ..core.schema import (
     DetailArgs,
     Fixtures,
+    TimeSignature,
     ToolContext,
     ToolDef,
     ToolResult,
@@ -48,7 +49,7 @@ KIND_FIELDS: dict[str, frozenset[str]] = {
     "tone": frozenset({"frequency_hz", "amplitude"}),
     "chirp": frozenset({"fmin_hz", "fmax_hz", "linear", "amplitude"}),
     "noise": frozenset({"color", "seed", "amplitude"}),
-    "click": frozenset({"tempo_bpm", "numerator", "bar_count", "accent_db"}),
+    "click": frozenset({"tempo_bpm", "time_signature", "bar_count", "accent_db"}),
     "silence": frozenset(),
     "roomIr": frozenset(
         {
@@ -110,7 +111,7 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
         gt=0,
         le=MAX_GENERATE_SECONDS,
         description="Length in seconds. Required for every kind except click (default: "
-        "'bar_count' worth of beats), roomIr (default: the response's natural length; a "
+        "'bar_count' bars), roomIr (default: the response's natural length; a "
         "given value trims or zero-pads it) and fromFeatures (the matrix sets the length).",
     )
     sample_rate: int | None = Field(
@@ -153,10 +154,15 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
         "gives the same audio.",
     )
     tempo_bpm: float | None = Field(
-        default=None, ge=20, le=400, description="click: tempo in BPM (default 120)."
+        default=None,
+        ge=20,
+        le=400,
+        description="click: tempo in quarter notes per minute (default 120).",
     )
-    numerator: int | None = Field(
-        default=None, ge=1, le=16, description="click: beats per bar (default 4)."
+    time_signature: TimeSignature | None = Field(
+        default=None,
+        description="click: the meter; one click per beat unit, accented on each downbeat, so "
+        "6/8 clicks eighth notes in bars of six (default 4/4).",
     )
     bar_count: int | None = Field(
         default=None,
@@ -334,9 +340,10 @@ def _pink(rng: np.random.Generator, count: int) -> np.ndarray:
 
 def _click_track(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, Any]]:
     tempo = args.tempo_bpm or 120.0
-    numerator = args.numerator or 4
+    meter = args.time_signature or TimeSignature(numerator=4, denominator=4)
+    numerator = meter.numerator
     accent = 6.0 if args.accent_db is None else args.accent_db
-    period = 60.0 / tempo
+    period = 60.0 / tempo * 4 / meter.denominator
     if args.bar_count is not None:
         beats = args.bar_count * numerator
         seconds = args.duration_sec if args.duration_sec is not None else beats * period
@@ -358,7 +365,7 @@ def _click_track(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, A
             signal[first : first + span] *= gain
     return signal, {
         "tempo_bpm": tempo,
-        "numerator": numerator,
+        "time_signature": meter.model_dump(),
         "accent_db": accent,
         "beat_count": len(times),
     }
@@ -586,7 +593,8 @@ def tools() -> list[ToolDef]:
                 "play along to, or an IR for convolution reverb. Do not use it to render MIDI "
                 "or a project (use project_render) or to process existing audio (use "
                 "audio_edit or audio_process). Example: "
-                '{"kind": "click", "tempo_bpm": 100, "numerator": 3, "bar_count": 8}.'
+                '{"kind": "click", "tempo_bpm": 100, "time_signature": {"numerator": 3, '
+                '"denominator": 4}, "bar_count": 8}.'
             ),
             input_model=GenerateArgs,
             handler=_generate,
