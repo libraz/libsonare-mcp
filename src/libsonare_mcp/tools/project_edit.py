@@ -41,6 +41,7 @@ from ..core.project_instruments import (
     gain_db_field,
     instrument_config,
 )
+from ..core.response import num
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -425,7 +426,9 @@ class SetMixerSceneOp(StrictModel):
 
 
 class SuggestMixOp(StrictModel):
-    """Let the mixing assistant set the scene and route every track to it."""
+    """Let the mixing assistant set the scene and route every track to it; its applied row
+    lists each strip's trim, fader, pan, sends and inserts, the buses, and the reasons.
+    """
 
     op: Literal["suggestMix"] = op_field("suggestMix")
     target_track_lufs: float = Field(
@@ -849,6 +852,7 @@ class _Batch:
     records: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     scene: dict[str, Any] | None = None
+    decided: dict[int, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def project(self) -> libsonare.Project:
@@ -1149,6 +1153,38 @@ def _suggest_mix(where: str, i: int, op: SuggestMixOp, b: _Batch) -> None:
     result, warnings = project.suggest_mix(where, b.loaded, op.target_track_lufs)
     b.scene = copy.deepcopy(dict(result.scene))
     b.warnings += warnings
+    b.decided[i] = _mix_report(result)
+
+
+def _mix_report(result: libsonare.MixAssistantResult) -> dict[str, Any]:
+    """What the assistant set, in the names setStrip, addSend and addBus take."""
+    profiles = {t.strip_id: t for t in result.tracks}
+    strips: list[dict[str, Any]] = []
+    for row in result.scene.get("strips", []):
+        entry: dict[str, Any] = {
+            "strip": row["id"],
+            "input_trim_db": num(row.get("inputTrimDb"), 1),
+            "fader_db": num(row.get("faderDb"), 1),
+            "pan": num(row.get("pan"), 2),
+            "sends": [
+                {"send": s["id"], "bus": s["destinationBusId"], "send_db": num(s.get("sendDb"), 1)}
+                for s in row.get("sends", [])
+            ],
+            "inserts": [i["processor"] for i in row.get("inserts", [])],
+        }
+        profile = profiles.get(row["id"])
+        if profile is not None:
+            entry["source"] = profile.source
+            entry["source_confidence"] = num(profile.source_confidence, 2)
+            entry["integrated_lufs"] = num(profile.integrated_lufs, 1)
+            if not profile.usable:
+                entry["excluded"] = profile.exclusion_reason
+        strips.append(entry)
+    buses = [
+        {"bus": r["id"], "role": r.get("role"), "input_trim_db": num(r.get("inputTrimDb", 0.0), 1)}
+        for r in result.scene.get("buses", [])
+    ]
+    return {"strips": strips, "buses": buses, "explanation": list(result.explanation)}
 
 
 def _scene(where: str, b: _Batch) -> dict[str, Any]:
@@ -1559,7 +1595,10 @@ async def _edit(args: EditArgs, ctx: ToolContext) -> ToolResult:
     return ToolResult(
         {
             "summary": text,
-            "applied": [{"op_index": i, "op": op.op} for i, op in enumerate(args.ops)],
+            "applied": [
+                {"op_index": i, "op": op.op, **batch.decided.get(i, {})}
+                for i, op in enumerate(args.ops)
+            ],
             "created": batch.records,
             "project": summary if args.detail == "full" else concise_summary(summary),
             "files": files,

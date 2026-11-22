@@ -232,7 +232,7 @@ Replace the project's mixer scene with a preset.
 
 ### SuggestMixOp
 
-Let the mixing assistant set the scene and route every track to it.
+Let the mixing assistant set the scene and route every track to it; its applied row lists each strip's trim, fader, pan, sends and inserts, the buses, and the reasons.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |

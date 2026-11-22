@@ -946,6 +946,27 @@ async def test_edit_suggest_mix_stores_the_assistant_scene(call_tool, fx, tmp_pa
     assert by_id(strips, "track2")["faderDb"] == -20.0
 
 
+async def test_edit_suggest_mix_reports_what_it_set(call_tool, fx, tmp_path) -> None:
+    """The applied row reads back as the stored scene, in the names setStrip takes."""
+    source = song_copy(fx, tmp_path)
+    data, result = await call_tool(
+        "project_edit", {"path": str(source), "ops": [{"op": "suggestMix"}]}
+    )
+    ok(result)
+    (row,) = data["applied"]
+    assert row["explanation"]
+    stored_strips = {s["id"]: s for s in scene_of(source)["strips"]}
+    reported = {s["strip"]: s for s in row["strips"]}
+    assert set(reported) == set(stored_strips)
+    for strip, entry in reported.items():
+        assert entry["input_trim_db"] == pytest.approx(
+            stored_strips[strip]["inputTrimDb"], abs=0.05
+        )
+        assert entry["fader_db"] == pytest.approx(stored_strips[strip]["faderDb"], abs=0.05)
+    assert {"source", "integrated_lufs"} <= set(reported["track1"])
+    assert "master" in {b["bus"] for b in row["buses"]}
+
+
 async def test_edit_overlap_policy_and_warp_mode(call_tool, fx, tmp_path) -> None:
     source = song_copy(fx, tmp_path)
     ops = [
