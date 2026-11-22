@@ -85,7 +85,7 @@ class MasterArgs(AudioWriteArgs, DetailArgs):
     )
     target_lufs: float | None = Field(
         default=None,
-        ge=-60.0,
+        ge=-70.0,
         le=0.0,
         description=(
             "Integrated loudness target in LUFS, e.g. -14 for streaming. Default: the "

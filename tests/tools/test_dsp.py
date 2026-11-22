@@ -494,6 +494,16 @@ async def test_process_hrtf_path_selects_the_set(fx, call_tool, tmp_path) -> Non
 # --- audio_master: chain document -----------------------------------------------------------
 
 
+def test_master_and_normalize_take_the_same_loudness_targets() -> None:
+    from libsonare_mcp.tools import editing
+
+    def bounds(model: typing.Any) -> tuple[float, float]:
+        field = model.model_json_schema()["properties"]["target_lufs"]["anyOf"][0]
+        return field["minimum"], field["maximum"]
+
+    assert bounds(master_tools.MasterArgs) == bounds(editing.NormalizeOp) == (-70, 0)
+
+
 async def test_master_overrides_change_only_the_named_settings(fx, call_tool) -> None:
     document = {"params": {"loudness.enabled": True, "loudness.targetLufs": -20}}
     data, result = await call_tool(
