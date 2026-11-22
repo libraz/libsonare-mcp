@@ -20,7 +20,7 @@ from typing import Any, Literal, cast
 import libcantus
 import libsonare
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from ..core import audio_io, cache, jobs, paths, render
 from ..core.catalog import cantus
@@ -68,6 +68,9 @@ CQT_MAX_BINS = 252
 MOMENTARY_SECONDS = 0.4
 SHORT_TERM_SECONDS = 3.0
 METER_HOP_SECONDS = 0.1
+SCOPE_POINTS = 200_000
+SCOPE_CELLS = 256
+SCOPE_FLOOR_DB = -40.0
 MAX_BAR_LINES = 20000
 DEFAULT_TEMPO_BPM = 120.0
 
@@ -91,7 +94,11 @@ AudioKind = Literal[
     "tempogram",
     "selfSimilarity",
     "onsets",
+    "reassigned",
+    "vectorscope",
+    "phaseScope",
 ]
+SCOPE_KINDS = ("vectorscope", "phaseScope")
 HEAVY_KINDS = ("cqt", "pitch", "selfSimilarity")
 
 # The numeric tools that give the exact values behind each picture.
@@ -106,12 +113,18 @@ _NEXT = {
     "tempogram": "audio_analyze (tempo)",
     "selfSimilarity": "audio_analyze (sections)",
     "onsets": "audio_analyze (aspect onsets)",
+    "reassigned": "audio_features or audio_pitch",
+    "vectorscope": "audio_diagnose (check monoCompat) or audio_loudness",
+    "phaseScope": "audio_diagnose (check monoCompat) or audio_loudness",
 }
 _LABEL = {
     "mel": "mel spectrogram",
     "cqt": "constant-Q transform",
     "selfSimilarity": "self-similarity matrix",
     "onsets": "onset strength",
+    "reassigned": "reassigned spectrogram",
+    "vectorscope": "vectorscope",
+    "phaseScope": "phase scope",
 }
 
 
@@ -177,8 +190,27 @@ class VisualizeArgs(DetailArgs):
             "spectrogram), cqt (constant-Q, note axis), chroma (12 pitch classes), pitch "
             "(f0 curve), loudness (momentary and short-term LUFS), tempogram (tempo over "
             "time), selfSimilarity (time-by-time chroma similarity), onsets (onset "
-            "strength with detected onsets marked)."
+            "strength with detected onsets marked), reassigned (spectrogram with each bin "
+            "moved to its energy's true time and frequency, sharper than the plain one), "
+            "vectorscope (stereo field: mid against side) and phaseScope (stereo phase: "
+            "angle against radius); the two scopes need a stereo file."
         )
+    )
+    pcen: bool = Field(
+        default=False,
+        description=(
+            "With kind mel: draw per-channel energy normalisation (PCEN), which flattens "
+            "loudness and noise differences, instead of dB."
+        ),
+    )
+    gamma: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1000.0,
+        description=(
+            "With kind cqt: bandwidth offset in Hz of a variable-Q transform, which keeps "
+            "low notes from smearing in time. Omit for the plain constant-Q transform."
+        ),
     )
     range: TimeRange | None = Field(
         default=None,
@@ -188,6 +220,14 @@ class VisualizeArgs(DetailArgs):
     width: int = _WIDTH_FIELD
     height: int = _HEIGHT_FIELD
     save: bool = _SAVE_FIELD
+
+    @model_validator(mode="after")
+    def _kind_options(self) -> VisualizeArgs:
+        if self.pcen and self.kind != "mel":
+            raise ValueError(f"pcen applies to kind mel, not {self.kind}")
+        if self.gamma is not None and self.kind != "cqt":
+            raise ValueError(f"gamma applies to kind cqt, not {self.kind}")
+        return self
 
 
 def _base_hop(sr: int) -> int:
@@ -298,22 +338,34 @@ def _mel(view: _View) -> tuple[bytes, dict[str, Any], str]:
     hop = view.hop()
     hi = view.sr / 2
 
+    pcen = view.args.pcen
+
     def compute() -> np.ndarray:
         res = libsonare.mel_spectrogram(
             _vec(view.mono), view.sr, N_FFT, hop, MEL_BINS, MEL_FMIN_HZ, hi, True
         )
+        if pcen:
+            return np.asarray(libsonare.pcen(res.power, view.sr, hop), dtype=np.float32)
         return np.asarray(res.db, dtype=np.float32)
 
-    db = view.cached("mel", {"hop": hop}, compute)
+    values = view.cached("mel", {"hop": hop, "pcen": pcen}, compute)
     axis = render.YAxis("mel", MEL_FMIN_HZ, hi, "frequency (Hz, mel scale)")
+    scale: dict[str, Any] = (
+        {"value_range": (0.0, max(float(values.max()), 1e-6)), "value_label": "PCEN"}
+        if pcen
+        else {}
+    )
     png, meta = view.draw(
         render.heatmap,
-        db,
+        values,
         x_range=view.span,
         y_axis=axis,
-        title=view.title(f"mel spectrogram ({MEL_BINS} bands, hop {hop})"),
+        title=view.title(
+            f"mel spectrogram ({MEL_BINS} bands, hop {hop}{', PCEN' if pcen else ''})"
+        ),
+        **scale,
     )
-    meta["analysis"] = {"n_fft": N_FFT, "hop_samples": hop, "n_mels": MEL_BINS}
+    meta["analysis"] = {"n_fft": N_FFT, "hop_samples": hop, "n_mels": MEL_BINS, "pcen": pcen}
     return png, meta, f"{MEL_BINS} HTK mel bands, {MEL_FMIN_HZ:g} Hz-{hi / 1000:g} kHz"
 
 
@@ -327,21 +379,38 @@ def _cqt(view: _View) -> tuple[bytes, dict[str, Any], str]:
             "Use kind spectrogram or mel."
         )
 
+    gamma = view.args.gamma
+
     def compute() -> tuple[np.ndarray, list[float]]:
-        res = libsonare.cqt(_vec(view.mono), view.sr, hop, CQT_FMIN_HZ, bins, CQT_BINS_PER_OCTAVE)
+        if gamma is None:
+            res = libsonare.cqt(
+                _vec(view.mono), view.sr, hop, CQT_FMIN_HZ, bins, CQT_BINS_PER_OCTAVE
+            )
+        else:
+            res = libsonare.vqt(
+                _vec(view.mono), view.sr, hop, CQT_FMIN_HZ, bins, CQT_BINS_PER_OCTAVE, gamma
+            )
         mag = np.asarray(res.magnitude, dtype=np.float32)
         return 20.0 * np.log10(np.maximum(mag, 1e-6)), list(res.frequencies)
 
-    db, freqs = view.cached("cqt", {"hop": hop, "bins": bins}, compute)
+    db, freqs = view.cached("cqt", {"hop": hop, "bins": bins, "gamma": gamma}, compute)
     axis = render.YAxis("notes", float(freqs[0]), float(freqs[-1]), "pitch (log frequency)")
     png, meta = view.draw(
         render.heatmap,
         db,
         x_range=view.span,
         y_axis=axis,
-        title=view.title(f"constant-Q ({CQT_BINS_PER_OCTAVE} bins/octave, hop {hop})"),
+        title=view.title(
+            f"{'constant-Q' if gamma is None else f'variable-Q (gamma {gamma:g} Hz)'} "
+            f"({CQT_BINS_PER_OCTAVE} bins/octave, hop {hop})"
+        ),
     )
-    meta["analysis"] = {"hop_samples": hop, "n_bins": bins, "bins_per_octave": CQT_BINS_PER_OCTAVE}
+    meta["analysis"] = {
+        "hop_samples": hop,
+        "n_bins": bins,
+        "bins_per_octave": CQT_BINS_PER_OCTAVE,
+        "gamma_hz": gamma,
+    }
     return png, meta, f"{freqs[0]:.1f}-{freqs[-1]:.0f} Hz, {bins} bins"
 
 
@@ -531,6 +600,89 @@ def _onsets(view: _View) -> tuple[bytes, dict[str, Any], str]:
     return png, meta, f"{found.size} onsets marked"
 
 
+def _reassigned(view: _View) -> tuple[bytes, dict[str, Any], str]:
+    hop = view.hop()
+    hi = view.sr / 2
+    frames = view.mono.size // hop + 1
+
+    def compute() -> np.ndarray:
+        res = libsonare.reassigned_spectrogram(_vec(view.mono), view.sr, N_FFT, hop)
+        times = np.asarray(res.times, dtype=np.float64).ravel()
+        freqs = np.asarray(res.frequencies, dtype=np.float64).ravel()
+        power = np.asarray(res.magnitude, dtype=np.float64).ravel() ** 2
+        ok = np.isfinite(times) & np.isfinite(freqs) & (freqs >= LOG_FMIN_HZ) & (freqs <= hi)
+        grid, _, _ = np.histogram2d(
+            np.log2(freqs[ok] / LOG_FMIN_HZ),
+            times[ok],
+            bins=(LOG_ROWS, frames),
+            range=((0.0, math.log2(hi / LOG_FMIN_HZ)), (0.0, view.buffer.duration)),
+            weights=power[ok],
+        )
+        db = 10.0 * np.log10(np.maximum(grid, 1e-12))
+        return (db - db.max()).astype(np.float32)
+
+    db = view.cached("reassigned", {"hop": hop}, compute)
+    axis = render.YAxis("hz_log", LOG_FMIN_HZ, hi, "frequency (Hz, log scale)")
+    png, meta = view.draw(
+        render.heatmap,
+        db,
+        x_range=view.span,
+        y_axis=axis,
+        title=view.title(f"reassigned spectrogram (n_fft {N_FFT}, hop {hop})"),
+    )
+    meta["analysis"] = {"n_fft": N_FFT, "hop_samples": hop, "rows": "log-spaced frequency cells"}
+    return png, meta, f"{LOG_FMIN_HZ:g} Hz-{hi / 1000:g} kHz on a log axis"
+
+
+def _scope(view: _View) -> tuple[bytes, dict[str, Any], str]:
+    """Vectorscope (side across, mid up) or phase scope (angle across, radius up) as a density."""
+    kind = view.args.kind
+    if view.buffer.n_channels != 2:
+        raise ToolError(
+            f"{VISUALIZE}: kind {kind} needs a stereo file, this one has "
+            f"{view.buffer.n_channels} channel. Use kind waveform or spectrogram."
+        )
+    left, right = (_vec(c) for c in view.buffer.channels)
+    if kind == "vectorscope":
+        report = libsonare.metering_vectorscope(left, right, view.sr, SCOPE_POINTS)
+        x, y = np.asarray(report.side), np.asarray(report.mid)
+        limit = max(0.1, float(np.max(np.abs(np.concatenate([x, y])))) * 1.05)
+        x_range, y_range = (-limit, limit), (-limit, limit)
+        labels = ("side", "mid")
+        detail = "mid against side"
+        analysis: dict[str, Any] = {"n_points": int(x.size), "limit": round(limit, 4)}
+    else:
+        report = libsonare.metering_phase_scope(left, right, view.sr, SCOPE_POINTS)
+        x, y = np.asarray(report.angle_rad), np.asarray(report.radius)
+        top = max(0.1, float(report.max_radius) * 1.05)
+        x_range, y_range = (-math.pi, math.pi), (0.0, top)
+        labels = ("angle (rad)", "radius")
+        detail = (
+            f"correlation {report.correlation:.2f}, mean absolute angle "
+            f"{report.average_abs_angle_rad:.2f} rad"
+        )
+        analysis = {
+            "n_points": int(x.size),
+            "stereo_correlation": round(float(report.correlation), 3),
+            "average_abs_angle_rad": round(float(report.average_abs_angle_rad), 3),
+            "max_radius": round(float(report.max_radius), 3),
+        }
+    counts, _, _ = np.histogram2d(y, x, bins=SCOPE_CELLS, range=(y_range, x_range))
+    density = 10.0 * np.log10(np.maximum(counts / max(counts.max(), 1.0), 1e-12))
+    png, meta = view.draw(
+        render.heatmap,
+        density,
+        x_range=x_range,
+        y_axis=render.YAxis("linear", y_range[0], y_range[1], labels[1]),
+        title=view.title(f"{kind} ({detail})"),
+        value_range=(SCOPE_FLOOR_DB, 0.0),
+        value_label="density (dB)",
+        x_label=labels[0],
+    )
+    meta["analysis"] = analysis
+    return png, meta, detail
+
+
 _KINDS: dict[str, Callable[[_View], tuple[bytes, dict[str, Any], str]]] = {
     "waveform": _waveform,
     "spectrogram": _spectrogram,
@@ -542,6 +694,9 @@ _KINDS: dict[str, Callable[[_View], tuple[bytes, dict[str, Any], str]]] = {
     "tempogram": _tempogram,
     "selfSimilarity": _self_similarity,
     "onsets": _onsets,
+    "reassigned": _reassigned,
+    "vectorscope": _scope,
+    "phaseScope": _scope,
 }
 
 
@@ -558,6 +713,12 @@ def _image_note(meta: dict[str, Any]) -> str:
     if image["reduced_to_fit_size_limit"]:
         note += " (reduced to fit the size limit)"
     return note
+
+
+def _pixel_note(kind: str, meta: dict[str, Any]) -> str:
+    if kind in SCOPE_KINDS:
+        return "density in dB below the densest cell"
+    return f"{meta.get('pixel_width_sec', 0):g} s per pixel"
 
 
 async def _visualize(args: VisualizeArgs, ctx: ToolContext) -> ToolResult:
@@ -589,7 +750,7 @@ async def _visualize(args: VisualizeArgs, ctx: ToolContext) -> ToolResult:
     data: dict[str, Any] = {
         "summary": (
             f"Drew the {shown} of {name} ({where}, {detail}; {_image_note(meta)}, "
-            f"{meta.get('pixel_width_sec', 0):g} s per pixel). This is a picture: get exact "
+            f"{_pixel_note(args.kind, meta)}). This is a picture: get exact "
             f"values from {_NEXT[args.kind]}."
         ),
         "kind": args.kind,
@@ -879,7 +1040,9 @@ def tools() -> list[ToolDef]:
             description=(
                 "Draws an audio file as a PNG you can look at: waveform, spectrogram, mel "
                 "spectrogram, constant-Q (cqt), chroma, pitch curve, loudness over time, "
-                "tempogram, self-similarity (song structure) or onset strength. The reply "
+                "tempogram, self-similarity (song structure), onset strength, a reassigned "
+                "spectrogram, or the stereo field as a vectorscope or phase scope. Mel can "
+                "use PCEN and cqt can be variable-Q (gamma). The reply "
                 "also carries the axis ranges, dB range and seconds per pixel, and 'save' "
                 "keeps the PNG as a file. Use it to see what a recording looks like, spot "
                 "clipping, noise, band limits, repeated sections or rhythm. Do not use it "

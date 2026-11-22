@@ -7,10 +7,13 @@ import re
 from pathlib import Path
 from typing import Any
 
+import libsonare
 import numpy as np
 import pytest
 import soundfile as sf
 
+from libsonare_mcp.core import cache
+from libsonare_mcp.core.leadsheet import derive_leadsheet
 from libsonare_mcp.tools import analysis
 
 pytestmark = pytest.mark.anyio
@@ -636,6 +639,182 @@ async def test_features_rejections(fx, call_tool, arguments, fragment) -> None:
 
 
 # --- response budget ----------------------------------------------------------------------
+
+
+# --- one derivation of tempo and key ------------------------------------------------------
+
+
+@pytest.mark.parametrize(("name", "key"), [("song_am", "A minor"), ("progression_c", "C major")])
+async def test_analyze_and_the_lead_sheet_agree_on_tempo_and_key(name, key, fx, call_tool) -> None:
+    cache.reset()
+    path = str(getattr(fx, name))
+    data, result = await call_tool("audio_analyze", {"path": path, "aspects": ["tempo", "key"]})
+    assert not result.is_error, data
+    sheet = derive_leadsheet("leadsheet_test", path, ["tempo", "key"])
+    assert data["tempo"]["tempo_bpm"] == pytest.approx(
+        sheet.tempo_candidates[0]["tempo_bpm"], abs=0.01
+    )
+    top = sheet.key_candidates[0]
+    assert data["key"]["name"] == f"{top['tonic']} {top['mode']}" == key
+    assert data["key_candidates"][0]["key"] == key
+
+
+async def test_key_profile_ranks_the_keys_by_chroma_with_that_profile(fx, call_tool) -> None:
+    path = str(fx.progression_c)
+    args = {"path": path, "aspects": ["key"], "key_profile": "faraldoEdmm"}
+    data, result = await call_tool("audio_analyze", args)
+    assert not result.is_error, data
+    audio, sr = sf.read(path, dtype="float32")
+    top = libsonare.detect_key_candidates(audio.mean(axis=1), sr, profile="faraldoEdmm")[0].key
+    assert data["key"]["name"] == top.name != "C major"
+
+
+async def test_genre_hint_changes_the_runner_up(fx, call_tool) -> None:
+    path = str(fx.song_am)
+    plain, _ = await call_tool("audio_analyze", {"path": path, "aspects": ["key"]})
+    hinted, result = await call_tool(
+        "audio_analyze", {"path": path, "aspects": ["key"], "genre_hint": "classical"}
+    )
+    assert not result.is_error, hinted
+    assert plain["key_candidates"][1]["key"] == "C major"
+    assert hinted["key_candidates"][1]["key"] != plain["key_candidates"][1]["key"]
+
+
+async def test_chords_chroma_method_runs_the_standalone_detector(fx, call_tool) -> None:
+    path = str(fx.song_am)
+    base, _ = await call_tool("audio_analyze", {"path": path, "aspects": ["chords"]})
+    nnls, result = await call_tool(
+        "audio_analyze", {"path": path, "aspects": ["chords"], "chords_chroma_method": "nnls"}
+    )
+    assert not result.is_error, nnls
+    audio, sr = sf.read(path, dtype="float32")
+    expected = libsonare.detect_chords(audio.mean(axis=1), sr, chroma_method="nnls").chords
+    assert nnls["chord_count"] == len(expected) != base["chord_count"]
+
+
+async def test_chords_min_duration_drops_short_chords(fx, call_tool) -> None:
+    args = {"path": str(fx.song_am), "aspects": ["chords"]}
+    base, _ = await call_tool("audio_analyze", args)
+    long_only, result = await call_tool("audio_analyze", {**args, "chords_min_duration_sec": 2.5})
+    assert not result.is_error, long_only
+    assert long_only["chord_count"] < base["chord_count"]
+
+
+async def test_chords_functions_name_roman_numerals_and_functions(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_analyze",
+        {"path": str(fx.song_am), "aspects": ["key", "chords"], "chords_functions": True},
+    )
+    assert not result.is_error, data
+    assert data["key"]["name"] == "A minor"
+    first = data["chords"][:4]
+    assert [c["symbol"] for c in first] == ["Am", "F", "C", "G"]
+    assert [c["roman"] for c in first] == ["i", "VI", "III", "VII"]
+    assert [c["function"] for c in first] == ["tonic", "subdominant", "tonic", "dominant"]
+
+
+async def test_hits_lists_percussive_events_on_the_beats(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_analyze", {"path": str(fx.clicks_120), "aspects": ["hits"], "detail": "full"}
+    )
+    assert not result.is_error, data
+    assert data["hit_count"] >= 28
+    first = data["hits"][0]
+    assert set(first) >= {"time_sec", "bar", "beat", "strength", "end_sec", "peak_db"}
+    assert first["time_sec"] == pytest.approx(0.5, abs=0.05)
+    paged, _ = await call_tool(
+        "audio_analyze",
+        {"path": str(fx.clicks_120), "aspects": ["hits"], "list": "hits", "offset": 2, "limit": 3},
+    )
+    assert [h["time_sec"] for h in paged["hits"]] == [h["time_sec"] for h in data["hits"][2:5]]
+
+
+# --- the new features and pitch detail ----------------------------------------------------
+
+NEW_FEATURE_ROWS = {
+    "chromaCqt": 12,
+    "chromaCens": 12,
+    "nnlsChroma": 12,
+    "bassChroma": 12,
+    "mfccDelta": 20,
+    "spectralFlux": 1,
+    "poly": 2,
+    "onsetStrengthMulti": 3,
+    "plp": 1,
+    "fourierTempogram": 193,
+    "cyclicTempogram": 60,
+    "tempogramRatio": 5,
+    "spectrum": 10,
+}
+
+
+@pytest.mark.parametrize("feature", sorted(NEW_FEATURE_ROWS))
+async def test_features_new_feature_exports_its_matrix(feature, fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_features",
+        {"path": str(fx.progression_c), "features": [feature], "aggregate": "export"},
+    )
+    assert not result.is_error, data
+    (entry,) = data["files"]
+    matrix = np.load(entry["path"])
+    assert matrix.shape == tuple(entry["shape"])
+    assert matrix.shape[0] == NEW_FEATURE_ROWS[feature]
+    assert np.isfinite(matrix).all() and matrix.std() > 0
+
+
+async def test_features_spectrum_bands_follow_the_signal(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_features", {"path": str(fx.sine_440), "features": ["spectrum"]}
+    )
+    assert not result.is_error, data
+    levels = {r["row"]: r["mean"] for r in data["stats"]}
+    assert max(levels, key=lambda row: levels[row]) == "band_250_hz"
+
+
+async def test_features_tempogram_mode_changes_the_matrix(fx, call_tool) -> None:
+    def load(mode: str | None):
+        args: dict[str, Any] = {
+            "path": str(fx.clicks_120),
+            "features": ["tempogram"],
+            "aggregate": "export",
+        }
+        if mode:
+            args["tempogram_mode"] = mode
+        return call_tool("audio_features", args)
+
+    default, _ = await load(None)
+    cosine, result = await load("cosine")
+    assert not result.is_error, cosine
+    again, _ = await load("autocorrelation")
+    base = np.load(default["files"][0]["path"])
+    assert np.allclose(base, np.load(again["files"][0]["path"]))
+    assert not np.allclose(base, np.load(cosine["files"][0]["path"]))
+
+
+async def test_pitch_note_detail_separates_vibrato_from_the_centre(call_tool, tmp_path) -> None:
+    sr = 48000
+    t = np.arange(sr * 2) / sr
+    freq = 220.0 * 2 ** ((40 / 1200) * np.sin(2 * np.pi * 5.5 * t))
+    tone = (0.5 * np.sin(2 * np.pi * np.cumsum(freq) / sr)).astype(np.float32)
+    path = tmp_path / "vibrato.wav"
+    sf.write(path, tone, sr, subtype="FLOAT")
+    plain, _ = await call_tool("audio_pitch", {"path": str(path), "method": "yin"})
+    data, result = await call_tool(
+        "audio_pitch", {"path": str(path), "method": "yin", "note_pitch_detail": True}
+    )
+    assert not result.is_error, data
+    assert "vibrato_extent_cents" not in plain["notes"][0]
+    note = data["notes"][0]
+    assert note["center_hz"] == pytest.approx(220.0, rel=0.02)
+    assert note["vibrato_extent_cents"] > 15.0
+
+
+async def test_loudness_playback_program_matches_integrated(fx, call_tool) -> None:
+    data, result = await call_tool("audio_loudness", {"path": str(fx.song_am), "detail": "full"})
+    assert not result.is_error, data
+    levels = data["loudness"]
+    assert levels["playback_program_lufs"] == pytest.approx(levels["integrated_lufs"], abs=0.1)
+    assert levels["dynamic_range_db"] is not None
 
 
 @pytest.mark.parametrize("tool", [t.name for t in analysis.tools()])

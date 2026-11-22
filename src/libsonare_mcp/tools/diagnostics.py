@@ -21,7 +21,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator
 
-from ..core import audio_io, cache, jobs
+from ..core import audio_io, cache, jobs, leadsheet
 from ..core.errors import ToolError
 from ..core.schema import (
     DetailArgs,
@@ -56,6 +56,13 @@ EQ_CURVE_POINTS = 48
 # Crest factor (dB) under which an input is unlikely to be an impulse response.
 IR_MIN_CREST_DB = 12.0
 OCTAVE_BAND_FIRST_HZ = 125.0
+NOISE_FFT = 1024
+# Anchors and best matches listed in a concise alignment or similarity answer.
+CONCISE_ROWS = 24
+SIMILARITY_FRAMES = 1500
+SIMILARITY_HOP_FLOOR = 512
+# Best-match affinity from which a frame counts as matched.
+SIMILARITY_MATCH_FLOOR = 0.8
 REPAIR_STAGES = ("declip", "declick", "decrackle", "dehum", "denoise", "dereverb")
 
 RANGE_HELP = (
@@ -192,7 +199,7 @@ def bandwidth_limit(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
 
 # --- #8 audio_compare -------------------------------------------------------------------
 
-CompareMode = Literal["summary", "reference"]
+CompareMode = Literal["summary", "reference", "align", "similarity"]
 
 
 class CompareArgs(DetailArgs):
@@ -211,7 +218,27 @@ class CompareArgs(DetailArgs):
             "'summary': meters, band balance, tempo and key per file plus differences, "
             "time offset and null residual against the first file. 'reference': exactly two "
             "files; runs the five reference pair analyses (loudness match, tonal balance, "
-            "log-band balance, match-EQ curve, delay) of the first file against the second."
+            "log-band balance, match-EQ curve, delay) of the first file against the second. "
+            "'align': exactly two files [reference, take]; anchors that place the take under "
+            "the reference timeline, from their chroma. 'similarity': exactly two files; how "
+            "well each stretch of the first file is matched by the second, from chroma "
+            "(pitch content only, not timbre)."
+        ),
+    )
+    write_ab: bool = Field(
+        default=False,
+        description=(
+            "With mode reference: also write a loudness-matched blend of the two files, for "
+            "listening to them against each other (path in 'files')."
+        ),
+    )
+    ab_mix_ratio: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "With write_ab: share of the reference in the blend; 0 is the first file alone and "
+            "1 the reference alone."
         ),
     )
     max_offset_sec: float = Field(
@@ -270,14 +297,14 @@ def _music(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     }
     if buffer.duration < MIN_MUSIC_SECONDS:
         return out
-    audio = audio_io.to_sonare(buffer)
-    bpm = audio.analyze_bpm()
-    out["tempo_bpm"] = _num(bpm.bpm, 2)
-    out["tempo_confidence"] = _num(bpm.confidence, 2)
-    found = audio.detect_key_candidates()
-    if found:
-        out["key"] = found[0].key.name
-        out["key_confidence"] = _num(found[0].key.confidence, 2)
+    mono, sr = buffer.mono(), buffer.sample_rate
+    tempo = leadsheet.tempo_candidates(mono, sr)
+    if tempo:
+        out["tempo_bpm"] = _num(tempo[0]["tempo_bpm"], 2)
+        out["tempo_confidence"] = _num(tempo[0]["confidence"], 2)
+    keys = leadsheet.ranked_keys(mono, sr, leadsheet.full_analysis(mono, sr))
+    out["key"] = f"{keys[0]['tonic']} {keys[0]['mode']}"
+    out["key_confidence"] = _num(keys[0]["confidence"], 2)
     return out
 
 
@@ -449,10 +476,15 @@ def _pair_analyses(
 
 
 async def _compare(args: CompareArgs, ctx: ToolContext) -> ToolResult:
-    if args.mode == "reference" and len(args.paths) != 2:
+    if args.mode != "summary" and len(args.paths) != 2:
         raise ToolError(
-            f"{COMPARE}: reference mode compares exactly 2 files, received {len(args.paths)}. "
-            "Pass [source, reference], or use mode 'summary' for 2 to 8 files."
+            f"{COMPARE}: {args.mode} mode compares exactly 2 files, received {len(args.paths)}. "
+            "Pass two paths, or use mode 'summary' for 2 to 8 files."
+        )
+    if args.write_ab and args.mode != "reference":
+        raise ToolError(
+            f"{COMPARE}: write_ab belongs to mode 'reference', received mode '{args.mode}'. "
+            "Set mode to 'reference' or drop write_ab."
         )
     warnings: list[str] = []
     buffers = []
@@ -461,6 +493,8 @@ async def _compare(args: CompareArgs, ctx: ToolContext) -> ToolResult:
         await ctx.progress(0.1 * (i + 1) / len(args.paths), "decode")
     if buffers[0].info.path is not None:
         ctx.stem = buffers[0].info.path.stem
+    if args.mode in ("align", "similarity"):
+        return await _compare_chroma(args, ctx, buffers, warnings)
     if any(b.n_channels > 1 for b in buffers):
         warnings.append(
             "Meters use every channel; band balance, tempo, key, offset, null residual and "
@@ -501,7 +535,172 @@ async def _compare(args: CompareArgs, ctx: ToolContext) -> ToolResult:
             del pair["tonal_balance_log_bands"]
             del pair["match_eq_curve"]
         data["reference"] = pair
+        if args.write_ab:
+            data["files"] = [await _write_ab(args, ctx, buffers, warnings)]
     window = _window_json(buffers[0])
+    if window:
+        data["window"] = window
+    data["warnings"] = warnings
+    return ToolResult(data)
+
+
+def _stereo_pair(buffer: audio_io.AudioBuffer) -> tuple[Any, Any]:
+    """Left and right planes; a mono file feeds both, further channels are left out."""
+    left = _vector(buffer.channels[0])
+    return left, _vector(buffer.channels[1 if buffer.n_channels > 1 else 0])
+
+
+async def _write_ab(
+    args: CompareArgs,
+    ctx: ToolContext,
+    buffers: list[audio_io.AudioBuffer],
+    warnings: list[str],
+) -> dict[str, Any]:
+    """The first file, level-matched to the reference, blended with the reference."""
+    first, reference = buffers
+
+    def work() -> tuple[np.ndarray, int]:
+        sr, ref_sr = first.sample_rate, reference.sample_rate
+        src_l, src_r = _stereo_pair(first)
+        ref_l, ref_r = _stereo_pair(reference)
+        matched = libsonare.mastering_ab_match_loudness_stereo(
+            src_l, src_r, ref_l, ref_r, sr, reference_sample_rate=ref_sr
+        )
+        blend = libsonare.mastering_apply_pair_processor_stereo(
+            "match.abCrossfade",
+            _vector(matched.left),
+            _vector(matched.right),
+            ref_l,
+            ref_r,
+            sr,
+            {"mix": args.ab_mix_ratio},
+            reference_sample_rate=ref_sr,
+        )
+        return np.stack([blend.left, blend.right]), blend.sample_rate
+
+    channels, sr = await jobs.run_blocking(work, ctx=ctx)
+    if first.n_channels > 2 or reference.n_channels > 2:
+        warnings.append("The blend uses the first two channels of each file.")
+    return audio_io.write_audio_output(
+        COMPARE,
+        audio_io.AudioWriteArgs(),
+        channels,
+        sr,
+        source=first.info,
+        stem=ctx.stem or "audio",
+        tag=audio_io.output_tag(COMPARE, "ab"),
+        warnings=warnings,
+    )
+
+
+def _thin(rows: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
+    """At most ``count`` rows, evenly spaced."""
+    if len(rows) <= count:
+        return rows
+    return [rows[round(i * (len(rows) - 1) / (count - 1))] for i in range(count)]
+
+
+def _alignment(
+    first: audio_io.AudioBuffer, take: audio_io.AudioBuffer, full: bool
+) -> dict[str, Any]:
+    sr = first.sample_rate
+    result = libsonare.align_take_to_reference(
+        cast(Any, first.mono()),
+        cast(Any, take.mono()),
+        sr,
+        take_sample_rate=take.sample_rate,
+    )
+    anchors = [
+        {"reference_sec": _num(ref / sr, 3), "take_sec": _num(src / sr, 3)}
+        for ref, src in result.anchors
+    ]
+    offsets = [(src - ref) / sr for ref, src in result.anchors]
+    fit = result.alignment
+    return {
+        "anchor_count": len(anchors),
+        "median_offset_sec": _num(float(np.median(offsets)), 3),
+        "mean_residual_frames": _num(fit.mean_residual_frames, 2),
+        "reference_frames": fit.reference_frames,
+        "take_frames": fit.take_frames,
+        "anchors": anchors if full else _thin(anchors, CONCISE_ROWS),
+    }
+
+
+def _similarity(
+    first: audio_io.AudioBuffer, other: audio_io.AudioBuffer, full: bool
+) -> dict[str, Any]:
+    hop_sec = max(first.duration, other.duration) / SIMILARITY_FRAMES
+
+    def chroma(buffer: audio_io.AudioBuffer) -> tuple[np.ndarray, float]:
+        hop = max(SIMILARITY_HOP_FLOOR, round(hop_sec * buffer.sample_rate))
+        found = libsonare.chroma_cqt(cast(Any, buffer.mono()), buffer.sample_rate, hop_length=hop)
+        return np.asarray(found.features, dtype=np.float32), hop / buffer.sample_rate
+
+    (fx, step_x), (fy, step_y) = chroma(first), chroma(other)
+    matrix = np.asarray(
+        libsonare.segment_cross_similarity(fx, fy, metric="cosine", mode="affinity"),
+        dtype=np.float32,
+    )
+    best = matrix.max(axis=1)
+    where = matrix.argmax(axis=1)
+    rows = [
+        {
+            "time_sec": _num(i * step_x, 3),
+            "match_time_sec": _num(int(where[i]) * step_y, 3),
+            "similarity_ratio": _num(best[i], 3),
+        }
+        for i in range(best.size)
+    ]
+    return {
+        "similarity_ratio": _num(best.mean(), 3),
+        "matched_ratio": _num((best >= SIMILARITY_MATCH_FLOOR).mean(), 3),
+        "frame_hop_sec": _num(step_x, 4),
+        "best_matches": rows if full else _thin(rows, CONCISE_ROWS),
+    }
+
+
+async def _compare_chroma(
+    args: CompareArgs,
+    ctx: ToolContext,
+    buffers: list[audio_io.AudioBuffer],
+    warnings: list[str],
+) -> ToolResult:
+    """The align and similarity modes: two files measured on their chroma."""
+    for buffer in buffers:
+        audio_io.check_heavy(COMPARE, buffer)
+    full = args.detail == "full"
+    first, other = buffers
+    await ctx.progress(0.2, args.mode)
+    if args.mode == "align":
+        out = await jobs.run_blocking(_alignment, first, other, full, ctx=ctx)
+        shift = out["median_offset_sec"]
+        summary = (
+            f"{out['anchor_count']} anchors place the take under the reference; the take's "
+            f"content sits a median {shift} s later than the reference's."
+        )
+        key = "alignment"
+    else:
+        out = await jobs.run_blocking(_similarity, first, other, full, ctx=ctx)
+        summary = (
+            f"{out['matched_ratio']:.0%} of the first file has a close match in the second "
+            f"(mean best-match similarity {out['similarity_ratio']})."
+        )
+        key = "similarity"
+    warnings.append("Chroma carries pitch content only; timbre and level differences are ignored.")
+    data: dict[str, Any] = {
+        "summary": summary,
+        "inputs": [
+            {
+                "path": str(b.info.path),
+                "duration_sec": _num(b.duration, 3),
+                "sample_rate": b.sample_rate,
+                "n_channels": b.n_channels,
+            }
+            for b in buffers
+        ],
+        key: out,
+    }
+    window = _window_json(first)
     if window:
         data["window"] = window
     data["warnings"] = warnings
@@ -538,8 +737,21 @@ def _compare_probe(fx: Fixtures) -> dict[str, Any]:
 # --- #9 audio_diagnose ------------------------------------------------------------------
 
 
+DiagnoseCheck = Literal["monoCompat", "masteringProfile"]
+
+
 class DiagnoseArgs(DetailArgs):
     path: str = Field(description="Audio file to inspect (any channel count).")
+    checks: list[DiagnoseCheck] | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Extra checks beyond the defect scan: monoCompat (stereo files: how the mix "
+            "survives a fold to mono, overall and per band) and masteringProfile (loudness, "
+            "spectral balance and dynamics as the mastering assistant reads them). Omit for "
+            "the defect scan alone."
+        ),
+    )
     range: TimeRange | None = Field(default=None, description=RANGE_HELP)
 
 
@@ -570,6 +782,7 @@ def _run_detectors(
             found[name] = detect(plane, sr)
             done += 1
             progress(done / total, "detect")
+        found["clip_regions"] = libsonare.metering_detect_clipping(plane, sr)
         per_channel.append(found)
     return per_channel, libsonare.mastering_repair_analyze(planes, sr)
 
@@ -581,10 +794,12 @@ def _worst(
     return index, per_channel[index]
 
 
-def _clip_metrics(clip: Any, n: int) -> dict[str, Any]:
+def _clip_metrics(clip: Any, n: int, regions: Any) -> dict[str, Any]:
     return {
         "clipped_samples": clip.clipped_samples,
         "clipped_run_count": clip.run_count,
+        "clipped_region_count": len(regions.regions),
+        "clipped_ratio": _num(regions.clipping_ratio, 6),
         "flat_top_run_count": clip.flat_run_count,
         "longest_flat_run_samples": clip.longest_flat_run_samples,
         "flat_top_ratio": _num(clip.flat_sample_count / n, 4),
@@ -672,11 +887,109 @@ def _phase(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     }
 
 
-def _head_tail(per_channel: list[dict[str, Any]], n: int) -> tuple[int, int]:
-    """Samples of leading and trailing silence; the shortest per channel is what the file has."""
+def _head_tail(per_channel: list[dict[str, Any]], n: int, joint: Any | None) -> tuple[int, int]:
+    """Samples of leading and trailing silence.
+
+    A stereo file uses the kept range of the stereo trim detector; otherwise the shortest
+    per channel is what the file has.
+    """
+    if joint is not None:
+        return joint.first, n - joint.last_exclusive
     head = min(d["trim"].first for d in per_channel)
     tail = min(n - d["trim"].last_exclusive for d in per_channel)
     return head, tail
+
+
+def _crest_db(buffer: audio_io.AudioBuffer) -> float:
+    sr = buffer.sample_rate
+    if buffer.n_channels == 2:
+        left, right = (_vector(c) for c in buffer.channels)
+        return libsonare.metering_crest_factor_db_stereo(left, right, sr)
+    return libsonare.metering_crest_factor_db(_vector(buffer.mono()), sr)
+
+
+def _noise_bands(noise: Any, sr: int) -> list[dict[str, Any]]:
+    """The noise floor per band on the detector's grid; bands narrower than a bin are left out."""
+    bins = libsonare.mastering_repair_noise_band_bins(sr, NOISE_FFT)
+    return [
+        {
+            "low_hz": _num(bins[k] * sr / NOISE_FFT, 1),
+            "high_hz": _num(min(bins[k + 1] * sr / NOISE_FFT, sr / 2), 1),
+            "floor_dbfs": _num(level, 1),
+        }
+        for k, level in enumerate(noise.band_floor_dbfs)
+        if bins[k] != bins[k + 1]
+    ]
+
+
+def _mono_compat(buffer: audio_io.AudioBuffer, warnings: list[str]) -> dict[str, Any]:
+    """The library's mono-fold check, overall and per log-spaced band."""
+    if buffer.n_channels != 2:
+        warnings.append("monoCompat needs a stereo file and was skipped.")
+        return {"applicable": False}
+    sr = buffer.sample_rate
+    left, right = (_vector(c) for c in buffer.channels)
+    whole = libsonare.mastering_analyze_stereo("stereo.monoCompatCheck", left, right, sr)
+    bands = libsonare.mastering_analyze_stereo("stereo.monoCompatCheckLogBands", left, right, sr)
+    return {
+        "applicable": True,
+        "likely_mono_compatible": bool(cast(Any, whole).likely_mono_compatible),
+        "stereo_correlation": _num(cast(Any, whole).correlation),
+        "side_to_mid_ratio": _num(cast(Any, whole).width),
+        "mono_peak_db": _db(cast(Any, whole).mono_peak ** 2),
+        "side_rms_db": _db(cast(Any, whole).side_rms ** 2),
+        "bands": [
+            {
+                "low_hz": _num(b.low_hz, 1),
+                "high_hz": _num(b.high_hz, 1),
+                "stereo_correlation": _num(b.correlation),
+                "side_rms_db": _db(b.side_rms**2),
+            }
+            for b in cast(Any, bands).bands
+        ],
+    }
+
+
+def _mastering_profile(buffer: audio_io.AudioBuffer, warnings: list[str]) -> dict[str, Any]:
+    """The mastering assistant's reading of loudness, spectral balance and dynamics."""
+    sr = buffer.sample_rate
+    if buffer.n_channels == 2:
+        left, right = (_vector(c) for c in buffer.channels)
+        profile = libsonare.mastering_audio_profile_stereo(left, right, sr)
+    else:
+        if buffer.n_channels > 2:
+            warnings.append("masteringProfile read the mono downmix of the channels.")
+        profile = libsonare.mastering_audio_profile(_vector(buffer.mono()), sr)
+    loud, spec, dyn = profile.loudness, profile.spectral, profile.dynamics
+    return {
+        "tempo_bpm": _num(profile.bpm, 2),
+        "tempo_confidence": _num(profile.bpm_confidence, 2),
+        "integrated_lufs": _num(loud.integrated_lufs, 2),
+        "loudness_range_lu": _num(loud.loudness_range_lu, 2),
+        "true_peak_dbtp": _num(loud.true_peak_dbtp, 2),
+        "crest_factor_db": _num(loud.crest_factor_db, 2),
+        "band_rms_db": {
+            "sub": _num(spec.sub_rms_db, 1),
+            "low": _num(spec.low_rms_db, 1),
+            "low_mid": _num(spec.low_mid_rms_db, 1),
+            "mid": _num(spec.mid_rms_db, 1),
+            "high_mid": _num(spec.high_mid_rms_db, 1),
+            "high": _num(spec.high_rms_db, 1),
+            "air": _num(spec.air_rms_db, 1),
+        },
+        "centroid_hz": _num(spec.centroid_hz, 1),
+        "rolloff_hz": _num(spec.rolloff_hz, 1),
+        "flatness_ratio": _num(spec.flatness, 6),
+        "short_term_loudness_spread_lu": _num(dyn.short_term_lufs_std, 2),
+        "attacks_per_sec": _num(dyn.attack_per_second, 2),
+        "sustain_ratio": _num(dyn.sustain_ratio, 3),
+    }
+
+
+_CHECKS: dict[str, Callable[[audio_io.AudioBuffer, list[str]], dict[str, Any]]] = {
+    "monoCompat": _mono_compat,
+    "masteringProfile": _mastering_profile,
+}
 
 
 def _issues(
@@ -687,6 +1000,9 @@ def _issues(
     phase: dict[str, Any],
     bandwidth: dict[str, Any],
     dc: list[float],
+    silent_ratio: float,
+    joint_trim: Any | None,
+    crest_db: float,
 ) -> list[dict[str, Any]]:
     sr = buffer.sample_rate
     suggested = {s["stage"] for s in stages}
@@ -716,13 +1032,17 @@ def _issues(
         per_channel, lambda d: d["clipping"].clipped_samples + d["clipping"].flat_sample_count
     )
     clip = found["clipping"]
+    clip_metrics = {
+        **_clip_metrics(clip, n, found["clip_regions"]),
+        "crest_factor_db": _num(crest_db, 2),
+    }
     clipped = clip.clipped_samples > 0 or clip.flat_run_count >= FLAT_RUNS_FLAG
     rows.append(
         {
             "issue": "clipping",
             "flagged": clipped,
             "channel": ch,
-            "metrics": _clip_metrics(clip, n),
+            "metrics": clip_metrics,
             "fix": "audio_repair stage 'declip'" if "declip" in suggested else None,
             "note": None if "declip" in suggested or not clipped else _reason(analysis, "declip"),
         }
@@ -778,14 +1098,17 @@ def _issues(
             "dereverb is never recommended automatically.",
         }
     )
-    head, tail = _head_tail(per_channel, n)
+    head, tail = _head_tail(per_channel, n, joint_trim)
     long_silence = max(head, tail) / sr > SILENCE_FLAG_SECONDS
     rows.append(
         {
             "issue": "silence",
             "flagged": long_silence,
             "channel": None,
-            "metrics": _silence_metrics(head, tail, sr),
+            "metrics": {
+                **_silence_metrics(head, tail, sr),
+                "silent_frame_ratio": _num(silent_ratio, 4),
+            },
             "fix": "audio_edit op 'trim_silence'" if long_silence else None,
             "note": None,
         }
@@ -797,7 +1120,7 @@ def _channel_detectors(found: dict[str, Any], n: int, sr: int) -> dict[str, Any]
     """One channel's detector results under the response's own key names."""
     trim = found["trim"]
     return {
-        "clipping": _clip_metrics(found["clipping"], n),
+        "clipping": _clip_metrics(found["clipping"], n, found["clip_regions"]),
         "clicks": _click_metrics(found["clicks"]),
         "crackle": _crackle_metrics(found["crackle"]),
         "noise": _noise_metrics(found["noise"]),
@@ -836,14 +1159,35 @@ async def _diagnose(args: DiagnoseArgs, ctx: ToolContext) -> ToolResult:
             buffer, "audio_diagnose.bandwidth", {}, lambda: bandwidth_limit(buffer.mono(), sr)
         )
         phase = _phase(buffer)
-        rows = _issues(buffer, per_channel, analysis, stages, phase, bandwidth, dc)
-        return {
+        joint = None
+        if buffer.n_channels == 2:
+            left, right = (_vector(c) for c in buffer.channels)
+            joint = libsonare.mastering_repair_detect_trim_range_stereo(left, right, sr)
+        silent_ratio = libsonare.metering_silence_ratio(_vector(buffer.mono()), sr)
+        rows = _issues(
+            buffer,
+            per_channel,
+            analysis,
+            stages,
+            phase,
+            bandwidth,
+            dc,
+            silent_ratio,
+            joint,
+            _crest_db(buffer),
+        )
+        _, found = _worst(per_channel, lambda d: d["noise"].floor_dbfs)
+        out = {
             "rows": rows,
             "stages": stages,
             "reasons": list(analysis.explanation),
             "per_channel": per_channel,
             "lufs": analysis.integrated_lufs,
+            "noise_bands": _noise_bands(found["noise"], sr),
         }
+        for check in args.checks or ():
+            out[check] = _CHECKS[check](buffer, warnings)
+        return out
 
     out = await jobs.run_blocking(work, ctx=ctx)
     if any(r["flagged"] and r["issue"] == "clipping" and r["fix"] is None for r in out["rows"]):
@@ -866,6 +1210,10 @@ async def _diagnose(args: DiagnoseArgs, ctx: ToolContext) -> ToolResult:
             for i, found in enumerate(out["per_channel"])
         ]
         data["integrated_lufs"] = _num(out["lufs"], 2)
+        data["noise_floor_bands"] = out["noise_bands"]
+    for check, key in (("monoCompat", "mono_compat"), ("masteringProfile", "mastering_profile")):
+        if check in out:
+            data[key] = out[check]
     window = _window_json(buffer)
     if window:
         data["window"] = window
@@ -1051,7 +1399,11 @@ def tools() -> list[ToolDef]:
                 "audio). In reference mode it takes exactly two files and runs the full "
                 "reference analysis (loudness match, tonal balance, match-EQ curve, delay) of "
                 "the first against the second, as when checking a mix against a reference "
-                "track or an original against a mastered copy. Do not use it for one file "
+                "track or an original against a mastered copy, and can write a level-matched "
+                "blend of the two (write_ab) for listening. Mode align gives the anchors that "
+                "place a take under a reference, and mode similarity shows how well the second "
+                "file matches each stretch of the first; both read chroma, so pitch content "
+                "only. Do not use it for one file "
                 "(audio_info, audio_loudness) or to change anything (audio_master matches a "
                 "reference). Example: "
                 '{"paths": ["mix.wav", "reference.wav"], "mode": "reference"}.'
@@ -1060,6 +1412,8 @@ def tools() -> list[ToolDef]:
             handler=_compare,
             read_only=True,
             truncatable=(
+                "alignment.anchors",
+                "similarity.best_matches",
                 "reference.match_eq_curve",
                 "reference.tonal_balance_log_bands",
                 "differences",
@@ -1074,7 +1428,8 @@ def tools() -> list[ToolDef]:
                 "Finds problems in a recording: clipping (including flat-topped plateaus below "
                 "full scale), clicks and pops, crackle, background noise level, mains hum, "
                 "reverberation, DC offset, phase problems and mono compatibility, a band limit "
-                "(low-pass or lossy source), and leading or trailing silence. Each issue is "
+                "(low-pass or lossy source), and leading or trailing silence; checks adds a "
+                "mono-fold analysis and the mastering assistant's profile. Each issue is "
                 "flagged with its measurements and a fix, and suggested_stages can be passed "
                 "unchanged to audio_repair. Use it before repairing, or to ask 'what is wrong "
                 "with this file'. Do not use it for loudness or tempo (audio_loudness, "

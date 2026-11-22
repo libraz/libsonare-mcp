@@ -4,9 +4,12 @@
 tool that reads musical context from a file, so a tempo is derived one way only.
 
 - Audio: the tempo map is what ``Project.auto_tempo`` installs on a scratch Project (its
-  candidates from ``Project.analyze_tempo``); key from ``detect_key_candidates``, chords from
-  ``detect_chords``, meter and sections from ``analyze``. Segments carry ``*_sec`` and, when
-  this libsonare converts seconds to PPQ, ``*_ppq`` too.
+  candidates from ``Project.analyze_tempo``); the key is the full ``analyze`` result's, ranked
+  first, ahead of the ``detect_key_candidates`` chroma ranking; chords come from
+  ``detect_chords``, meter and sections from ``analyze``. ``tempo_candidates``,
+  ``full_analysis`` and ``ranked_keys`` are the shared calls, so ``audio_analyze`` reports the
+  same tempo and key. Segments carry ``*_sec`` and, when this libsonare converts seconds to
+  PPQ, ``*_ppq`` too.
 - SMF: tempo map and meter from a scratch ``Project.import_smf``.
 - Project: tempo map and meter from the project; annotations through the project's readers.
 
@@ -76,12 +79,78 @@ def derive_leadsheet(
     )
 
 
-def _tempo_rows(candidates: list[dict[str, object]]) -> tuple[dict[str, Any], ...]:
-    rows = cast(list[dict[str, Any]], candidates)
+def tempo_candidates(mono: np.ndarray, sample_rate: int) -> tuple[dict[str, Any], ...]:
+    """Tempo candidates (primary, half, double) of ``Project.analyze_tempo``, best first."""
+    scratch = libsonare.Project()
+    scratch.set_sample_rate(sample_rate)
+    rows = cast(list[dict[str, Any]], scratch.analyze_tempo(mono, sample_rate))
     return tuple(
         {"label": c["label"], "tempo_bpm": float(c["bpm"]), "confidence": float(c["confidence"])}
         for c in rows
     )
+
+
+def full_analysis(
+    mono: np.ndarray,
+    sample_rate: int,
+    *,
+    use_triads_only: bool = True,
+    detect_chord_inversions: bool = False,
+    compute_tempo_curve: bool = False,
+) -> libsonare.AnalysisResult:
+    """The one ``analyze`` call whose key, meter, sections and beats every tool reports."""
+    return libsonare.analyze(
+        cast(Any, mono),
+        sample_rate,
+        use_triads_only=use_triads_only,
+        detect_chord_inversions=detect_chord_inversions,
+        compute_tempo_curve=compute_tempo_curve,
+    )
+
+
+def ranked_keys(
+    mono: np.ndarray,
+    sample_rate: int,
+    analysis: libsonare.AnalysisResult,
+    *,
+    profile: libsonare.KeyProfile | None = None,
+    genre_hint: libsonare.GenreHint | None = None,
+) -> tuple[dict[str, Any], ...]:
+    """Key candidates, best first.
+
+    The full analysis weights the bass, which settles relative major/minor pairs the plain
+    chroma ranking gets wrong, so its key leads and the chroma ranking supplies the rest.
+    An explicit ``profile`` or ``genre_hint`` asks for the chroma ranking itself.
+    """
+    found = libsonare.detect_key_candidates(
+        cast(Any, mono), sample_rate, profile=profile, genre_hint=genre_hint
+    )
+    rows = [
+        {
+            "tonic": str(c.key.root),
+            "tonic_pc": int(c.key.root),
+            "mode": c.key.mode,
+            "confidence": c.key.confidence,
+            "correlation": c.correlation,
+        }
+        for c in found
+    ]
+    if profile is not None or genre_hint is not None:
+        return tuple(rows)
+    top = analysis.key
+    lead = next(
+        (r for r in rows if r["tonic_pc"] == int(top.root) and r["mode"] == top.mode),
+        {"correlation": None},
+    )
+    head = {
+        **lead,
+        "tonic": str(top.root),
+        "tonic_pc": int(top.root),
+        "mode": top.mode,
+        "confidence": top.confidence,
+    }
+    rest = [r for r in rows if r is not lead]
+    return (head, *rest)
 
 
 def _timed(
@@ -101,22 +170,22 @@ def _from_audio(
     mono, sr = buffer.mono(), buffer.sample_rate
     scratch = libsonare.Project()
     scratch.set_sample_rate(sr)
+    analysis = full_analysis(mono, sr) if {"meter", "sections", "key"} & set(wanted) else None
     out: dict[str, Any] = {}
     confidence: dict[str, float] = {}
     warnings: list[str] = []
     if "tempo" in wanted:
-        candidates = scratch.analyze_tempo(mono, sr)
-        if not 0 <= tempo_candidate < len(candidates):
+        tempo_rows = tempo_candidates(mono, sr)
+        if not 0 <= tempo_candidate < len(tempo_rows):
             raise ToolError(
-                f"{tool}: tempo derivation found {len(candidates)} candidate(s) in {path.name}, "
+                f"{tool}: tempo derivation found {len(tempo_rows)} candidate(s) in {path.name}, "
                 f"so tempo_candidate {tempo_candidate} does not exist. Pass a smaller "
                 "tempo_candidate, or give the tempo explicitly with tempo_bpm."
             )
         scratch.auto_tempo(mono, sr, candidate_index=tempo_candidate)
-        rows = _tempo_rows(candidates)
-        out["tempo_candidates"] = rows
+        out["tempo_candidates"] = tempo_rows
         out["tempo_segments"] = tuple(project.read_tempo(scratch))
-        confidence["tempo"] = rows[tempo_candidate]["confidence"]
+        confidence["tempo"] = tempo_rows[tempo_candidate]["confidence"]
         beats = libsonare.detect_beats(mono, sr)
         out["first_beat_sec"] = float(beats[0]) if len(beats) else None
     to_ppq = getattr(scratch, "seconds_to_ppq", None) if "tempo" in wanted else None
@@ -124,8 +193,7 @@ def _from_audio(
         warnings.append(
             project.missing_entry_warning("*_ppq segment positions", "Project.seconds_to_ppq")
         )
-    if "meter" in wanted or "sections" in wanted:
-        analysis = libsonare.analyze(mono, sr)
+    if analysis is not None:
         if "meter" in wanted:
             meter = analysis.time_signature
             out["time_signatures"] = (
@@ -138,19 +206,13 @@ def _from_audio(
             ]
             out["section_segments"] = _timed(sections, to_ppq)
     if "key" in wanted:
-        ranked = libsonare.detect_key_candidates(mono, sr)
-        keys = [
-            {
-                "tonic": str(c.key.root),
-                "tonic_pc": int(c.key.root),
-                "mode": c.key.mode,
-                "confidence": c.key.confidence,
-            }
-            for c in ranked[:KEY_CANDIDATES]
-        ]
+        keys = list(
+            ranked_keys(mono, sr, cast(libsonare.AnalysisResult, analysis))[:KEY_CANDIDATES]
+        )
         out["key_candidates"] = tuple(keys)
         if keys:
-            segment = {"start_sec": 0.0, "end_sec": buffer.duration, **keys[0]}
+            top = {k: v for k, v in keys[0].items() if k != "correlation"}
+            segment = {"start_sec": 0.0, "end_sec": buffer.duration, **top}
             out["key_segments"] = _timed([segment], to_ppq)
             confidence["key"] = keys[0]["confidence"]
     if "chords" in wanted:

@@ -16,6 +16,7 @@ from __future__ import annotations
 import bisect
 import csv
 import glob
+import itertools
 import math
 import re
 from collections.abc import Callable, Sequence
@@ -27,7 +28,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import audio_io, cache, catalog, jobs, paths
+from ..core import audio_io, cache, catalog, jobs, leadsheet, paths
 from ..core.errors import ToolError, is_library_error
 from ..core.schema import (
     DetailArgs,
@@ -335,6 +336,7 @@ INFO_FULL_ONLY = ("tags", "size_bytes", "dc_offset_ratio", "silence_ratio", "cli
 def _measure_levels(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     sr = buffer.sample_rate
     auds = _channel_audio(buffer)
+    planes = [cast(Any, np.ascontiguousarray(ch, dtype=np.float32)) for ch in buffer.channels]
     clip_total = 0
     clip_regions = 0
     for a in auds:
@@ -342,8 +344,8 @@ def _measure_levels(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
         clip_total += int(report.clipped_samples)
         clip_regions += len(report.regions)
     out: dict[str, Any] = {
-        "peak_db": _num(max(a.peak_db() for a in auds), 2),
-        "rms_db": _num(_mean_power_db([a.rms_db() for a in auds]), 2),
+        "peak_db": _num(max(libsonare.metering_peak_db(p, sr) for p in planes), 2),
+        "rms_db": _num(_mean_power_db([libsonare.metering_rms_db(p, sr) for p in planes]), 2),
         "true_peak_dbtp": _num(max(a.true_peak_dbtp() for a in auds), 2),
         "dc_offset_ratio": _num(max(abs(a.dc_offset()) for a in auds), 6),
         "clipped_samples": clip_total,
@@ -462,10 +464,11 @@ Aspect = Literal[
     "timbre",
     "dynamics",
     "rhythm",
+    "hits",
 ]
 ASPECTS: tuple[str, ...] = tuple(Aspect.__args__)  # type: ignore[attr-defined]
 DEFAULT_ASPECTS: list[Aspect] = ["tempo", "meter", "key", "chords", "sections"]
-PagedList = Literal["beats", "onsets", "chords", "tempoCurve"]
+PagedList = Literal["beats", "onsets", "chords", "tempoCurve", "hits"]
 MAX_OFFSET = 2**31 - 1
 
 
@@ -476,7 +479,8 @@ class AnalyzeArgs(DetailArgs):
         min_length=1,
         description=(
             "What to report: tempo, beats, onsets, meter, key, chords, sections, melody, "
-            "tuning, timbre, dynamics, rhythm. Defaults to tempo, meter, key, chords, sections."
+            "tuning, timbre, dynamics, rhythm, hits (percussive events with strength). "
+            "Defaults to tempo, meter, key, chords, sections."
         ),
     )
     n_key_candidates: int = Field(
@@ -489,6 +493,42 @@ class AnalyzeArgs(DetailArgs):
     detect_chord_inversions: bool = Field(
         default=False, description="Detect inversions and write slash chords (C/E)."
     )
+    chords_chroma_method: libsonare.ChordChromaMethod | None = Field(
+        default=None,
+        description=(
+            "Chroma the chord detector reads: stft, nnls or cqt. Giving this or "
+            "chords_min_duration_sec runs the standalone chord detector instead of the full "
+            "analysis (its default is cqt); omit both for the analysis chords."
+        ),
+    )
+    chords_min_duration_sec: float | None = Field(
+        default=None,
+        gt=0.0,
+        le=30.0,
+        description="Shortest chord kept, in seconds (standalone detector; its default is 0.3).",
+    )
+    chords_functions: bool = Field(
+        default=False,
+        description=(
+            "Add each chord's roman numeral and harmonic function (tonic, subdominant, "
+            "dominant, ...) relative to the reported key."
+        ),
+    )
+    key_profile: libsonare.KeyProfile | None = Field(
+        default=None,
+        description=(
+            "Key-profile table for the key estimate: krumhanslSchmuckler, temperley, shaath, "
+            "faraldoEdmt, faraldoEdma, faraldoEdmm or bellmanBudge. Giving it or genre_hint "
+            "ranks the keys by chroma alone; omit both for the full analysis key."
+        ),
+    )
+    genre_hint: libsonare.GenreHint | None = Field(
+        default=None,
+        description=(
+            "Genre prior for the key estimate: auto, edm, electronic, dance, pop, classical or "
+            "jazz. See key_profile for how it changes the ranking."
+        ),
+    )
     compute_tempo_curve: bool = Field(
         default=False,
         description="Also return the local tempo at every beat, for material whose tempo moves.",
@@ -497,7 +537,7 @@ class AnalyzeArgs(DetailArgs):
         default=None,
         alias="list",
         description=(
-            "Which list 'offset' pages through: beats, onsets, chords or tempoCurve. Omit it "
+            "Which list 'offset' pages through: beats, onsets, chords, tempoCurve or hits. Omit it "
             "when only one of these lists is requested; the other lists start at their first "
             "item and obey 'limit'."
         ),
@@ -513,7 +553,9 @@ class AnalyzeArgs(DetailArgs):
         default=DEFAULT_LIMIT,
         ge=1,
         le=1000,
-        description="Maximum items per paged list (beats, onsets, chords, tempoCurve), 1-1000.",
+        description=(
+            "Maximum items per paged list (beats, onsets, chords, tempoCurve, hits), 1-1000."
+        ),
     )
     resolution: Resolution = Field(
         default="none",
@@ -531,7 +573,7 @@ class AnalyzeArgs(DetailArgs):
 
 def _paged_names(args: AnalyzeArgs) -> list[str]:
     """The lists this request returns that ``offset`` and ``limit`` page."""
-    names = [n for n in ("beats", "onsets", "chords") if n in args.aspects]
+    names = [n for n in ("beats", "onsets", "chords", "hits") if n in args.aspects]
     if "tempo" in args.aspects and args.compute_tempo_curve:
         names.append("tempoCurve")
     return names
@@ -562,8 +604,8 @@ def _run_analysis(buffer: audio_io.AudioBuffer, args: AnalyzeArgs, ctx: ToolCont
 
     def compute() -> Any:
         ctx.progress_from_thread(0.2, "analysing")
-        return libsonare.analyze(
-            cast(Any, buffer.mono()),
+        return leadsheet.full_analysis(
+            buffer.mono(),
             buffer.sample_rate,
             use_triads_only=not args.chords_seventh,
             detect_chord_inversions=args.detect_chord_inversions,
@@ -571,6 +613,44 @@ def _run_analysis(buffer: audio_io.AudioBuffer, args: AnalyzeArgs, ctx: ToolCont
         )
 
     return _cached(buffer, "analyze", key, compute)
+
+
+def _key_name(row: dict[str, Any]) -> str:
+    return f"{row['tonic']} {row['mode']}"
+
+
+def _chord_source(buffer: audio_io.AudioBuffer, args: AnalyzeArgs, result: Any) -> list[Any]:
+    """The analysis chords, or the standalone detector's when a chord option asks for it."""
+    options = {
+        "chroma_method": args.chords_chroma_method,
+        "min_duration_sec": args.chords_min_duration_sec,
+    }
+    given = {k: v for k, v in options.items() if v is not None}
+    if not given:
+        return list(result.chords)
+    key = {**given, "seventh": args.chords_seventh, "inversions": args.detect_chord_inversions}
+    return list(
+        _cached(
+            buffer,
+            "detect_chords",
+            key,
+            lambda: (
+                libsonare.detect_chords(
+                    cast(Any, buffer.mono()),
+                    buffer.sample_rate,
+                    use_triads_only=not args.chords_seventh,
+                    detect_inversions=args.detect_chord_inversions,
+                    **given,
+                ).chords
+            ),
+        )
+    )
+
+
+def _chord_functions(chords: list[Any], key: dict[str, Any]) -> list[Any]:
+    """Functional labels of ``chords`` in ``key``, one per chord."""
+    found = libsonare.chord_functions(chords, (libsonare.PitchClass(key["tonic_pc"]), key["mode"]))
+    return list(found) if len(found) == len(chords) else []
 
 
 def _downbeat_indices(result: Any) -> list[int]:
@@ -613,21 +693,30 @@ def _analyze_blocking(
             f"times are on the file's timeline; bar numbers count from {format_time(offset)}"
         )
 
+    mono, sr = buffer.mono(), buffer.sample_rate
     if "tempo" in aspects:
+        found_tempo = _cached(
+            buffer, "tempo_candidates", {}, lambda: leadsheet.tempo_candidates(mono, sr)
+        )
+        best = found_tempo[0]
         candidates = [
-            {"tempo_bpm": _num(c.bpm, 2), "confidence": _num(c.confidence), "relation": c.relation}
-            for c in result.bpm_candidates
+            {
+                "tempo_bpm": _num(c["tempo_bpm"], 2),
+                "confidence": _num(c["confidence"]),
+                "relation": c["label"],
+            }
+            for c in found_tempo
         ]
         tempo: dict[str, Any] = {
-            "tempo_bpm": _num(result.bpm, 2),
-            "confidence": _num(result.bpm_confidence),
+            "tempo_bpm": _num(best["tempo_bpm"], 2),
+            "confidence": _num(best["confidence"]),
             "alternatives": candidates if full else candidates[:3],
         }
         data["tempo"] = tempo
-        if result.bpm_confidence < LOW_CONFIDENCE:
+        if best["confidence"] < LOW_CONFIDENCE:
             warnings.append(
-                f"tempo confidence is {result.bpm_confidence:.2f}; check half and double time "
-                f"({result.bpm / 2:.1f} / {result.bpm * 2:.1f} BPM)"
+                f"tempo confidence is {best['confidence']:.2f}; check half and double time "
+                f"({best['tempo_bpm'] / 2:.1f} / {best['tempo_bpm'] * 2:.1f} BPM)"
             )
         if args.compute_tempo_curve:
             curve = [
@@ -668,30 +757,38 @@ def _analyze_blocking(
     if "onsets" in aspects:
         onsets = _cached(buffer, "onsets", {}, lambda: audio_io.to_sonare(buffer).detect_onsets())
         data["onsets"] = page([at(float(t)) for t in onsets], "onsets")
-    if "key" in aspects:
-        found = _cached(
-            buffer, "key_candidates", {}, lambda: audio_io.to_sonare(buffer).detect_key_candidates()
+    keys: list[dict[str, Any]] = []
+    if "key" in aspects or args.chords_functions:
+        keys = list(
+            _cached(
+                buffer,
+                "ranked_keys",
+                {"profile": args.key_profile, "genre_hint": args.genre_hint},
+                lambda: leadsheet.ranked_keys(
+                    mono, sr, result, profile=args.key_profile, genre_hint=args.genre_hint
+                ),
+            )
         )
-        data["key"] = {
-            "name": result.key.name,
-            "confidence": _num(result.key.confidence),
-        }
+    if "key" in aspects:
+        data["key"] = {"name": _key_name(keys[0]), "confidence": _num(keys[0]["confidence"])}
         data["key_candidates"] = [
             {
-                "key": c.key.name,
-                "confidence": _num(c.key.confidence),
-                "correlation": _num(c.correlation),
+                "key": _key_name(c),
+                "confidence": _num(c["confidence"]),
+                "correlation": _num(c["correlation"]),
             }
-            for c in found[: args.n_key_candidates]
+            for c in keys[: args.n_key_candidates]
         ]
-        if result.key.confidence < LOW_CONFIDENCE:
+        if keys[0]["confidence"] < LOW_CONFIDENCE:
             warnings.append(
-                f"key confidence is {result.key.confidence:.2f}; compare key_candidates "
+                f"key confidence is {keys[0]['confidence']:.2f}; compare key_candidates "
                 "(relative major/minor pairs are easily confused)"
             )
     if "chords" in aspects:
+        chords = _chord_source(buffer, args, result)
+        functions = _chord_functions(chords, keys[0]) if args.chords_functions else []
         rows = []
-        for c in result.chords:
+        for index, c in enumerate(chords):
             row = {
                 "start_sec": round(c.start_sec + offset, 3),
                 "end_sec": round(c.end_sec + offset, 3),
@@ -701,10 +798,14 @@ def _analyze_blocking(
             }
             if full:
                 row.update(root=c.root_name, quality=c.quality, bass=c.bass_name)
-                row["roman"] = c.roman_numeral or None
+                # The standalone detector's chords carry no numeral; chords_functions adds it.
+                row["roman"] = getattr(c, "roman_numeral", None) or None
+            if functions:
+                row["roman"] = functions[index].roman_numeral or None
+                row["function"] = functions[index].function
             rows.append(row)
         data["chords"] = page(rows, "chords")
-        data["chord_count"] = len(result.chords)
+        data["chord_count"] = len(chords)
     if "sections" in aspects:
         rows = []
         for s in result.sections:
@@ -719,6 +820,20 @@ def _analyze_blocking(
             rows.append(row)
         data["sections"] = rows
         data["form"] = result.form
+    if "hits" in aspects:
+        events = _cached(buffer, "hits", {}, lambda: libsonare.extract_percussive_events(mono, sr))
+        rows = []
+        for h in events:
+            row = {**at(h.onset_sample / sr), "strength": _num(h.strength)}
+            if full:
+                row.update(
+                    end_sec=_num(h.offset_sample / sr + offset),
+                    peak_db=_num(20.0 * math.log10(max(h.peak_amplitude, 1e-9)), 1),
+                    percussive_ratio=_num(h.percussive_ratio),
+                )
+            rows.append(row)
+        data["hits"] = page(rows, "hits")
+        data["hit_count"] = len(events)
     if "melody" in aspects:
         m = result.melody
         data["melody"] = {
@@ -782,7 +897,7 @@ def _analyze_summary(data: dict[str, Any]) -> str:
         parts.append(f"{data['chord_count']} chords")
     if "sections" in data:
         parts.append(f"{len(data['sections'])} sections")
-    for name in ("beats", "onsets"):
+    for name in ("beats", "onsets", "hits"):
         if name in data:
             parts.append(f"{len(data[name])} {name} listed")
     text = ", ".join(parts) if parts else "analysis done"
@@ -806,6 +921,10 @@ def _analyze_probe(fx: Fixtures) -> dict[str, Any]:
         "chords_seventh": True,
         "detect_chord_inversions": True,
         "compute_tempo_curve": True,
+        "chords_chroma_method": "cqt",
+        "chords_functions": True,
+        "key_profile": "temperley",
+        "genre_hint": "pop",
         "list": "chords",
         "limit": 1000,
         "resolution": "fine",
@@ -923,6 +1042,25 @@ def _preview(buffer: audio_io.AudioBuffer, names: list[str]) -> list[dict[str, A
     ]
 
 
+def _vec(samples: np.ndarray) -> Any:
+    return cast(Any, np.ascontiguousarray(samples, dtype=np.float32))
+
+
+def _program_lufs(buffer: audio_io.AudioBuffer) -> float:
+    """Integrated loudness as the playback renderer's meter reads it, fed one second at a time."""
+    meter = libsonare.PlaybackLoudnessMeter(
+        num_channels=buffer.n_channels, sample_rate=buffer.sample_rate
+    )
+    try:
+        inter = _interleaved(buffer)
+        step = buffer.sample_rate * buffer.n_channels
+        for start in range(0, inter.size, step):
+            meter.push_interleaved(inter[start : start + step])
+        return float(meter.integrated_lufs)
+    finally:
+        meter.close()
+
+
 def _measure_loudness(buffer: audio_io.AudioBuffer, names: list[str]) -> dict[str, Any]:
     sr = buffer.sample_rate
     n = buffer.n_channels
@@ -941,7 +1079,10 @@ def _measure_loudness(buffer: audio_io.AudioBuffer, names: list[str]) -> dict[st
         "sample_peak_db": _num(max(a.peak_db() for a in auds), 2),
         "plr_db": _num(true_peak - lufs.integrated_lufs, 2),
         "crest_factor_db": _num(mono_audio.crest_factor_db(), 2),
-        "dynamic_range_db": _num(mono_audio.dynamic_range().dynamic_range_db, 2),
+        "dynamic_range_db": _num(
+            libsonare.metering_dynamic_range(_vec(buffer.mono()), sr).dynamic_range_db, 2
+        ),
+        "playback_program_lufs": _num(_program_lufs(buffer), 2),
         "clipped_samples": sum(int(a.detect_clipping().clipped_samples) for a in auds),
         "stereo_correlation": None,
         "stereo_width": None,
@@ -1083,6 +1224,13 @@ class PitchArgs(DetailArgs):
             "notes of a MIDI file ({midi, track}). Omit to compare with equal temperament only."
         ),
     )
+    note_pitch_detail: bool = Field(
+        default=False,
+        description=(
+            "Split each note's pitch into its centre, slow drift and vibrato: adds "
+            "center_hz, drift_range_cents and vibrato_extent_cents to every note."
+        ),
+    )
     resolution: Resolution = Field(
         default="none", description=RESOLUTION_HELP + " Series are in Hz."
     )
@@ -1172,9 +1320,26 @@ def _extract_notes(buffer: audio_io.AudioBuffer, track: _Track) -> list[dict[str
                 "f0_hz": float(n.median_hz),
                 "midi_float": _hz_to_midi(float(n.median_hz)),
                 "stability": float(n.f0_stability),
+                "frames": (int(n.frame_start), int(n.frame_end)),
             }
         )
     return notes
+
+
+def _note_pitch_detail(track: _Track, sr: int, note: dict[str, Any]) -> dict[str, Any]:
+    """Centre, drift and vibrato of one note's f0 frames."""
+    first, last = note["frames"]
+    f0 = np.nan_to_num(track.f0[first:last], nan=0.0)
+    parts = libsonare.decompose_note_pitch(
+        f0, sr / track.hop, note["f0_hz"], voiced=track.voiced[first:last].astype(int)
+    )
+    drift = np.asarray(parts.drift_cents, dtype=float)
+    vibrato = np.asarray(parts.vibrato_cents, dtype=float)
+    return {
+        "center_hz": _num(parts.center_hz, 2),
+        "drift_range_cents": _num(np.ptp(drift), 1) if drift.size else None,
+        "vibrato_extent_cents": _num(np.abs(vibrato).max(), 1) if vibrato.size else None,
+    }
 
 
 def _scale_pitch_classes(tool: str, key: str) -> set[int]:
@@ -1306,6 +1471,8 @@ def _pitch_blocking(buffer: audio_io.AudioBuffer, args: PitchArgs) -> dict[str, 
             "f0_hz": _num(n["f0_hz"], 2),
             "note_offset_cents": _num((n["midi_float"] - midi_n) * 100.0, 1),
         }
+        if args.note_pitch_detail:
+            row.update(_note_pitch_detail(track, sr, n))
         if "deviation_cents" in n:
             row["target"] = _note_name(n["target_midi"])
             row["deviation_cents"] = _num(n["deviation_cents"], 1)
@@ -1351,6 +1518,7 @@ def _pitch_probe(fx: Fixtures) -> dict[str, Any]:
     return {
         "path": str(fx.song_3min),
         "reference": {"key": "C major"},
+        "note_pitch_detail": True,
         "resolution": "fine",
         "detail": "full",
     }
@@ -1371,11 +1539,29 @@ Feature = Literal[
     "tonnetz",
     "onsetStrength",
     "tempogram",
+    "chromaCqt",
+    "chromaCens",
+    "nnlsChroma",
+    "bassChroma",
+    "mfccDelta",
+    "spectralFlux",
+    "poly",
+    "onsetStrengthMulti",
+    "plp",
+    "fourierTempogram",
+    "cyclicTempogram",
+    "tempogramRatio",
+    "spectrum",
 ]
 FEATURE_NAMES: tuple[str, ...] = tuple(Feature.__args__)  # type: ignore[attr-defined]
 DEFAULT_FEATURES: list[Feature] = ["centroid", "bandwidth", "rolloff", "flatness", "zcr", "rms"]
 TONNETZ_LABELS = ["fifth_x", "fifth_y", "minor_x", "minor_y", "major_x", "major_y"]
 TEMPO_BPM_RANGE = (30.0, 300.0)
+TEMPOGRAM_WIN = 384
+TEMPOGRAMS = ("tempogram", "tempogramRatio")
+# Octave bands of the spectrum feature: lower edges from 31.25 Hz, as many as fit below Nyquist.
+SPECTRUM_FIRST_BAND_HZ = 31.25
+SPECTRUM_N_FFT = 2048
 
 
 class FeaturesArgs(DetailArgs):
@@ -1384,9 +1570,18 @@ class FeaturesArgs(DetailArgs):
         default_factory=lambda: list(DEFAULT_FEATURES),
         min_length=1,
         description=(
-            "Features: centroid, bandwidth, rolloff, flatness, contrast, zcr, rms, mfcc, chroma, "
-            "tonnetz, onsetStrength, tempogram. Defaults to centroid, bandwidth, rolloff, "
-            "flatness, zcr, rms."
+            "Features: centroid, bandwidth, rolloff, flatness, contrast, zcr, rms, mfcc, "
+            "mfccDelta, chroma, chromaCqt, chromaCens, nnlsChroma, bassChroma, tonnetz, "
+            "onsetStrength, onsetStrengthMulti, spectralFlux, poly, plp, tempogram, "
+            "fourierTempogram, cyclicTempogram, tempogramRatio, spectrum (octave-band level in "
+            "dB over time). Defaults to centroid, bandwidth, rolloff, flatness, zcr, rms."
+        ),
+    )
+    tempogram_mode: libsonare.TempogramMode | None = Field(
+        default=None,
+        description=(
+            "Tempogram method for tempogram: autocorrelation or cosine. Omit for the "
+            "library default (autocorrelation)."
         ),
     )
     aggregate: Literal["stats", "series", "export"] = Field(
@@ -1425,10 +1620,39 @@ def _matrix(values: Any) -> np.ndarray:
     return arr.reshape(1, -1) if arr.ndim == 1 else arr
 
 
-def _feature_matrix(buffer: audio_io.AudioBuffer, name: str) -> tuple[np.ndarray, list[str]]:
+def _spectrum_bands(buffer: audio_io.AudioBuffer) -> tuple[np.ndarray, list[str]]:
+    """Octave-band levels in dB (rows) of each ``HOP`` frame, from ``metering_spectrum``."""
+    sr = buffer.sample_rate
+    mono = np.pad(np.ascontiguousarray(buffer.mono(), dtype=np.float32), (0, SPECTRUM_N_FFT))
+    edges = [e for e in (SPECTRUM_FIRST_BAND_HZ * 2.0**i for i in range(16)) if e < sr / 2]
+    n = max(1, -(-buffer.frames // HOP))
+    power = np.stack(
+        [
+            np.asarray(
+                libsonare.metering_spectrum(
+                    cast(Any, mono[i * HOP : i * HOP + SPECTRUM_N_FFT]), sr, n_fft=SPECTRUM_N_FFT
+                ).power,
+                dtype=np.float64,
+            )
+            for i in range(n)
+        ]
+    )
+    freqs = np.fft.rfftfreq(SPECTRUM_N_FFT, 1.0 / sr)
+    bounds = [*edges, sr / 2 + 1.0]
+    rows = []
+    for low, high in itertools.pairwise(bounds):
+        band = power[:, (freqs >= low) & (freqs < high)].sum(axis=1)
+        rows.append(10.0 * np.log10(np.maximum(band, 1e-12)))
+    return np.asarray(rows, dtype=np.float32), [f"band_{e:g}_hz" for e in edges]
+
+
+def _feature_matrix(
+    buffer: audio_io.AudioBuffer, name: str, tempogram_mode: str | None = None
+) -> tuple[np.ndarray, list[str]]:
     """Feature as a ``(rows, frames)`` array with row labels, at hop 512 and the file's own rate."""
     sr = buffer.sample_rate
     audio = audio_io.to_sonare(buffer)
+    mono = cast(Any, buffer.mono())
     simple: dict[str, Callable[[], Any]] = {
         "centroid": audio.spectral_centroid,
         "bandwidth": audio.spectral_bandwidth,
@@ -1451,19 +1675,58 @@ def _feature_matrix(buffer: audio_io.AudioBuffer, name: str) -> tuple[np.ndarray
         if name == "chroma":
             return _matrix(chroma.features), list(NOTE_NAMES)
         return _matrix(libsonare.tonnetz(chroma.features)), TONNETZ_LABELS
-    matrix = _matrix(libsonare.tempogram(audio.onset_strength(), sr, HOP))
+    chromas: dict[str, Callable[..., Any]] = {
+        "chromaCqt": libsonare.chroma_cqt,
+        "chromaCens": libsonare.chroma_cens,
+        "bassChroma": libsonare.bass_chroma,
+    }
+    if name in chromas:
+        return _matrix(chromas[name](mono, sr, hop_length=HOP).features), list(NOTE_NAMES)
+    if name == "nnlsChroma":
+        return _matrix(libsonare.nnls_chroma(mono, sr, hop_length=HOP)), list(NOTE_NAMES)
+    if name == "mfccDelta":
+        matrix = _matrix(libsonare.mel_delta(_matrix(audio.mfcc().coefficients)))
+        return matrix, [f"mfcc_delta_{i}" for i in range(matrix.shape[0])]
+    if name == "spectralFlux":
+        return _matrix(libsonare.spectral_flux(mono, sr, hop_length=HOP)), [name]
+    if name == "poly":
+        matrix = _matrix(libsonare.poly_features(mono, sr, hop_length=HOP))
+        return matrix, [f"coefficient_{i}" for i in range(matrix.shape[0])]
+    if name == "onsetStrengthMulti":
+        matrix = _matrix(libsonare.onset_strength_multi(mono, sr, hop_length=HOP))
+        return matrix, [f"band_{i}" for i in range(matrix.shape[0])]
+    if name == "spectrum":
+        return _spectrum_bands(buffer)
+    envelope = audio.onset_strength()
+    if name == "plp":
+        return _matrix(libsonare.plp(envelope, sr, HOP)), [name]
+    if name == "fourierTempogram":
+        matrix = _matrix(libsonare.fourier_tempogram(envelope, sr, HOP, TEMPOGRAM_WIN))
+        return matrix, [f"bin_{i}" for i in range(matrix.shape[0])]
+    if name == "cyclicTempogram":
+        matrix = _matrix(libsonare.cyclic_tempogram(envelope, sr, HOP, TEMPOGRAM_WIN))
+        return matrix, [f"bin_{i}" for i in range(matrix.shape[0])]
+    mode: dict[str, Any] = {} if tempogram_mode is None else {"mode": tempogram_mode}
+    base = libsonare.tempogram(envelope, sr, HOP, TEMPOGRAM_WIN, **mode)
+    if name == "tempogramRatio":
+        ratios = np.asarray(libsonare.tempogram_ratio(base, sr, HOP), dtype=np.float32)
+        return ratios.reshape(-1, 1), [f"factor_{i}" for i in range(ratios.size)]
+    matrix = _matrix(base)
     return matrix, [f"lag_{i}" for i in range(matrix.shape[0])]
 
 
 def _compact(
     name: str, matrix: np.ndarray, labels: list[str], sr: int
 ) -> tuple[np.ndarray, list[str]]:
-    """Statistics/series form: the tempogram is reduced to its strongest tempo per frame."""
-    if name != "tempogram":
+    """Statistics/series form: a tempogram is reduced to its strongest tempo per frame."""
+    if name not in ("tempogram", "fourierTempogram"):
         return matrix, labels
-    lags = np.arange(matrix.shape[0])
+    rows = np.arange(matrix.shape[0])
     with np.errstate(divide="ignore"):
-        bpm = 60.0 * sr / (HOP * lags)
+        if name == "tempogram":
+            bpm = 60.0 * sr / (HOP * rows)
+        else:
+            bpm = 60.0 * rows * sr / (HOP * TEMPOGRAM_WIN)
     allowed = (bpm >= TEMPO_BPM_RANGE[0]) & (bpm <= TEMPO_BPM_RANGE[1])
     best = np.argmax(np.where(allowed[:, None], matrix, -np.inf), axis=0)
     return bpm[best].astype(np.float32).reshape(1, -1), ["tempo_bpm"]
@@ -1527,8 +1790,10 @@ def _features_blocking(
     try:
         for i, name in enumerate(args.features):
             ctx.progress_from_thread(i / len(args.features), f"computing {name}")
-            compute: Callable[[], Any] = lambda n=name: _feature_matrix(buffer, n)  # noqa: E731
-            if name == "tempogram":
+            compute: Callable[[], Any] = lambda n=name: _feature_matrix(  # noqa: E731
+                buffer, n, args.tempogram_mode
+            )
+            if name in TEMPOGRAMS:
                 matrix, labels = compute()
             else:
                 matrix, labels = _cached(buffer, "audio_features", {"feature": name}, compute)
@@ -1583,11 +1848,16 @@ def _features_blocking(
         data["series"] = series
     if files:
         data["files"] = files
-    if "tempogram" in args.features:
-        data["warnings"] = [
-            "tempogram statistics and series show the strongest tempo (BPM) per frame; export "
-            "writes the full lag matrix"
-        ]
+    notes: list[str] = []
+    if {"tempogram", "fourierTempogram"} & set(args.features):
+        notes.append(
+            "tempogram and fourierTempogram statistics and series show the strongest tempo "
+            "(BPM) per frame; export writes the full matrix"
+        )
+    if "tempogramRatio" in args.features:
+        notes.append("tempogramRatio is one value per tempo factor for the whole audio")
+    if notes:
+        data["warnings"] = notes
     return data
 
 
@@ -1611,7 +1881,15 @@ def _features_probe(fx: Fixtures) -> dict[str, Any]:
 
 # --- tool table -------------------------------------------------------------------------
 
-_ANALYZE_TRUNCATABLE = ("melody_contour", "tempo_curve", "beats", "onsets", "chords", "sections")
+_ANALYZE_TRUNCATABLE = (
+    "melody_contour",
+    "tempo_curve",
+    "beats",
+    "onsets",
+    "hits",
+    "chords",
+    "sections",
+)
 
 
 def tools() -> list[ToolDef]:
@@ -1642,11 +1920,16 @@ def tools() -> list[ToolDef]:
             description=(
                 "Analyses music: tempo (BPM) with alternatives, beats, onsets, meter (time "
                 "signature), key with ranked candidates, a chord timeline with bar and beat, "
-                "sections, melody, tuning, timbre, dynamics and rhythm. Use it to answer 'what "
+                "sections, melody, tuning, timbre, dynamics, rhythm and percussive hits, with "
+                "roman numerals and harmonic functions on request. Use it to answer 'what "
                 "is the BPM / key / chord progression / structure of this song'. Every estimate "
                 "carries a confidence and the warnings say where it is shaky, for example a "
                 "wrong meter or a half-time tempo; bar and beat are always attached even when "
-                "the meter is doubtful. Do not use it for loudness (audio_loudness), a single "
+                "the meter is doubtful. Tempo and key are the derivation project_create and "
+                "midi_compose use; the first key candidate is the bass-weighted full-analysis "
+                "key and the rest are ranked by chroma alone, so their confidences are not "
+                "comparable, and hits are rule-based detections. Do not use it for loudness "
+                "(audio_loudness), a single "
                 "pitch track (audio_pitch) or raw spectral features (audio_features); symbolic "
                 'files go to midi_read and theory_analyze. Example: {"path": "song.wav", '
                 '"aspects": ["tempo", "key", "chords"], "chords_seventh": true}.'
@@ -1685,7 +1968,8 @@ def tools() -> list[ToolDef]:
                 "Tracks the fundamental frequency of a monophonic voice or instrument with pYIN "
                 "or YIN, segments it into notes, estimates the tuning offset, and reports each "
                 "note's deviation in cents from equal temperament, from a key's scale or from "
-                "the notes of a MIDI file. Use it for intonation checks, singing accuracy, "
+                "the notes of a MIDI file; note_pitch_detail splits each note into centre, "
+                "drift and vibrato. Use it for intonation checks, singing accuracy, "
                 "tuning (A=440?) and extracting a melody line. Do not use it for chords or "
                 "polyphonic music (audio_analyze, audio_transcribe) or to correct pitch "
                 "(audio_vocal). pYIN is limited to 15 minutes of audio; pass 'range' for "
@@ -1704,7 +1988,9 @@ def tools() -> list[ToolDef]:
             description=(
                 "Computes music-information-retrieval features at the file's own sample rate: "
                 "spectral centroid, bandwidth, rolloff, flatness and contrast, zero-crossing "
-                "rate, RMS, MFCC, chroma, tonnetz, onset strength and tempogram. Returns "
+                "rate, RMS, MFCC and its deltas, four chroma variants, tonnetz, onset strength "
+                "(also per band), spectral flux, polynomial features, PLP, several tempogram "
+                "forms and an octave-band spectrum over time. Returns "
                 "statistics (mean, std, p10, p50, p90), a time series at a chosen resolution, "
                 "or exports the full matrices as npy or csv files in the output directory for "
                 "further processing. Use it for brightness/timbre comparisons and as input to "

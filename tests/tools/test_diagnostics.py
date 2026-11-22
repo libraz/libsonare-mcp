@@ -149,6 +149,97 @@ async def test_diagnose_missing_file(call_tool) -> None:
 # --- audio_compare ------------------------------------------------------------------------
 
 
+def _stereo(directory: Path, left: np.ndarray, right: np.ndarray, name: str = "pair.wav") -> Path:
+    return _write(directory / name, np.stack([left, right], axis=1), 48000)
+
+
+async def test_diagnose_mono_compat_check_flags_cancellation(tmp_path, call_tool) -> None:
+    t = np.arange(48000 * 2) / 48000
+    wave = (0.4 * np.sin(2 * np.pi * 300 * t)).astype(np.float32)
+    path = _stereo(tmp_path, wave, -wave)
+    data, result = await call_tool(
+        "audio_diagnose", {"path": str(path), "checks": ["monoCompat"], "detail": "full"}
+    )
+    assert not result.is_error, data
+    check = data["mono_compat"]
+    assert check["applicable"] is True and check["likely_mono_compatible"] is False
+    assert check["stereo_correlation"] == pytest.approx(-1.0, abs=0.01)
+    assert check["bands"] and set(check["bands"][0]) >= {"low_hz", "high_hz", "stereo_correlation"}
+    assert "mastering_profile" not in data
+
+
+async def test_diagnose_mono_compat_check_skips_a_mono_file(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_diagnose", {"path": str(fx.sine_440), "checks": ["monoCompat"]}
+    )
+    assert not result.is_error, data
+    assert data["mono_compat"] == {"applicable": False}
+    assert any("stereo" in w for w in data["warnings"])
+
+
+async def test_diagnose_mastering_profile_reads_loudness_and_balance(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_diagnose", {"path": str(fx.song_am), "checks": ["masteringProfile"]}
+    )
+    assert not result.is_error, data
+    profile = data["mastering_profile"]
+    audio, sr = sf.read(fx.song_am, dtype="float32")
+    expected = libsonare.lufs_interleaved(audio.reshape(-1), 2, sr).integrated_lufs
+    assert profile["integrated_lufs"] == pytest.approx(expected, abs=0.1)
+    assert profile["tempo_bpm"] == pytest.approx(120.0, abs=1.0)
+    bands = profile["band_rms_db"]
+    assert bands["low"] > bands["high"]
+    assert "mono_compat" not in data
+
+
+async def test_diagnose_clipping_counts_regions_and_reports_the_crest_factor(
+    tmp_path, call_tool
+) -> None:
+    t = np.arange(48000 * 2) / 48000
+    wave = np.clip(1.6 * np.sin(2 * np.pi * 200 * t), -1.0, 1.0).astype(np.float32)
+    data, result = await call_tool(
+        "audio_diagnose", {"path": str(_write(tmp_path / "hot.wav", wave, 48000))}
+    )
+    assert not result.is_error, data
+    metrics = _issue(data, "clipping")["metrics"]
+    assert metrics["clipped_region_count"] >= 300
+    assert metrics["clipped_ratio"] > 0.1
+    assert metrics["crest_factor_db"] < 3.0
+
+
+async def test_diagnose_silence_reports_the_silent_share(tmp_path, call_tool) -> None:
+    t = np.arange(48000) / 48000
+    tone = (0.4 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    wave = np.concatenate([np.zeros(48000 * 3, np.float32), tone])
+    data, result = await call_tool(
+        "audio_diagnose", {"path": str(_write(tmp_path / "late.wav", wave, 48000))}
+    )
+    assert not result.is_error, data
+    metrics = _issue(data, "silence")["metrics"]
+    assert metrics["silent_frame_ratio"] == pytest.approx(0.75, abs=0.03)
+    assert metrics["head_sec"] == pytest.approx(3.0, abs=0.05)
+
+
+async def test_diagnose_stereo_silence_ignores_a_silent_channel(tmp_path, call_tool) -> None:
+    t = np.arange(48000 * 2) / 48000
+    tone = (0.4 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    right = np.concatenate([np.zeros(72000, np.float32), tone])[: tone.size]
+    path = _stereo(tmp_path, np.zeros_like(tone), right)
+    data, result = await call_tool("audio_diagnose", {"path": str(path)})
+    assert not result.is_error, data
+    assert _issue(data, "silence")["metrics"]["head_sec"] == pytest.approx(1.5, abs=0.05)
+
+
+async def test_diagnose_full_lists_the_noise_floor_per_band(fx, call_tool) -> None:
+    data, result = await call_tool("audio_diagnose", {"path": str(fx.damaged), "detail": "full"})
+    assert not result.is_error, data
+    bands = data["noise_floor_bands"]
+    assert bands and all(b["low_hz"] < b["high_hz"] for b in bands)
+    assert bands[-1]["high_hz"] == pytest.approx(24000.0, abs=1.0)
+    concise, _ = await call_tool("audio_diagnose", {"path": str(fx.damaged)})
+    assert "noise_floor_bands" not in concise
+
+
 def _shifted_copy(source: Path, directory: Path, seconds: float, gain: float) -> Path:
     x, sr = sf.read(source, dtype="float32")
     shifted = np.concatenate([np.zeros(round(seconds * sr), np.float32), x * gain])
@@ -246,6 +337,87 @@ async def test_compare_rejects_unknown_mode(fx, call_tool) -> None:
 
 
 # --- audio_acoustics ----------------------------------------------------------------------
+
+
+async def test_compare_align_places_a_late_take_under_the_reference(
+    fx, tmp_path, call_tool
+) -> None:
+    audio, sr = sf.read(fx.progression_c, dtype="float32")
+    mono = audio.mean(axis=1)[: 8 * sr]
+    reference = _write(tmp_path / "guide.wav", mono, sr)
+    take = _write(tmp_path / "take.wav", np.concatenate([np.zeros(sr, np.float32), mono]), sr)
+    data, result = await call_tool(
+        "audio_compare", {"paths": [str(reference), str(take)], "mode": "align"}
+    )
+    assert not result.is_error, data
+    out = data["alignment"]
+    assert out["median_offset_sec"] == pytest.approx(1.0, abs=0.15)
+    assert 2 <= len(out["anchors"]) <= diagnostics.CONCISE_ROWS
+    assert out["anchor_count"] > len(out["anchors"])
+    assert set(out["anchors"][0]) == {"reference_sec", "take_sec"}
+    full, _ = await call_tool(
+        "audio_compare",
+        {"paths": [str(reference), str(take)], "mode": "align", "detail": "full"},
+    )
+    assert full["alignment"]["anchor_count"] == out["anchor_count"]
+    assert len(full["alignment"]["anchors"]) > len(out["anchors"])
+
+
+async def test_compare_similarity_tells_a_copy_from_another_piece(fx, call_tool) -> None:
+    same, result = await call_tool(
+        "audio_compare",
+        {"paths": [str(fx.progression_c), str(fx.progression_c)], "mode": "similarity"},
+    )
+    assert not result.is_error, same
+    other, _ = await call_tool(
+        "audio_compare", {"paths": [str(fx.progression_c), str(fx.sine_440)], "mode": "similarity"}
+    )
+    assert same["similarity"]["similarity_ratio"] > 0.95
+    assert same["similarity"]["matched_ratio"] == 1.0
+    assert other["similarity"]["matched_ratio"] < same["similarity"]["matched_ratio"]
+    rows = same["similarity"]["best_matches"]
+    assert rows[1]["match_time_sec"] == pytest.approx(rows[1]["time_sec"], abs=0.1)
+
+
+@pytest.mark.parametrize("mode", ["align", "similarity"])
+async def test_compare_chroma_modes_need_exactly_two_files(mode, fx, call_tool) -> None:
+    paths = [str(fx.sine_440), str(fx.damaged), str(fx.lowpassed)]
+    data, result = await call_tool("audio_compare", {"paths": paths, "mode": mode})
+    assert result.is_error and "exactly 2 files" in data
+
+
+async def test_compare_write_ab_writes_a_loudness_matched_blend(fx, call_tool, output_dir) -> None:
+    args = {"paths": [str(fx.song_am), str(fx.progression_c)], "mode": "reference"}
+    data, result = await call_tool("audio_compare", {**args, "write_ab": True, "ab_mix_ratio": 1.0})
+    assert not result.is_error, data
+    (entry,) = data["files"]
+    written, sr = sf.read(entry["path"], dtype="float32")
+    assert Path(entry["path"]).parent == output_dir
+    reference, _ = sf.read(fx.progression_c, dtype="float32")
+    assert written.shape == reference.shape and sr == 48000
+    assert np.allclose(written, reference, atol=2e-3)
+    half, _ = await call_tool("audio_compare", {**args, "write_ab": True})
+    blend, _ = sf.read(half["files"][0]["path"], dtype="float32")
+    assert not np.allclose(blend, reference, atol=2e-3)
+    plain, _ = await call_tool("audio_compare", args)
+    assert "files" not in plain
+
+
+async def test_compare_write_ab_belongs_to_reference_mode(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_compare", {"paths": [str(fx.sine_440), str(fx.damaged)], "write_ab": True}
+    )
+    assert result.is_error and "write_ab" in data and "reference" in data
+
+
+async def test_compare_tempo_and_key_come_from_the_shared_derivation(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_compare", {"paths": [str(fx.song_am), str(fx.progression_c)]}
+    )
+    assert not result.is_error, data
+    keys = [i["key"] for i in data["inputs"]]
+    assert keys == ["A minor", "C major"]
+    assert data["differences"][0]["key_match"] is False
 
 
 async def test_acoustics_ir_matches_the_designed_reverberation(tmp_path, call_tool) -> None:

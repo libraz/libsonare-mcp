@@ -31,6 +31,7 @@ AUDIO_KINDS = (
     "tempogram",
     "selfSimilarity",
     "onsets",
+    "reassigned",
 )
 MAX_SIDE = 1400
 MAX_BYTES = 400 * 1024
@@ -99,6 +100,76 @@ async def test_every_kind_returns_png_and_meta(kind, fx, call_tool) -> None:
     assert view["pixel_width_sec"] > 0
     assert "audio_" in data["summary"] and "picture" in data["summary"]
     assert "warnings" not in data
+
+
+async def test_pcen_replaces_the_db_scale_of_the_mel_view(fx, call_tool) -> None:
+    args = {"path": str(fx.progression_c), "kind": "mel", "detail": "full"}
+    plain, plain_result = await call_tool("audio_visualize", args)
+    pcen, pcen_result = await call_tool("audio_visualize", {**args, "pcen": True})
+    assert not pcen_result.is_error, pcen
+    assert plain["view"]["value_label"] == "dB"
+    assert pcen["view"]["value_label"] == "PCEN" and pcen["view"]["value_range"][0] == 0.0
+    assert pcen["view"]["analysis"]["pcen"] is True
+    assert _image(pcen_result) != _image(plain_result)
+
+
+async def test_gamma_draws_a_variable_q_transform(fx, call_tool) -> None:
+    args = {"path": str(fx.progression_c), "kind": "cqt", "detail": "full"}
+    plain, plain_result = await call_tool("audio_visualize", args)
+    vqt, vqt_result = await call_tool("audio_visualize", {**args, "gamma": 30.0})
+    assert not vqt_result.is_error, vqt
+    assert plain["view"]["analysis"]["gamma_hz"] is None
+    assert vqt["view"]["analysis"]["gamma_hz"] == 30.0
+    assert _image(vqt_result) != _image(plain_result)
+
+
+@pytest.mark.parametrize(("option", "kind"), [("pcen", "spectrogram"), ("gamma", "mel")])
+async def test_pcen_and_gamma_name_the_kind_they_belong_to(option, kind, fx, call_tool) -> None:
+    value = True if option == "pcen" else 10.0
+    data, result = await call_tool(
+        "audio_visualize", {"path": str(fx.sine_440), "kind": kind, option: value}
+    )
+    assert result.is_error and option in data and "kind" in data
+
+
+async def test_vectorscope_draws_the_mid_side_plane(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_visualize", {"path": str(fx.progression_c), "kind": "vectorscope", "detail": "full"}
+    )
+    assert not result.is_error, data
+    _check_png(result)
+    x_lo, x_hi = data["view"]["x_range"]
+    assert x_lo == -x_hi and x_hi >= 0.1
+    assert data["view"]["value_label"] == "density (dB)"
+
+
+async def test_phase_scope_reports_the_stereo_correlation(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_visualize", {"path": str(fx.progression_c), "kind": "phaseScope", "detail": "full"}
+    )
+    assert not result.is_error, data
+    audio, sr = sf.read(fx.progression_c, dtype="float32")
+    expected = libsonare.metering_stereo_correlation(
+        np.ascontiguousarray(audio[:, 0]), np.ascontiguousarray(audio[:, 1]), sr
+    )
+    assert data["view"]["analysis"]["stereo_correlation"] == pytest.approx(expected, abs=0.01)
+    assert "density" in data["summary"]
+
+
+@pytest.mark.parametrize("kind", ["vectorscope", "phaseScope"])
+async def test_scopes_refuse_a_mono_file(kind, fx, call_tool) -> None:
+    data, result = await call_tool("audio_visualize", {"path": str(fx.sine_440), "kind": kind})
+    assert result.is_error
+    assert data.startswith("audio_visualize:") and "stereo" in data
+
+
+async def test_reassigned_concentrates_a_tone_on_its_frequency(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_visualize", {"path": str(fx.sine_440), "kind": "reassigned", "detail": "full"}
+    )
+    assert not result.is_error, data
+    assert data["view"]["y_axis"]["kind"] == "hz_log"
+    assert data["view"]["analysis"]["rows"] == "log-spaced frequency cells"
 
 
 async def test_spectrogram_meta_axes_and_db_range(fx, call_tool) -> None:

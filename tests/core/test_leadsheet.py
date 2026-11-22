@@ -7,10 +7,18 @@ import numpy as np
 import pytest
 
 from fixtures import song_am_beats
-from libsonare_mcp.core import cache
+from libsonare_mcp.core import audio_io, cache
 from libsonare_mcp.core import project as proj
 from libsonare_mcp.core.errors import ToolError
-from libsonare_mcp.core.leadsheet import COMPONENTS, Component, Leadsheet, derive_leadsheet
+from libsonare_mcp.core.leadsheet import (
+    COMPONENTS,
+    Component,
+    Leadsheet,
+    derive_leadsheet,
+    full_analysis,
+    ranked_keys,
+    tempo_candidates,
+)
 
 TOOL = "leadsheet_test"
 MAX_MEDIAN_DEVIATION_SEC = 0.030
@@ -36,6 +44,39 @@ def test_song_am_tempo_key_chords(fx) -> None:
     assert [c["symbol"] for c in sheet.chord_segments[:4]] == ["Am", "F", "C", "G"]
     assert sheet.first_beat_sec is not None and sheet.first_beat_sec < 0.1
     assert sheet.time_signatures == () and sheet.section_segments == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "tonic", "mode"), [("song_am", "A", "minor"), ("progression_c", "C", "major")]
+)
+def test_key_candidates_lead_with_the_full_analysis_key(
+    fx, name: str, tonic: str, mode: str
+) -> None:
+    sheet = derive_leadsheet(TOOL, str(getattr(fx, name)), ["key"])
+    assert [(k["tonic"], k["mode"]) for k in sheet.key_candidates[:1]] == [(tonic, mode)]
+    assert sheet.key_segments[0]["tonic"] == tonic
+    assert "correlation" not in sheet.key_segments[0]
+    # No candidate appears twice.
+    pairs = [(k["tonic_pc"], k["mode"]) for k in sheet.key_candidates]
+    assert len(pairs) == len(set(pairs))
+
+
+def test_explicit_key_profile_ranks_by_chroma_alone(fx) -> None:
+    audio = audio_io.load_audio(TOOL, str(fx.song_am))
+    mono, sr = audio.mono(), audio.sample_rate
+    analysis = full_analysis(mono, sr)
+    plain = ranked_keys(mono, sr, analysis)
+    chroma_only = ranked_keys(mono, sr, analysis, profile="krumhanslSchmuckler")
+    assert (plain[0]["tonic"], plain[0]["mode"]) == ("A", "minor")
+    assert (chroma_only[0]["tonic"], chroma_only[0]["mode"]) == ("C", "major")
+
+
+def test_tempo_candidates_are_the_scratch_projects(fx) -> None:
+    audio = audio_io.load_audio(TOOL, str(fx.song_am))
+    rows = tempo_candidates(audio.mono(), audio.sample_rate)
+    assert [r["label"] for r in rows] == ["primary", "half", "double"]
+    sheet = derive_leadsheet(TOOL, str(fx.song_am), ["tempo"])
+    assert sheet.tempo_candidates == rows
 
 
 def test_song_am_meter_and_sections_carry_no_confidence(fx) -> None:
