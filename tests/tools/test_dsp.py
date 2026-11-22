@@ -146,6 +146,15 @@ async def test_process_gain_chain_changes_loudness(fx, call_tool) -> None:
     assert after - before == pytest.approx(-6, abs=0.1)
 
 
+async def test_window_is_reported_to_the_millisecond(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_process",
+        {"path": str(fx.sine_440), "chain": [], "range": {"start_sec": 1.0123456, "end_sec": 2.5}},
+    )
+    ok(result)
+    assert data["window"] == {"start_sec": 1.012, "end_sec": 2.5}
+
+
 async def test_process_mono_input_and_empty_chain_with_range(fx, call_tool) -> None:
     data, result = await call_tool(
         "audio_process",

@@ -118,13 +118,6 @@ def load(
     return buffer
 
 
-def window_json(buffer: AudioBuffer) -> dict[str, Any] | None:
-    if buffer.window is None:
-        return None
-    start, end = buffer.window
-    return {"start_sec": start, "end_sec": end}
-
-
 def named(params: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Scalar processor parameters as ``{name, value}`` pairs (catalog names are data)."""
     return [

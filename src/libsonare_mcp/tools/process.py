@@ -426,7 +426,7 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
             {
                 "summary": f"Would apply {len(entries)} processor(s) and write {plan['path']}.",
                 "chain": resolved,
-                "window": processing.window_json(buffer),
+                "window": audio_io.window_json(buffer),
                 **measured,
                 "output": plan,
                 "warnings": warnings,
@@ -471,7 +471,7 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
             "summary": f"Applied {names}. {processing.loudness_sentence(out['report'])}",
             "chain": [_step_json(step, args.detail) for step in out["steps"]],
             **extra,
-            "window": processing.window_json(buffer),
+            "window": audio_io.window_json(buffer),
             **out["report"],
             "files": [out["file"]],
             "warnings": warnings,

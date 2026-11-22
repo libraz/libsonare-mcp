@@ -375,7 +375,7 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
         **({"overridden": sorted(args.overrides.get("params", {}))} if args.overrides else {}),
         "target_lufs": out["target_lufs"],
         "ceiling_dbtp": out["ceiling_dbtp"],
-        "window": processing.window_json(buffer),
+        "window": audio_io.window_json(buffer),
         **({"reference": reference} if reference is not None else {}),
     }
     if args.dry_run:

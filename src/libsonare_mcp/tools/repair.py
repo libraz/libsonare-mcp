@@ -315,7 +315,7 @@ async def _repair(args: RepairArgs, ctx: ToolContext) -> ToolResult:
         return ToolResult(
             {
                 "summary": f"Would repair with {how} and write {out['output']['path']}.",
-                "window": processing.window_json(buffer),
+                "window": audio_io.window_json(buffer),
                 **extra,
                 "output": out["output"],
                 "warnings": warnings,
@@ -324,7 +324,7 @@ async def _repair(args: RepairArgs, ctx: ToolContext) -> ToolResult:
     return ToolResult(
         {
             "summary": f"Repaired with {how}. {processing.loudness_sentence(out['report'])}",
-            "window": processing.window_json(buffer),
+            "window": audio_io.window_json(buffer),
             **extra,
             **out["report"],
             "files": [out["file"]],
