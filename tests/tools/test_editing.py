@@ -1159,3 +1159,24 @@ async def test_split_reads_beats_from_the_shared_full_analysis(
     _, result = await call_tool("audio_split", {"path": str(source), "by": "beats"})
     ok(result)
     assert len(calls) == 1
+
+
+# The tool scales its default source and listener positions to the room itself only because
+# it reports them and the library does not return the placement it resolves for omitted
+# ones. Once the library returns that placement, report it, delete the scaling and this test.
+@pytest.mark.parametrize(
+    "room_m", [(7.0, 5.0, 3.0), (12.0, 8.0, 4.0), (9.0, 3.5, 2.7), (2.5, 2.0, 2.2)]
+)
+def test_room_default_positions_follow_the_library_placement(room_m) -> None:
+    length, width, height = room_m
+    args = generate_tool.GenerateArgs.model_validate(
+        {"kind": "roomIr", "length_m": length, "width_m": width, "height_m": height}
+    )
+    ours = libsonare.synthesize_rir(
+        *room_m, source=args.source_pos(), listener=args.listener_pos(), sample_rate=48000, seed=0
+    )
+    library = libsonare.synthesize_rir(*room_m, sample_rate=48000, seed=0)
+    a, b = np.asarray(ours.rir), np.asarray(library.rir)
+    assert len(a) == len(b)
+    # Rounding of equal positions moves taps by up to 2e-5 of the peak; a 1 cm move, by ~1.
+    assert np.max(np.abs(a - b)) <= 1e-3 * np.max(np.abs(b))
