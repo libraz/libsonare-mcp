@@ -478,7 +478,7 @@ def _pitch(view: _View) -> tuple[bytes, dict[str, Any], str]:
             "with a sung or played melody, or use kind chroma or spectrogram for polyphonic "
             "or noisy material."
         )
-    t = view.t0 + np.arange(f0.size) * hop / view.sr
+    t = view.t0 + np.arange(f0.size) * libsonare.frames_to_time(1, view.sr, hop)
     png, meta = view.draw(
         render.curves,
         t,
@@ -608,7 +608,7 @@ def _onsets(view: _View) -> tuple[bytes, dict[str, Any], str]:
         return np.asarray(env, dtype=np.float64), np.asarray(found, dtype=np.float64)
 
     env, found = view.cached("onsets", {"hop": hop}, compute)
-    t = view.t0 + np.arange(env.size) * hop / view.sr
+    t = view.t0 + np.arange(env.size) * libsonare.frames_to_time(1, view.sr, hop)
     png, meta = view.draw(
         render.curves,
         t,

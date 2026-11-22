@@ -43,7 +43,7 @@ NAMING_ALLOW: dict[str, str] = {
 
 
 def _hz_to_midi(hz: float) -> float:
-    return 69.0 + 12.0 * math.log2(hz / 440.0)
+    return libsonare.hz_to_midi(hz)
 
 
 class PitchReference(StrictModel):
@@ -153,7 +153,7 @@ def _track_pitch(buffer: audio_io.AudioBuffer, args: PitchArgs) -> _Track:
     f0 = np.asarray(res.f0, dtype=float)
     voiced = np.asarray(res.voiced_flag, dtype=bool) & np.isfinite(f0) & (f0 > 0)
     return _Track(
-        times=np.arange(f0.size) * hop / sr,
+        times=np.arange(f0.size) * libsonare.frames_to_time(1, sr, hop),
         f0=np.where(voiced, f0, np.nan),
         voiced=voiced,
         prob=np.asarray(res.voiced_prob, dtype=float),

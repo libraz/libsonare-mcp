@@ -2960,7 +2960,7 @@
   "used_by": "libsonare_mcp.core.audio_io"
  },
  "db_to_power": {
-  "component_of": "mel_spectrogram"
+  "used_by": "libsonare_mcp.tools.loudness"
  },
  "decode_channels": {
   "used_by": "libsonare_mcp.core.audio_io"
@@ -3061,7 +3061,8 @@
   "value": "fadeIn"
  },
  "fix_frames": {
-  "component_of": "stft"
+  "excluded": "numericHelper",
+  "why": "clamps and pads a list of frame indices"
  },
  "fix_length": {
   "component_of": "stft"
@@ -3075,10 +3076,11 @@
   "component_of": "stft"
  },
  "frames_to_samples": {
-  "component_of": "stft"
+  "excluded": "numericHelper",
+  "why": "frame index to sample index"
  },
  "frames_to_time": {
-  "component_of": "stft"
+  "used_by": "libsonare_mcp.tools.pitch"
  },
  "griffin_lim": {
   "param": "kind",
@@ -3633,7 +3635,8 @@
   "value": "reassigned"
  },
  "reference_hz_to_tuning": {
-  "component_of": "estimate_tuning"
+  "excluded": "numericHelper",
+  "why": "an A4 reference frequency to a tuning offset in cents"
  },
  "remix": {
   "param": "op",
@@ -3680,7 +3683,8 @@
   "alias_of": "mastering_apply_processor"
  },
  "samples_to_frames": {
-  "component_of": "stft"
+  "excluded": "numericHelper",
+  "why": "sample index to frame index"
  },
  "scale_correction_semitones": {
   "param": "op",
@@ -3853,7 +3857,8 @@
   "value": "timeStretch"
  },
  "time_to_frames": {
-  "component_of": "stft"
+  "excluded": "numericHelper",
+  "why": "seconds to frame index"
  },
  "tone": {
   "param": "kind",

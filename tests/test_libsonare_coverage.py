@@ -31,9 +31,14 @@ import pytest
 
 COVERAGE_PATH = Path(__file__).with_name("libsonare_coverage.json")
 
-EXCLUSION_REASONS = frozenset(
-    {"unboundedSession", "hostCallback", "engineCounter", "handleLifecycle", "noCoreCapability"}
-)
+EXCLUSION_REASONS: dict[str, str] = {
+    "unboundedSession": "a live, unbounded interaction that no single tool call can hold",
+    "hostCallback": "a hook the host supplies; the server runs each call to completion",
+    "engineCounter": "telemetry of a running engine",
+    "handleLifecycle": "manages a native handle or live session state rather than doing work",
+    "noCoreCapability": "the core only approximates it; the why names the approximation",
+    "numericHelper": "a closed-form numeric conversion with no audio input or output",
+}
 
 FORMS = ("tool", "alias_of", "component_of", "used_by", "excluded")
 

@@ -47,7 +47,7 @@ NAMING_ALLOW: dict[str, str] = {
 
 def _mean_power_db(levels_db: Sequence[float]) -> float:
     """Combine per-channel dB levels into one level by averaging power."""
-    return 10.0 * math.log10(sum(10 ** (v / 10.0) for v in levels_db) / len(levels_db))
+    return 10.0 * math.log10(float(np.mean(libsonare.db_to_power(list(levels_db)))))
 
 
 def _channel_audio(buffer: audio_io.AudioBuffer) -> list[libsonare.Audio]:
