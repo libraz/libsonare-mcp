@@ -3,6 +3,7 @@
 ``CORE_IMPORTS`` lists, for every module under core/, the package modules it imports. An
 import missing from the table fails, and so does a table entry the module no longer makes.
 Tool modules import core and the package root only, never another tool module or the server.
+pitch is a leaf any layer may import; it imports nothing from the package.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ CORE_IMPORTS: dict[str, frozenset[str]] = {
     "paths": frozenset({"errors"}),
     "pitch": frozenset(),
     "project": frozenset({"_tempo_map", "audio_io", "cache", "errors", "paths", "schema"}),
-    "render": frozenset({"errors"}),
+    "render": frozenset({"errors", "pitch"}),
     "response": frozenset(),
     "schema": frozenset(),
     "timefmt": frozenset({"errors"}),
@@ -82,6 +83,10 @@ def test_core_module_imports_exactly_its_table_row(path: Path) -> None:
         f"core/{path.name}: not in the table {sorted(actual - expected)}, "
         f"in the table but not imported {sorted(expected - actual)}"
     )
+
+
+def test_pitch_stays_a_leaf() -> None:
+    assert package_imports(PACKAGE_DIR / "core" / "pitch.py") == set()
 
 
 def test_every_table_row_names_a_core_module() -> None:

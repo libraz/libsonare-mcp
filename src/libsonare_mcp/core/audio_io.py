@@ -57,6 +57,11 @@ DEFAULT_BIT_DEPTH: BitDepth = 24
 OPUS_SAMPLE_RATE = 48000
 # The rate a tool renders or generates at when the request names none.
 DEFAULT_SAMPLE_RATE = 48000
+_SNIFF_BYTES = 96
+_M4A_BITRATE = "192k"
+# A written file shorter than this share of the frames, less the slack, counts as truncated.
+_TRUNCATION_FLOOR = 0.9
+_TRUNCATION_SLACK_FRAMES = 4096
 MP3_SAMPLE_RATES = (8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000)
 
 _SONARE_FORMATS = frozenset({"wav", "mp3"})
@@ -239,7 +244,7 @@ def sniff_format(head: bytes, suffix: str) -> str:
     if head[:4] == b"fLaC":
         return "flac"
     if head[:4] == b"OggS":
-        return "opus" if b"OpusHead" in head[:96] else "ogg"
+        return "opus" if b"OpusHead" in head[:_SNIFF_BYTES] else "ogg"
     if head[:4] == b"FORM" and head[8:12] in (b"AIFF", b"AIFC"):
         return "aiff"
     if head[:3] == b"ID3" or _is_mp3_sync(head):
@@ -287,6 +292,12 @@ def _decode_soundfile(tool: str, path: Path) -> tuple[np.ndarray, int]:
     return np.ascontiguousarray(data.T), int(sr)
 
 
+def _ffmpeg_reason(done: subprocess.CompletedProcess[bytes]) -> str:
+    """The last line ffmpeg printed to stderr, for an error message."""
+    why = done.stderr.decode("utf-8", "replace").strip().splitlines()
+    return why[-1] if why else "no output"
+
+
 def _decode_ffmpeg(tool: str, path: Path) -> tuple[np.ndarray, int]:
     exe = ffmpeg_path()
     if exe is None:
@@ -307,8 +318,7 @@ def _decode_ffmpeg(tool: str, path: Path) -> tuple[np.ndarray, int]:
                 f"Convert it to WAV or FLAC first, or raise {FFMPEG_TIMEOUT_ENV}."
             ) from exc
         if done.returncode != 0 or not out.exists():
-            why = done.stderr.decode("utf-8", "replace").strip().splitlines()
-            raise _cannot_read(tool, path, f"ffmpeg failed ({why[-1] if why else 'no output'})")
+            raise _cannot_read(tool, path, f"ffmpeg failed ({_ffmpeg_reason(done)})")
         return _decode_soundfile(tool, out)
 
 
@@ -360,7 +370,7 @@ def _decode(tool: str, path: Path) -> AudioBuffer:
             "Split or compress the file first."
         )
     with path.open("rb") as handle:
-        head = handle.read(96)
+        head = handle.read(_SNIFF_BYTES)
     fmt = sniff_format(head, path.suffix)
     route = decode_route(fmt)
     header = _probe(path, fmt) if route != "ffmpeg" else _Header()
@@ -475,7 +485,10 @@ def _format_problem(
     if quality is not None and fmt not in QUALITY_FORMATS:
         return f"quality applies to ogg, opus and mp3, not {fmt}; drop it or change format"
     if fmt == "opus" and sample_rate is not None and sample_rate != OPUS_SAMPLE_RATE:
-        return f"opus output is always {OPUS_SAMPLE_RATE} Hz; drop sample_rate or pass 48000"
+        return (
+            f"opus output is always {OPUS_SAMPLE_RATE} Hz; "
+            f"drop sample_rate or pass {OPUS_SAMPLE_RATE}"
+        )
     if fmt == "mp3" and sample_rate is not None and sample_rate not in MP3_SAMPLE_RATES:
         rates = ", ".join(str(r) for r in MP3_SAMPLE_RATES)
         return f"mp3 supports sample rates {rates}; pass one of them"
@@ -611,9 +624,14 @@ class WritePlan:
         }
 
 
+def tool_short_name(tool: str) -> str:
+    """The tool name without its family prefix (``audio_edit`` -> ``edit``)."""
+    return tool.split("_", 1)[-1]
+
+
 def output_tag(tool: str, *ops: str) -> str:
     """The auto-name tag ``<tool short name>[.<op>-<op>...]`` (``audio_edit`` -> ``edit``)."""
-    short = tool.split("_", 1)[-1]
+    short = tool_short_name(tool)
     parts = [re.sub(r"[^a-z0-9]+", "-", op.lower()).strip("-") for op in ops]
     parts = [p for p in parts if p]
     return f"{short}.{'-'.join(parts)}" if parts else short
@@ -709,16 +727,14 @@ def _encode_m4a(tool: str, path: Path, data: np.ndarray, sample_rate: int) -> No
         wav = Path(tmp) / "in.wav"
         sf.write(wav, data.T, sample_rate, subtype="FLOAT")
         cmd = [exe, "-nostdin", "-v", "error", "-y", "-i", str(wav), "-c:a", "aac"]
-        cmd += ["-b:a", "192k", "-f", "mp4", str(path)]
+        cmd += ["-b:a", _M4A_BITRATE, "-f", "mp4", str(path)]
         try:
             done = subprocess.run(cmd, capture_output=True, timeout=ffmpeg_timeout(), check=False)
         except subprocess.TimeoutExpired as exc:
             raise ToolError(f"{tool}: ffmpeg did not finish encoding m4a in time.") from exc
     if done.returncode != 0:
-        why = done.stderr.decode("utf-8", "replace").strip().splitlines()
         raise ToolError(
-            f"{tool}: ffmpeg failed to encode m4a ({why[-1] if why else 'no output'}). "
-            "Choose another format."
+            f"{tool}: ffmpeg failed to encode m4a ({_ffmpeg_reason(done)}). Choose another format."
         )
 
 
@@ -731,7 +747,7 @@ def _verify(tool: str, path: Path, plan: WritePlan, frames: int) -> None:
         written = sf.info(str(path)).frames
     except Exception:
         written = 0
-    if written <= 0 or written < frames * 0.9 - 4096:
+    if written <= 0 or written < frames * _TRUNCATION_FLOOR - _TRUNCATION_SLACK_FRAMES:
         raise ToolError(
             f"{tool}: the {plan.format} encoder wrote an empty or truncated file "
             f"({written} of {frames} frames; a known libsndfile issue with OGG). "
@@ -873,7 +889,7 @@ def _multi_names(
     tool: str, args: MultiAudioWriteArgs, labels: Sequence[str], stem: str, ext: str
 ) -> list[str]:
     prefix = args.prefix or stem
-    short = tool.split("_", 1)[-1]
+    short = tool_short_name(tool)
     names = []
     for label in labels:
         part = re.sub(r"[^A-Za-z0-9_-]+", "-", label).strip("-") or "part"

@@ -24,7 +24,6 @@ from typing import Any
 
 SERVER_KEY = "libsonare-mcp"
 BACKUP_SUFFIX = ".libsonare-mcp.bak"
-CLIENTS = ("claude-code", "claude-desktop", "codex")
 
 
 class InstallError(Exception):
@@ -94,6 +93,7 @@ _CLIENTS = {
         "codex", lambda: _home() / ".codex" / "config.toml", lambda: (_home() / ".codex").exists()
     ),
 }
+CLIENTS = tuple(_CLIENTS)
 
 
 def _select(names: list[str] | None) -> list[Client]:
@@ -127,13 +127,22 @@ def _read_json(path: Path) -> dict[str, Any]:
     return data
 
 
-def _write_json(path: Path, data: dict[str, Any]) -> None:
+def _replace_text(path: Path, text: str, check: Callable[[str], object] | None = None) -> None:
+    """Back up ``path`` and replace it with ``text`` through a temporary file.
+
+    ``check`` is called on the text read back from the temporary file, before the swap.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     _backup(path)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    json.loads(tmp.read_text(encoding="utf-8"))
+    tmp.write_text(text, encoding="utf-8")
+    if check is not None:
+        check(tmp.read_text(encoding="utf-8"))
     os.replace(tmp, path)
+
+
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    _replace_text(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", check=json.loads)
 
 
 def _json_entry(client: str) -> dict[str, Any]:
@@ -145,7 +154,8 @@ def _json_entry(client: str) -> dict[str, Any]:
 
 
 _SECTION = re.compile(r"^\s*\[(.+?)\]\s*$")
-_HEADER = f"[mcp_servers.{SERVER_KEY}]"
+_TABLE = f"mcp_servers.{SERVER_KEY}"
+_HEADER = f"[{_TABLE}]"
 
 
 def _strip_section(text: str) -> str:
@@ -156,9 +166,7 @@ def _strip_section(text: str) -> str:
         match = _SECTION.match(line)
         if match:
             name = match.group(1).strip().strip("[]").replace('"', "").strip()
-            skipping = name == f"mcp_servers.{SERVER_KEY}" or name.startswith(
-                f"mcp_servers.{SERVER_KEY}."
-            )
+            skipping = name == _TABLE or name.startswith(f"{_TABLE}.")
         if not skipping:
             out.append(line)
     return "".join(out)
@@ -176,11 +184,7 @@ def _write_toml(path: Path, text: str) -> None:
             f"refusing to write {path}: the result would not be valid TOML ({exc}). "
             f"The file is unchanged."
         ) from exc
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _backup(path)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    _replace_text(path, text)
 
 
 def _read_toml_text(path: Path) -> str:

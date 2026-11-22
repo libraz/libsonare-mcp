@@ -180,8 +180,13 @@ def _source_path(tool: str, source: libsonare.ProjectSource) -> Path:
     return paths.expand(tool, source.name_or_uri)
 
 
+def _referenced_audio_sources(project: libsonare.Project) -> set[int]:
+    """Ids of the audio sources some clip plays."""
+    return {c.source_id for c in project.clips() if c.source_kind == "audio"}
+
+
 def _resolve_sources(tool: str, project: libsonare.Project) -> None:
-    referenced = {c.source_id for c in project.clips() if c.source_kind == "audio"}
+    referenced = _referenced_audio_sources(project)
     for source in project.unresolved_audio_sources():
         if source.id not in referenced:
             continue
@@ -199,7 +204,7 @@ def _resolve_sources(tool: str, project: libsonare.Project) -> None:
         buffer = audio_io.load_audio(tool, str(path))
         project.set_source_audio(
             source.id,
-            np.ascontiguousarray(buffer.channels.T).ravel(),
+            audio_io.interleave(buffer.channels),
             buffer.n_channels,
             buffer.sample_rate,
         )
@@ -277,6 +282,18 @@ def _clip(project: libsonare.Project, clip_id: int) -> libsonare.ProjectClip:
     return next(c for c in project.clips() if c.id == clip_id)
 
 
+def _remaining_seconds(
+    buffer: audio_io.AudioBuffer,
+    to_sec: Callable[[float], float],
+    start_sec: float,
+    start_ppq: float,
+    source_offset_ppq: float,
+) -> float:
+    """Seconds of ``buffer`` left from the source offset of a clip starting at ``start_ppq``."""
+    offset_sec = float(to_sec(start_ppq + source_offset_ppq)) - start_sec
+    return buffer.duration - offset_sec
+
+
 def add_audio_clip(
     tool: str,
     project: libsonare.Project,
@@ -298,8 +315,7 @@ def add_audio_clip(
     if length_ppq is None:
         to_sec, to_ppq = ppq_to_seconds_fn(project), seconds_to_ppq_fn(project)
         start_sec = float(to_sec(start_ppq))
-        offset_sec = float(to_sec(start_ppq + source_offset_ppq)) - start_sec
-        remaining = buffer.duration - offset_sec
+        remaining = _remaining_seconds(buffer, to_sec, start_sec, start_ppq, source_offset_ppq)
         if remaining <= 0:
             raise ToolError(
                 f"{tool}: source_offset_ppq starts past the end of {resolved.name} "
@@ -312,7 +328,7 @@ def add_audio_clip(
         length_ppq,
         source_offset_ppq=source_offset_ppq,
         gain=gain,
-        audio=np.ascontiguousarray(buffer.channels.T).ravel(),
+        audio=audio_io.interleave(buffer.channels),
         audio_channels=buffer.n_channels,
         audio_sample_rate=buffer.sample_rate,
         source_uri=str(resolved),
@@ -337,8 +353,9 @@ def set_clip_source(tool: str, project: libsonare.Project, clip_id: int, path: s
     resolved = paths.resolve_input(tool, path)
     buffer = audio_io.load_audio(tool, str(resolved))
     start_sec = to_sec(clip.start_ppq)
-    offset_sec = to_sec(clip.start_ppq + clip.source_offset_ppq) - start_sec
-    remaining = buffer.duration - offset_sec
+    remaining = _remaining_seconds(
+        buffer, to_sec, start_sec, clip.start_ppq, clip.source_offset_ppq
+    )
     if remaining <= 0:
         raise ToolError(
             f"{tool}: the clip's source offset is past the end of {resolved.name} "
@@ -350,7 +367,7 @@ def set_clip_source(tool: str, project: libsonare.Project, clip_id: int, path: s
     )
     project.set_source_audio(
         source,
-        np.ascontiguousarray(buffer.channels.T).ravel(),
+        audio_io.interleave(buffer.channels),
         buffer.n_channels,
         buffer.sample_rate,
     )
@@ -579,14 +596,7 @@ def set_tempo_segments_keep_audio(
     ``segments`` are ``{start_ppq, tempo_bpm[, end_tempo_bpm]}``. MIDI clips keep their PPQ.
     Returns one warning per audio clip that moved.
     """
-    core = [
-        {
-            "start_ppq": s["start_ppq"],
-            "bpm": s["tempo_bpm"],
-            "end_bpm": s.get("end_tempo_bpm", 0.0),
-        }
-        for s in segments
-    ]
+    core = core_tempo(segments)
     audio = [c for c in project.clips() if c.source_kind == "audio"]
     if not audio:
         project.set_tempo_segments(core)
@@ -670,7 +680,7 @@ def _render(
     instruments: Mapping[int, Any] | None = None,
     options: Mapping[str, Any] | None = None,
 ) -> np.ndarray:
-    referenced = {c.source_id for c in project.clips() if c.source_kind == "audio"}
+    referenced = _referenced_audio_sources(project)
     for source in project.unresolved_audio_sources():
         if source.id in referenced:
             raise ToolError(

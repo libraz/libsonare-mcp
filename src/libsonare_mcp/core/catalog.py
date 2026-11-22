@@ -101,6 +101,10 @@ def cantus() -> ModuleType:
         ) from exc
 
 
+# Count of values a MIDI program, bank or note number takes (0..127).
+MIDI_VALUES = 128
+
+
 @functools.cache
 def _sonare_catalog() -> libsonare.CapabilityCatalog:
     return libsonare.capability_catalog()
@@ -114,11 +118,6 @@ def _processors() -> dict[str, dict[str, Any]]:
 @functools.cache
 def _synth_engine_modes() -> tuple[str, ...]:
     return tuple(libsonare.synth_enum_tables()["engine_modes"])
-
-
-def processor_ids() -> list[str]:
-    """Every processor id in the capability catalog."""
-    return list(_processors())
 
 
 def mastering_preset_names() -> list[str]:
@@ -309,9 +308,9 @@ def validate_chain(
 
 def _compact_param(desc: Mapping[str, Any]) -> dict[str, Any]:
     entry: dict[str, Any] = {"name": desc["name"], "type": desc["type"]}
-    for key, out in (("default", "default"), ("unit", "unit"), ("min", "min"), ("max", "max")):
+    for key in ("default", "unit", "min", "max"):
         if desc.get(key) is not None:
-            entry[out] = desc[key]
+            entry[key] = desc[key]
     if desc.get("min_exclusive"):
         entry["min_exclusive"] = True
     if desc.get("max_exclusive"):
@@ -430,7 +429,7 @@ def _amp_presets() -> list[dict[str, Any]]:
 
 def _gs_rhythm_sets() -> list[dict[str, Any]]:
     items = []
-    for program in range(128):
+    for program in range(MIDI_VALUES):
         name = libsonare.synth_gs_drum_kit_name(program)
         if name is not None:
             voiced = libsonare.synth_gs_drum_kit_is_voiced_apart(program)
@@ -442,7 +441,7 @@ def _gs_voiced_banks(program: int) -> list[int]:
     """GS variation banks of melodic ``program`` that sound apart from its capital tone."""
     return [
         bank
-        for bank in range(1, 128)
+        for bank in range(1, MIDI_VALUES)
         if libsonare.synth_gs_variation_is_voiced_apart(bank, program)
     ]
 
@@ -455,11 +454,13 @@ def _theory_ops() -> list[dict[str, Any]]:
 
 
 def _gm_programs() -> list[dict[str, Any]]:
-    return [{"program": n, "name": libsonare.Project.gm_instrument_name(n)} for n in range(128)]
+    return [
+        {"program": n, "name": libsonare.Project.gm_instrument_name(n)} for n in range(MIDI_VALUES)
+    ]
 
 
 def _gm_drums() -> list[dict[str, Any]]:
-    names = ((n, libsonare.Project.gm_drum_name(n)) for n in range(128))
+    names = ((n, libsonare.Project.gm_drum_name(n)) for n in range(MIDI_VALUES))
     return [{"pitch": n, "name": name} for n, name in names if name]
 
 

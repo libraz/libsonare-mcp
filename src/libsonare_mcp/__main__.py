@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import __version__
+from . import __version__, install
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -18,7 +18,7 @@ def main(argv: list[str] | None = None) -> int:
         cmd.add_argument(
             "--client",
             action="append",
-            choices=["claude-code", "claude-desktop", "codex"],
+            choices=list(install.CLIENTS),
             help="Client to configure (repeatable). Default: every client found on this machine.",
         )
     args = parser.parse_args(argv)
@@ -27,8 +27,6 @@ def main(argv: list[str] | None = None) -> int:
 
         serve()
         return 0
-    from . import install
-
     try:
         if args.command == "init":
             lines = install.init(args.client)

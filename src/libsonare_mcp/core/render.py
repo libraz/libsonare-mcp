@@ -27,6 +27,7 @@ from numpy.typing import ArrayLike, NDArray
 from PIL import Image, ImageDraw, ImageFont
 
 from libsonare_mcp.core.errors import ToolError
+from libsonare_mcp.core.pitch import PITCH_CLASS_NAMES, note_name
 
 MAX_SIDE = 1400
 MAX_BYTES = 400 * 1024
@@ -104,11 +105,17 @@ def _build_palette() -> list[int]:
 
 
 _PALETTE = _build_palette()
+
+
+def _track_colour(trk: int, shade: int) -> int:
+    """Palette index of track ``trk`` (cycling through the track hues) at velocity ``shade``."""
+    return _TRACK_BASE + 3 * (int(trk) % len(_TRACK_RGB)) + shade
+
+
 _FONT = ImageFont.load_default()
 _FH = 11
 
 YKind = Literal["hz", "hz_log", "mel", "notes", "pitch_class", "linear"]
-_PITCH_CLASSES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _ROUND_HZ = (20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000)
 _TIME_STEPS = [m * 10.0**k for k in range(-3, 1) for m in (1, 2, 5)] + [
     1,
@@ -243,7 +250,7 @@ def _axis_frac(axis: YAxis, v: float) -> float:
 def _y_ticks(axis: YAxis, rows: int, px: int) -> list[tuple[float, str]]:
     """Ticks as (fraction from bottom, label)."""
     if axis.kind == "pitch_class":
-        names = _PITCH_CLASSES if rows == 12 else tuple(str(i) for i in range(rows))
+        names = PITCH_CLASS_NAMES if rows == 12 else tuple(str(i) for i in range(rows))
         return [((i + 0.5) / rows, names[i]) for i in range(rows)]
     if axis.kind in ("hz_log", "mel"):
         cand = [f for f in _ROUND_HZ if axis.lo <= f <= axis.hi]
@@ -256,7 +263,7 @@ def _y_ticks(axis: YAxis, rows: int, px: int) -> list[tuple[float, str]]:
             midis = list(range(lo_m, hi_m + 1))[:: max(1, (hi_m - lo_m) // 8 + 1)]
         out = []
         for m in midis:
-            name = f"{_PITCH_CLASSES[m % 12]}{m // 12 - 1}"
+            name = note_name(m)
             out.append((_axis_frac(axis, 440.0 * 2 ** ((m - 69) / 12)), name))
         return out
     vals, step = _ticks(axis.lo, axis.hi, px // 30)
@@ -754,7 +761,7 @@ def piano_roll(
         pmin, pmax = pmin - pad // 2, pmax + pad - pad // 2
     rows = pmax - pmin + 1
     lane = 14 if chords else 0
-    labels = [f"C{p // 12 - 1}" for p in range(pmin, pmax + 1) if p % 12 == 0] or ["C-1"]
+    labels = [note_name(p) for p in range(pmin, pmax + 1) if p % 12 == 0] or ["C-1"]
     r = _rect(w, h, labels, cbar=False, lane=lane)
     rh = r.h / rows
     px_per_beat = r.w / (b1 - b0)
@@ -773,7 +780,7 @@ def piano_roll(
         if p % 12 == 0:
             y = r.y0 + (pmax - p + 1) * rh
             d.line([(r.x0, y), (r.x1 - 1, y)], fill=_GRID)
-            cv.text(r.x0 - 5, y - rh / 2 - _FH / 2, f"C{p // 12 - 1}", align="r")
+            cv.text(r.x0 - 5, y - rh / 2 - _FH / 2, note_name(p), align="r")
     if px_per_beat >= 8:
         for b in range(math.ceil(b0), math.floor(b1) + 1):
             d.line([(bx(b), r.y0), (bx(b), r.y1 - 1)], fill=_LANE)
@@ -798,11 +805,11 @@ def piano_roll(
         xb = min(bx(start + dur), r.x1)
         ya = r.y0 + (pmax - int(pitch)) * rh
         shade = 0 if vel < 43 else 1 if vel < 86 else 2
-        colour = _TRACK_BASE + 3 * (int(trk) % 8) + shade
+        colour = _track_colour(trk, shade)
         d.rectangle([xa, ya, max(xb - 1, xa), max(ya + rh - 1, ya)], fill=colour)
     for k, trk in enumerate(tracks):
         name = track_names.get(trk, f"track {trk}") if track_names else f"track {trk}"
-        cv.text(r.x1 - 6, r.y0 + 3 + k * (_FH + 1), name, _TRACK_BASE + 3 * (trk % 8) + 2, "r")
+        cv.text(r.x1 - 6, r.y0 + 3 + k * (_FH + 1), name, _track_colour(trk, 2), "r")
     n_chords = 0
     if chords:
         for sym, cs, ce in chords:

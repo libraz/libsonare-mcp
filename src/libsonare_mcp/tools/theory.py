@@ -29,9 +29,12 @@ from pydantic import Field, model_validator
 
 from ..core import cantus_ops, catalog, jobs, leadsheet, project
 from ..core.errors import ToolError, suggest
+from ..core.project import DEFAULT_TEMPO_BPM
 from ..core.schema import (
     DRUM_CHANNEL,
+    MAX_LIMIT,
     MAX_NOTES,
+    MAX_OFFSET,
     DetailArgs,
     Fixtures,
     InlineSource,
@@ -47,10 +50,7 @@ ANALYZE = "theory_analyze"
 CHECK = "theory_check"
 LOOKUP = "theory_lookup"
 
-MAX_OFFSET = 2**31 - 1
-MAX_LIMIT = 1000
 MAX_CHORDS = 4096
-DEFAULT_TEMPO_BPM = 120.0
 
 Aspect = Literal[
     "key", "modulations", "chords", "roman", "cadences", "phrases", "reduction", "rhythm", "motifs"
@@ -354,6 +354,18 @@ class _Material:
         self.warnings: list[str] = []
 
 
+def _take_first_ts(m: _Material, sheet: leadsheet.Leadsheet) -> None:
+    """Adopt the first time signature of ``sheet``, if it has any."""
+    if sheet.time_signatures:
+        first = sheet.time_signatures[0]
+        m.ts = _ts_text(int(first["numerator"]), int(first["denominator"]))
+
+
+def _ts_opts(m: _Material, key: Any = None) -> dict[str, Any]:
+    """The ``ts`` and ``key`` keyword arguments libcantus takes, omitting unset ones."""
+    return {k: v for k, v in {"ts": m.ts, "key": key}.items() if v}
+
+
 def _spans_from_labels(labels: Sequence[ChordLabel], m: _Material) -> None:
     ordered = sorted(labels, key=lambda c: c.start_ppq)
     for a, b in itertools.pairwise(ordered):
@@ -385,9 +397,7 @@ def _from_audio(
     m.warnings += list(sheet.warnings)
     m.derived_from.append(_derived(sheet, ["key"] if args.key is not None else []))
     m.audio_keys = list(sheet.key_candidates)
-    if sheet.time_signatures:
-        first = sheet.time_signatures[0]
-        m.ts = _ts_text(int(first["numerator"]), int(first["denominator"]))
+    _take_first_ts(m, sheet)
     if not timeline or not sheet.chord_segments:
         return
     m.spans = [_span(c["symbol"], float(c["start_ppq"])) for c in sheet.chord_segments]
@@ -402,14 +412,12 @@ def _from_reference(
     sheet = leadsheet.derive_leadsheet(tool, str(path), components)
     m.warnings += list(sheet.warnings)
     m.derived_from.append(_derived(sheet, ["meter"] if args.time_signature is not None else []))
-    if sheet.time_signatures:
-        first = sheet.time_signatures[0]
-        m.ts = _ts_text(int(first["numerator"]), int(first["denominator"]))
-        if len(sheet.time_signatures) > 1:
-            m.warnings.append(
-                f"the source changes meter {len(sheet.time_signatures) - 1} time(s); it is "
-                f"analysed in its first meter {m.ts}. Pass time_signature to choose another"
-            )
+    _take_first_ts(m, sheet)
+    if len(sheet.time_signatures) > 1:
+        m.warnings.append(
+            f"the source changes meter {len(sheet.time_signatures) - 1} time(s); it is "
+            f"analysed in its first meter {m.ts}. Pass time_signature to choose another"
+        )
 
 
 def _derived(sheet: leadsheet.Leadsheet, overridden: list[str]) -> dict[str, Any]:
@@ -649,7 +657,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
     segments: list[dict[str, Any]] = []
     confidences: list[float | None] = []
     if any(a in TIMELINE_ASPECTS for a in aspects):
-        options = {k: v for k, v in {"ts": m.ts, "key": resolved}.items() if v}
+        options = _ts_opts(m, resolved)
         if m.notes:
             found = libcantus.chord_timeline_from_notes(m.notes, **options)
             timeline = found["timeline"]
@@ -674,7 +682,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
         parts.append(_plural(total, "chord segment"))
     if "modulations" in aspects:
         report(0.4, "modulations")
-        found = libcantus.key_timeline_from_notes(m.notes, **({"ts": m.ts} if m.ts else {}))
+        found = libcantus.key_timeline_from_notes(m.notes, **_ts_opts(m))
         if found:
             data["modulations"] = [
                 {
@@ -711,7 +719,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
         parts.append(_plural(len(found), "cadence") + (f" ({', '.join(kinds)})" if kinds else ""))
     if "phrases" in aspects and segments:
         report(0.7, "phrases")
-        options = {k: v for k, v in {"ts": m.ts, "key": resolved}.items() if v}
+        options = _ts_opts(m, resolved)
         found = libcantus.phrases_from_timeline(timeline, m.notes, **options)
         data["phrases"] = _phrase_rows(found)
         parts.append(_plural(len(found), "phrase"))
@@ -731,7 +739,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
         ]
     if "rhythm" in aspects:
         report(0.9, "rhythm")
-        found = libcantus.analyze_rhythm(m.notes, **({"ts": m.ts} if m.ts else {}))
+        found = libcantus.analyze_rhythm(m.notes, **_ts_opts(m))
         data["rhythm"] = _rhythm(found, full)
         parts.append(f"rhythm: {found['rationale']}")
     if "motifs" in aspects:

@@ -176,7 +176,6 @@ def _from_audio(
     analysis = full_analysis(mono, sr) if {"meter", "sections", "key"} & set(wanted) else None
     out: dict[str, Any] = {}
     confidence: dict[str, float] = {}
-    warnings: list[str] = []
     if "tempo" in wanted:
         tempo_rows = tempo_candidates(mono, sr)
         if not 0 <= tempo_candidate < len(tempo_rows):
@@ -230,7 +229,7 @@ def _from_audio(
         out["chord_segments"] = _timed(rows, to_ppq)
         if rows:
             confidence["chords"] = float(np.mean([c.confidence for c in chords]))
-    return Leadsheet("audio", path, confidence=confidence, warnings=tuple(warnings), **out)
+    return Leadsheet("audio", path, confidence=confidence, **out)
 
 
 def _maps(source: libsonare.Project, wanted: tuple[Component, ...]) -> dict[str, Any]:
