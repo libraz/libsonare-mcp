@@ -61,6 +61,7 @@ TOOL_ORDER: tuple[str, ...] = (
     "audio_vocal",
     "audio_transcribe",
     "audio_play",
+    "audio_device",
     "midi_read",
     "midi_write",
     "midi_edit",
@@ -90,8 +91,8 @@ TOOL_MODULES: tuple[str, ...] = (
     "libsonare_mcp.tools.compose",
 )
 
-# Tools whose effect leaves the filesystem (audio_play drives the speakers).
-OPEN_WORLD_TOOLS = frozenset({"audio_play"})
+# Tools whose effect leaves the filesystem (audio_play and audio_device drive the audio hardware).
+OPEN_WORLD_TOOLS = frozenset({"audio_play", "audio_device"})
 
 INSTRUCTIONS = """\
 libsonare-mcp measures, edits, generates, arranges and explains music: audio files, MIDI \

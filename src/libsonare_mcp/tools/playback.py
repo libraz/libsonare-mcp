@@ -4,6 +4,10 @@ Playback is fire-and-forget: ``play`` starts the player process and returns its 
 once. A ``range`` is cut to a temporary WAV that is deleted when the player exits or is
 stopped. Only processes this module started are tracked and stopped; a server restart
 orphans earlier players, and they are then out of reach. The agent cannot hear the output.
+
+audio_device: bounded device calls (list, record, capture MIDI, live-through). Every call
+returns when its duration is over; no handle outlives it. The backend is checked at call time
+and the call is refused with ``not_supported`` while this libsonare lacks it.
 """
 
 from __future__ import annotations
@@ -19,20 +23,37 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import libsonare
 import soundfile as sf
 from pydantic import Field, model_validator
 
 from ..core import audio_io, jobs, paths
-from ..core.errors import ToolError
+from ..core.catalog import ChainStep
+from ..core.errors import ToolError, not_supported
 from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange
 
 TOOL = "audio_play"
+DEVICE_TOOL = "audio_device"
 STOP_TIMEOUT = 2.0
+MAX_DEVICE_SECONDS = 600.0
+DEFAULT_DEVICE_RATE = 48000
 
 NAMING_ALLOW: dict[str, str] = {
     "pid": "an operating-system process id, not a quantity",
+    "quality": "a lossy encoder setting from 0 to 1, not a physical quantity",
 }
+
+DeviceOp = Literal["listDevices", "record", "captureMidi", "liveThrough"]
+DEVICE_WRITE_FIELDS = (
+    "output",
+    "format",
+    "bit_depth",
+    "quality",
+    "sample_rate",
+    "overwrite",
+    "dry_run",
+)
 
 
 class PlayArgs(DetailArgs):
@@ -248,6 +269,168 @@ async def _handle(args: PlayArgs, ctx: ToolContext) -> ToolResult:
     return await _play(args, ctx)
 
 
+class DeviceArgs(audio_io.AudioWriteArgs, DetailArgs):
+    """Arguments of audio_device."""
+
+    op: DeviceOp = Field(
+        description="'listDevices' lists audio inputs, audio outputs and MIDI inputs; 'record' "
+        "records an audio input to a new file; 'captureMidi' records a MIDI input to a new "
+        ".mid; 'liveThrough' runs an input through a processing config to an output for "
+        "duration_sec, optionally also writing a file."
+    )
+    duration_sec: float | None = Field(
+        default=None,
+        gt=0,
+        le=MAX_DEVICE_SECONDS,
+        description=f"For record, captureMidi and liveThrough (required): how long to run, in "
+        f"seconds, at most {MAX_DEVICE_SECONDS:g}. The call returns when it is over.",
+    )
+    input_device_index: int | None = Field(
+        default=None,
+        ge=0,
+        description="For record and liveThrough: audio input device index from listDevices. "
+        "Omit for the system default input.",
+    )
+    output_device_index: int | None = Field(
+        default=None,
+        ge=0,
+        description="For liveThrough: audio output device index from listDevices. Omit for the "
+        "system default output.",
+    )
+    midi_input_index: int | None = Field(
+        default=None,
+        ge=0,
+        description="For captureMidi: MIDI input index from listDevices. Omit for the first "
+        "MIDI input.",
+    )
+    chain: list[ChainStep] | None = Field(
+        default=None,
+        min_length=1,
+        description="For liveThrough: insert chain applied to the input, same steps as "
+        "audio_process. Give this or voice_changer.",
+    )
+    voice_changer: dict[str, Any] | None = Field(
+        default=None,
+        description="For liveThrough: voice changer config object. Give this or chain.",
+    )
+
+    @model_validator(mode="after")
+    def _arguments(self) -> DeviceArgs:
+        op = self.op
+        given = self.model_fields_set - {"op", "detail"}
+        allowed: dict[str, set[str]] = {
+            "listDevices": set(),
+            "captureMidi": {"duration_sec", "midi_input_index", "output", "overwrite"},
+            "record": {"duration_sec", "input_device_index", *DEVICE_WRITE_FIELDS},
+            "liveThrough": {
+                "duration_sec",
+                "input_device_index",
+                "output_device_index",
+                "chain",
+                "voice_changer",
+                *DEVICE_WRITE_FIELDS,
+            },
+        }
+        extra = sorted(given - allowed[op])
+        if extra:
+            raise ValueError(f"{', '.join(extra)} do not apply to op '{op}'")
+        if op != "listDevices" and self.duration_sec is None:
+            raise ValueError(f"op '{op}' needs 'duration_sec' (at most {MAX_DEVICE_SECONDS:g})")
+        if op == "liveThrough":
+            if (self.chain is None) == (self.voice_changer is None):
+                raise ValueError(
+                    "op 'liveThrough' needs exactly one of 'chain' and 'voice_changer'"
+                )
+            loose = sorted(given & set(DEVICE_WRITE_FIELDS) - {"output", "sample_rate"})
+            if self.output is None and loose:
+                raise ValueError(f"{', '.join(loose)} need 'output' (the file to also write)")
+        mid_name = op == "captureMidi" and self.output is not None
+        if mid_name and Path(cast(str, self.output)).suffix.lower() not in (".mid", ".midi"):
+            raise ValueError(f"output '{self.output}' must end in .mid; change the extension")
+        return self
+
+
+def _has(dotted: str) -> bool:
+    target: Any = libsonare
+    for part in dotted.split("."):
+        target = getattr(target, part, None)
+        if target is None:
+            return False
+    return True
+
+
+# Python entries each op needs, in the order they are checked.
+_DEVICE_ENTRIES: dict[str, tuple[tuple[str, ...], str]] = {
+    "listDevices": (
+        ("LiveSession.audio_inputs", "LiveSession.audio_outputs", "LiveSession.midi_inputs"),
+        "listing audio and MIDI devices",
+    ),
+    "record": (("AudioInputStream", "LiveSession.audio_inputs"), "recording an audio input"),
+    "captureMidi": (("LiveSession.midi_inputs", "LiveSession.open"), "capturing MIDI input"),
+    "liveThrough": (
+        ("AudioInputStream", "LiveSession.audio_outputs", "LiveSession.open"),
+        "live-through processing",
+    ),
+}
+
+
+def _check_output(args: DeviceArgs) -> dict[str, Any] | None:
+    """Validate the output path now, so a bad one fails before any device is touched.
+
+    Returns the planned audio file entry when there is one.
+    """
+    if args.op == "captureMidi":
+        paths.resolve_output(
+            DEVICE_TOOL,
+            args.output,
+            stem="capture",
+            tag="midi",
+            ext="mid",
+            overwrite=args.overwrite,
+            reserve=False,
+        )
+    elif args.op == "record" or (args.op == "liveThrough" and args.output is not None):
+        return audio_io.plan_audio_output(
+            DEVICE_TOOL,
+            args,
+            sample_rate=args.sample_rate or DEFAULT_DEVICE_RATE,
+            channels=1,
+            frames=0,
+            source=None,
+            stem="capture",
+            tag=audio_io.output_tag(DEVICE_TOOL, "record"),
+        )
+    return None
+
+
+async def _device(args: DeviceArgs, ctx: ToolContext) -> ToolResult:
+    ctx.stem = "capture"
+    plan = _check_output(args)
+    if args.dry_run:
+        return ToolResult(
+            {
+                "summary": f"Dry run: {args.op} for {args.duration_sec:g} s would write "
+                f"{plan['path'] if plan else 'no file'}; no device was opened.",
+                "op": args.op,
+                "duration_sec": args.duration_sec,
+                "files": [plan] if plan else [],
+                "warnings": plan["warnings"] if plan else [],
+            }
+        )
+    entries, what = _DEVICE_ENTRIES[args.op]
+    for entry in entries:
+        if not _has(entry):
+            raise not_supported(DEVICE_TOOL, what, entry)
+    raise ToolError(
+        f"{DEVICE_TOOL}: libsonare provides the device entries, but this server does not drive "
+        "them yet. Update libsonare-mcp."
+    )
+
+
+def _device_probe(fx: Fixtures) -> dict[str, Any]:
+    return {"op": "record", "duration_sec": 1, "dry_run": True}
+
+
 def _probe(fx: Fixtures) -> dict[str, Any]:
     return {"action": "stop"}
 
@@ -276,5 +459,29 @@ def tools() -> list[ToolDef]:
             read_only=False,
             truncatable=(),
             budget_probe=_probe,
+        ),
+        ToolDef(
+            name=DEVICE_TOOL,
+            title="List audio devices, record, capture MIDI or run live-through",
+            description=(
+                "Works with the audio and MIDI hardware of the machine running this server. "
+                "Every call is bounded: record, captureMidi and liveThrough need duration_sec "
+                f"(at most {MAX_DEVICE_SECONDS:g} seconds) and return when it has passed; "
+                "there is no start or stop. listDevices lists audio inputs, audio outputs and "
+                "MIDI inputs. record writes an audio input to a new file; captureMidi writes "
+                "a MIDI input to a new .mid; liveThrough sends an input through a chain or a "
+                "voice_changer config to an output, optionally also writing a file. Results "
+                "name the device used (explicit or default) and give a level summary. Use it "
+                "when the user asks to record, capture a keyboard or hear live processing. "
+                "Not for playing a file (audio_play) or offline processing (audio_process). "
+                "Refused with an explanation while libsonare has no device backend; dry_run shows "
+                "the planned file without touching a device. Example: "
+                '{"op": "record", "duration_sec": 10}.'
+            ),
+            input_model=DeviceArgs,
+            handler=_device,
+            read_only=False,
+            truncatable=(),
+            budget_probe=_device_probe,
         ),
     ]

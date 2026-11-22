@@ -1,4 +1,4 @@
-"""audio_play: the player is a fake process, so no sound is ever played."""
+"""audio_play (the player is a fake process, so no sound is ever played) and audio_device."""
 
 from __future__ import annotations
 
@@ -247,3 +247,165 @@ async def test_budget_probe_stays_inside_the_budget(call_tool, fx, tool: ToolDef
     data, result = await call_tool(tool.name, tool.budget_probe(fx))
     assert result.is_error is False, data
     assert len(_text(result)) <= 20000
+
+
+# --- audio_device -----------------------------------------------------------------------
+
+MAX_SECONDS = playback.MAX_DEVICE_SECONDS
+
+
+@pytest.fixture
+def no_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A libsonare without any device entry, whatever is installed."""
+    monkeypatch.setattr(playback, "_has", lambda dotted: False)
+
+
+async def _refused(call_tool, arguments: dict[str, Any]) -> str:
+    _, result = await call_tool("audio_device", arguments)
+    assert result.is_error
+    return _text(result)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "entry"),
+    [
+        ({"op": "listDevices"}, "LiveSession.audio_inputs"),
+        ({"op": "record", "duration_sec": 2}, "AudioInputStream"),
+        ({"op": "captureMidi", "duration_sec": 2}, "LiveSession.midi_inputs"),
+        (
+            {"op": "liveThrough", "duration_sec": 2, "voice_changer": {"pitch": 3}},
+            "AudioInputStream",
+        ),
+    ],
+)
+async def test_each_op_refuses_naming_the_missing_entry(
+    call_tool, no_backend, arguments, entry
+) -> None:
+    text = await _refused(call_tool, arguments)
+    assert text.startswith("audio_device: ")
+    assert f"needs libsonare {entry}," in text
+    assert "Update libsonare." in text
+
+
+async def test_live_through_names_the_output_entry_when_the_input_exists(
+    call_tool, monkeypatch
+) -> None:
+    monkeypatch.setattr(playback, "_has", lambda dotted: dotted == "AudioInputStream")
+    text = await _refused(
+        call_tool,
+        {"op": "liveThrough", "duration_sec": 2, "chain": [{"processor": "eq.parametric"}]},
+    )
+    assert "LiveSession.audio_outputs" in text
+
+
+async def test_present_entries_do_not_run_silently(call_tool, monkeypatch) -> None:
+    monkeypatch.setattr(playback, "_has", lambda dotted: True)
+    text = await _refused(call_tool, {"op": "listDevices"})
+    assert "does not drive them yet" in text
+
+
+@pytest.mark.parametrize("op", ["record", "captureMidi"])
+@pytest.mark.parametrize("duration", [0, -1, MAX_SECONDS + 1])
+async def test_duration_is_bounded(call_tool, no_backend, op, duration) -> None:
+    text = await _refused(call_tool, {"op": op, "duration_sec": duration})
+    assert "duration_sec" in text and "needs libsonare" not in text
+
+
+async def test_duration_maximum_is_accepted(call_tool, no_backend) -> None:
+    text = await _refused(call_tool, {"op": "record", "duration_sec": MAX_SECONDS})
+    assert "needs libsonare AudioInputStream" in text
+
+
+@pytest.mark.parametrize("op", ["record", "captureMidi"])
+async def test_duration_is_required(call_tool, no_backend, op) -> None:
+    text = await _refused(call_tool, {"op": op})
+    assert "needs 'duration_sec'" in text
+
+
+async def test_list_devices_takes_no_other_arguments(call_tool, no_backend) -> None:
+    text = await _refused(call_tool, {"op": "listDevices", "duration_sec": 1})
+    assert "duration_sec do not apply to op 'listDevices'" in text
+
+
+async def test_record_rejects_live_through_fields(call_tool, no_backend) -> None:
+    text = await _refused(call_tool, {"op": "record", "duration_sec": 1, "output_device_index": 0})
+    assert "output_device_index do not apply to op 'record'" in text
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"chain": [{"processor": "eq.parametric"}], "voice_changer": {}}],
+)
+async def test_live_through_needs_exactly_one_processing(call_tool, no_backend, extra) -> None:
+    text = await _refused(call_tool, {"op": "liveThrough", "duration_sec": 1, **extra})
+    assert "exactly one of 'chain' and 'voice_changer'" in text
+
+
+async def test_live_through_write_options_need_an_output(call_tool, no_backend) -> None:
+    text = await _refused(
+        call_tool,
+        {"op": "liveThrough", "duration_sec": 1, "voice_changer": {}, "format": "flac"},
+    )
+    assert "need 'output'" in text
+
+
+async def test_record_output_that_exists_is_refused_before_the_backend(
+    call_tool, no_backend, tmp_path: Path
+) -> None:
+    target = tmp_path / "take.wav"
+    target.write_bytes(b"x")
+    text = await _refused(call_tool, {"op": "record", "duration_sec": 1, "output": str(target)})
+    assert "already exists" in text and "needs libsonare" not in text
+    assert target.read_bytes() == b"x"
+
+
+async def test_record_output_extension_must_be_an_audio_format(
+    call_tool, no_backend, tmp_path: Path
+) -> None:
+    text = await _refused(
+        call_tool, {"op": "record", "duration_sec": 1, "output": str(tmp_path / "take.xyz")}
+    )
+    assert "cannot tell the format" in text
+
+
+async def test_capture_midi_output_must_be_mid(call_tool, no_backend, tmp_path: Path) -> None:
+    text = await _refused(
+        call_tool, {"op": "captureMidi", "duration_sec": 1, "output": str(tmp_path / "a.wav")}
+    )
+    assert "must end in .mid" in text
+
+
+async def test_capture_midi_output_that_exists_is_refused(
+    call_tool, no_backend, tmp_path: Path
+) -> None:
+    target = tmp_path / "keys.mid"
+    target.write_bytes(b"x")
+    text = await _refused(
+        call_tool, {"op": "captureMidi", "duration_sec": 1, "output": str(target)}
+    )
+    assert "already exists" in text
+
+
+async def test_refusal_leaves_no_file_behind(call_tool, no_backend, tmp_path: Path) -> None:
+    target = tmp_path / "new.wav"
+    await _refused(call_tool, {"op": "record", "duration_sec": 1, "output": str(target)})
+    assert not target.exists()
+
+
+async def test_record_dry_run_plans_the_file_without_a_device(
+    call_tool, no_backend, tmp_path: Path
+) -> None:
+    target = tmp_path / "take.flac"
+    data, result = await call_tool(
+        "audio_device",
+        {"op": "record", "duration_sec": 3, "output": str(target), "dry_run": True},
+    )
+    assert result.is_error is False, data
+    assert data["op"] == "record"
+    assert data["files"][0]["path"] == str(target)
+    assert not target.exists()
+
+
+async def test_dry_run_does_not_apply_to_list_devices(call_tool, no_backend) -> None:
+    text = await _refused(call_tool, {"op": "listDevices", "dry_run": True})
+    assert "dry_run do not apply" in text

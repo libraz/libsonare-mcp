@@ -52,7 +52,8 @@ _FAMILIES: dict[str, str] = {
         "audio_features / audio_compare / audio_diagnose / audio_acoustics to measure, "
         "audio_edit / audio_split / audio_process / audio_master / audio_repair / "
         "audio_separate / audio_vocal to change, audio_generate to make, audio_transcribe "
-        "to turn audio into a .mid, audio_visualize / audio_play to look and listen"
+        "to turn audio into a .mid, audio_visualize / audio_play to look and listen, "
+        "audio_device to list devices and record, capture MIDI or process live for a set time"
     ),
     "midi": "notes in .mid files and projects: midi_read, midi_write, midi_edit, "
     "midi_compose, midi_visualize",
