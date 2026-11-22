@@ -184,6 +184,13 @@ async def _separate(args: SeparateArgs, ctx: ToolContext) -> ToolResult:
     audio_io.require_channels(SEPARATE, buffer)
     audio_io.check_heavy(SEPARATE, buffer)
     labels = _part_labels(args)
+    audio_io.check_output_size(
+        SEPARATE,
+        f"{len(labels)} parts",
+        buffer.frames * len(labels),
+        buffer.n_channels,
+        "Ask for fewer components or a shorter range",
+    )
     if args.dry_run:
         shape = buffer.channels
         files = audio_io.write_audio_outputs(

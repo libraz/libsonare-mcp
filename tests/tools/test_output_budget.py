@@ -127,3 +127,11 @@ async def test_a_playback_render_is_sized_by_its_target(call_tool, server, tmp_p
     text, result = await call_tool("audio_process", {**args, "dry_run": False}, server=server)
     assert result.is_error, text
     assert "the playback render would make 288,000 samples (48,000 frames x 6" in text, text
+
+
+async def test_separated_parts_are_sized_before_the_split(call_tool, server, tmp_path, budget):
+    budget(400_000)
+    args = {"path": _one_second(tmp_path, channels=2), "method": "nmf", "n_components": 5}
+    text, result = await call_tool("audio_separate", args, server=server)
+    assert result.is_error, text
+    assert "5 parts would make 480,000 samples (240,000 frames x 2 channels)" in text, text
