@@ -96,8 +96,8 @@ def cantus() -> ModuleType:
         return _cantus_module()
     except Exception as exc:
         raise ToolError(
-            f"libcantus is not available ({type(exc).__name__}: {exc}). Build its shared "
-            "library (make build-shared in ../libcantus) and restart the server."
+            f"libcantus is not available ({type(exc).__name__}: {exc}). Reinstall it "
+            "(pip install --force-reinstall libcantus) and restart the server."
         ) from exc
 
 

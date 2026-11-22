@@ -52,15 +52,16 @@ def environment() -> list[str]:
     except (OSError, libsonare.SonareError) as exc:
         raise InstallError(
             f"libsonare cannot load in {sys.executable} ({type(exc).__name__}: {exc}); "
-            "build its shared library (or set SONARE_LIB_PATH) and run again."
+            "reinstall it (pip install --force-reinstall libsonare) or set SONARE_LIB_PATH, "
+            "and run again."
         ) from exc
     lines = [f"libsonare {version} (ABI {abi:#010x}) from {path}"]
     try:
         lines.append(f"libcantus {libcantus.version()} from {libcantus._ffi.find_library()}")
     except (OSError, libcantus.CantusError) as exc:
         lines.append(
-            f"libcantus unavailable ({exc}); theory_* and midi_compose will fail until its "
-            "shared library is built (make build-shared in ../libcantus)"
+            f"libcantus unavailable ({exc}); theory_* and midi_compose will fail until it is "
+            "reinstalled (pip install --force-reinstall libcantus)"
         )
     return lines
 
