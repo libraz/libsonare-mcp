@@ -81,12 +81,6 @@ class DecodeCache(Generic[V]):
                 _, (_, evicted) = self._items.popitem(last=False)
                 self._bytes -= evicted
 
-    def clear(self) -> None:
-        """Drop every entry."""
-        with self._lock:
-            self._items.clear()
-            self._bytes = 0
-
     def stats(self) -> dict[str, int]:
         """Entry count, bytes held and the byte budget."""
         with self._lock:
@@ -164,11 +158,6 @@ class AnalysisCache:
             while len(self._items) > self.max_entries:
                 self._items.popitem(last=False)
         return value
-
-    def clear(self) -> None:
-        """Drop every entry."""
-        with self._lock:
-            self._items.clear()
 
     def stats(self) -> dict[str, int]:
         """Entry count and the entry limit."""

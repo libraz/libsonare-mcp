@@ -43,8 +43,14 @@ NAMING_ALLOW: dict[str, str] = {
 }
 
 
-def _hz_to_midi(hz: float) -> float:
-    return libsonare.hz_to_midi(hz)
+# Tracker hop: 10 ms, at least 64 samples.
+HOP_SEC = 0.01
+MIN_HOP_SAMPLES = 64
+# Analysis frame: periods of the lowest pitch it must hold, rounded up to a power of two
+# within these bounds.
+FRAME_PERIODS = 2.5
+MIN_FRAME_SAMPLES = 2048
+MAX_FRAME_SAMPLES = 16384
 
 
 class PitchReference(StrictModel):
@@ -128,13 +134,13 @@ class _Track:
 
 
 def _frame_length(sr: int, f0_min_hz: float) -> int:
-    need = 2.5 * sr / f0_min_hz
-    return int(min(16384, max(2048, 2 ** math.ceil(math.log2(need)))))
+    need = FRAME_PERIODS * sr / f0_min_hz
+    return int(min(MAX_FRAME_SAMPLES, max(MIN_FRAME_SAMPLES, 2 ** math.ceil(math.log2(need)))))
 
 
 def _track_pitch(buffer: audio_io.AudioBuffer, args: PitchArgs) -> _Track:
     sr = buffer.sample_rate
-    hop = max(64, round(sr * 0.01))
+    hop = max(MIN_HOP_SAMPLES, round(sr * HOP_SEC))
     frame = _frame_length(sr, args.f0_min_hz)
     if buffer.frames < frame:
         raise ToolError(
@@ -181,7 +187,7 @@ def _extract_notes(buffer: audio_io.AudioBuffer, track: _Track) -> list[dict[str
                 "start_sec": start,
                 "end_sec": end,
                 "f0_hz": float(n.median_hz),
-                "midi_float": _hz_to_midi(float(n.median_hz)),
+                "midi_float": libsonare.hz_to_midi(float(n.median_hz)),
                 "stability": float(n.f0_stability),
                 "frames": (int(n.frame_start), int(n.frame_end)),
             }
@@ -287,7 +293,7 @@ def _pitch_blocking(buffer: audio_io.AudioBuffer, args: PitchArgs) -> dict[str, 
         ]
         return data
     median = float(np.median(voiced))
-    midi = _hz_to_midi(median)
+    midi = libsonare.hz_to_midi(median)
     nearest = round(midi)
     f0_stats = {
         "method": args.method,
@@ -328,8 +334,8 @@ def _pitch_blocking(buffer: audio_io.AudioBuffer, args: PitchArgs) -> dict[str, 
     for n in notes:
         midi_n = round(n["midi_float"])
         row: dict[str, Any] = {
-            "start_sec": round(n["start_sec"] + offset, 3),
-            "end_sec": round(n["end_sec"] + offset, 3),
+            "start_sec": num(n["start_sec"] + offset, 3),
+            "end_sec": num(n["end_sec"] + offset, 3),
             "note": note_name(midi_n),
             "f0_hz": num(n["f0_hz"], 2),
             "note_offset_cents": num((n["midi_float"] - midi_n) * 100.0, 1),

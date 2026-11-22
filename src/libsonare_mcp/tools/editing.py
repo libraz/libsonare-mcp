@@ -27,14 +27,15 @@ from pydantic import Field, field_validator, model_validator
 from ..core import audio_io, jobs, leadsheet
 from ..core.audio_io import (
     LOW_CONFIDENCE,
-    TIME_EPS,
     AudioBuffer,
     AudioWriteArgs,
 )
 from ..core.errors import ToolError
 from ..core.pitch import PITCH_CLASS_NAMES
-from ..core.response import round_to
+from ..core.processing import planes
+from ..core.response import num, round_to
 from ..core.schema import (
+    MAX_OPS,
     DetailArgs,
     Fixtures,
     StrictModel,
@@ -43,11 +44,10 @@ from ..core.schema import (
     ToolResult,
     op_field,
 )
-from ..core.timefmt import TimeValue
+from ..core.timefmt import TIME_EPS, TimeValue
 
 EDIT = "audio_edit"
 
-MAX_OPS = 64
 MAX_INTERVALS = 256
 MAX_HIT_EDITS = 1024
 STRETCH_RANGE = (0.25, 4.0)
@@ -70,11 +70,6 @@ NAMING_ALLOW: dict[str, str] = {
 
 
 # --- audio_edit: ops ------------------------------------------------------------------------
-
-
-def _rows(data: np.ndarray) -> list[np.ndarray]:
-    """Writable contiguous float32 rows (libsonare wraps buffers without copying)."""
-    return [np.array(row, dtype=np.float32, copy=True) for row in np.atleast_2d(data)]
 
 
 def _stack(rows: list[Any]) -> np.ndarray:
@@ -696,13 +691,13 @@ def _channels(state: _Edit, op: ChannelsOp) -> None:
 def _lufs_gated_range(state: _Edit, op: TrimSilenceOp) -> tuple[int, int]:
     gate = {"mode": "lufsGated", "gate_lufs": op.gate_lufs, "padding_sec": 0.0}
     if state.channels.shape[0] == 2:
-        left, right = _rows(state.channels)
+        left, right = planes(state.channels)
         stereo = libsonare.mastering_repair_trim_silence_stereo(
             left, right, state.sample_rate, **cast(Any, gate)
         )
         span = stereo.report.range
     else:
-        mono = np.ascontiguousarray(audio_io.mono(state.channels), dtype=np.float32)
+        mono = audio_io.mono(state.channels)
         span = libsonare.mastering_repair_trim_silence(
             mono, state.sample_rate, **cast(Any, gate)
         ).report.range
@@ -728,8 +723,8 @@ def _trim_silence(state: _Edit, op: TrimSilenceOp) -> None:
     state.record(
         "trimSilence",
         mode=op.mode,
-        kept_start_sec=round_to(first / state.sample_rate),
-        kept_end_sec=round_to(last / state.sample_rate),
+        kept_start_sec=num(first / state.sample_rate),
+        kept_end_sec=num(last / state.sample_rate),
     )
 
 
@@ -780,7 +775,7 @@ def _time_stretch(state: _Edit, op: TimeStretchOp) -> None:
     elif op.tempo_bpm is not None:
         found = libsonare.analyze_bpm(cast(Any, audio_io.mono(state.channels)), state.sample_rate)
         rate = op.tempo_bpm / float(found.bpm)
-        detail = {"detected_tempo_bpm": round_to(found.bpm, 2), "tempo_bpm": op.tempo_bpm}
+        detail = {"detected_tempo_bpm": num(found.bpm, 2), "tempo_bpm": op.tempo_bpm}
         if found.confidence < LOW_CONFIDENCE:
             state.warnings.append(
                 f"tempo detection confidence is {found.confidence:.2f}; check half and double "
@@ -799,12 +794,12 @@ def _time_stretch(state: _Edit, op: TimeStretchOp) -> None:
     _check_size(state, "timeStretch", state.frames / rate, "Stretch less")
     _per_channel(state, lambda row: libsonare.time_stretch(cast(Any, row), sr, rate))
     state.warn_phase("timeStretch")
-    state.record("timeStretch", speed_ratio=round_to(rate, 4), **detail)
+    state.record("timeStretch", speed_ratio=num(rate, 4), **detail)
 
 
 def _per_channel(state: _Edit, transform: Any) -> None:
     """Replace every channel by ``transform(row)``; channels are processed independently."""
-    state.channels = _stack([transform(row) for row in _rows(state.channels)])
+    state.channels = _stack([transform(row) for row in planes(state.channels)])
 
 
 def _move_region(state: _Edit, op: MoveRegionOp) -> None:
@@ -855,7 +850,7 @@ def _stretch_region(state: _Edit, op: StretchRegionOp) -> None:
 
 def _rearrange(state: _Edit, op: RearrangeOp) -> None:
     pairs = np.array([state.window(op.op, i.start_sec, i.end_sec) for i in op.intervals])
-    mono = np.ascontiguousarray(audio_io.mono(state.channels), dtype=np.float32)
+    mono = audio_io.mono(state.channels)
     cuts = libsonare.remix_aligned_intervals(
         cast(Any, mono), state.sample_rate, pairs, op.align_zeros
     )
@@ -868,13 +863,13 @@ def _rearrange(state: _Edit, op: RearrangeOp) -> None:
         "rearrange",
         interval_count=len(op.intervals),
         align_zeros=op.align_zeros,
-        duration_sec=round_to(state.duration),
+        duration_sec=num(state.duration),
     )
 
 
 def _edit_hits(state: _Edit, op: EditHitsOp) -> None:
     sr = state.sample_rate
-    mono = np.ascontiguousarray(audio_io.mono(state.channels), dtype=np.float32)
+    mono = audio_io.mono(state.channels)
     events = libsonare.extract_percussive_events(mono, sr)
     rendered: list[libsonare.PercussiveEvent | libsonare.PercussiveEventInput] = [*events]
     for item in op.hits:
@@ -899,7 +894,7 @@ def _edit_hits(state: _Edit, op: EditHitsOp) -> None:
         "editHits",
         detected_hit_count=len(events),
         edited=[
-            {"hit": h.hit, "at_sec": round_to(cast(int, events[h.hit - 1].onset_sample) / sr)}
+            {"hit": h.hit, "at_sec": num(cast(int, events[h.hit - 1].onset_sample) / sr)}
             for h in op.hits
         ],
     )
@@ -929,77 +924,96 @@ def _spectral_edit(state: _Edit, op: SpectralEditOp) -> None:
     state.record("spectralEdit", **op.model_dump(exclude={"op"}))
 
 
+def _trim(state: _Edit, op: TrimOp) -> None:
+    first, last = state.window(op.op, op.start_sec, op.end_sec)
+    state.channels = np.ascontiguousarray(state.channels[:, first:last])
+    state.record(op.op, start_sec=op.start_sec, end_sec=op.end_sec)
+
+
+def _cut(state: _Edit, op: CutOp) -> None:
+    first, last = state.window(op.op, op.start_sec, op.end_sec)
+    if last - first >= state.frames:
+        raise ToolError(f"{EDIT}: cut would remove the whole audio. Use a smaller window.")
+    state.channels = np.ascontiguousarray(
+        np.concatenate([state.channels[:, :first], state.channels[:, last:]], axis=1)
+    )
+    state.record(op.op, start_sec=op.start_sec, end_sec=op.end_sec)
+
+
+def _gain(state: _Edit, op: GainOp) -> None:
+    state.channels = (state.channels.astype(np.float64) * audio_io.db_to_gain(op.gain_db)).astype(
+        np.float32
+    )
+    state.record(op.op, gain_db=op.gain_db)
+
+
+def _resample(state: _Edit, op: ResampleOp) -> None:
+    if op.sample_rate != state.sample_rate:
+        frames = state.frames * op.sample_rate / state.sample_rate
+        _check_size(state, f"resample to {op.sample_rate} Hz", frames, "Choose a lower rate")
+        state.channels = audio_io.resample_channels(
+            state.channels, state.sample_rate, op.sample_rate
+        )
+        state.warn_phase("resample")
+    state.sample_rate = op.sample_rate
+    state.record(op.op, sample_rate=op.sample_rate)
+
+
+def _reverse(state: _Edit, op: ReverseOp) -> None:
+    state.channels = np.ascontiguousarray(state.channels[:, ::-1])
+    state.record(op.op)
+
+
+def _pad(state: _Edit, op: PadOp) -> None:
+    count = state.channels.shape[0]
+    head, tail = (round(sec * state.sample_rate) for sec in (op.before_sec, op.after_sec))
+    _check_size(state, "pad", state.frames + head + tail, "Pad less")
+    before = np.zeros((count, head), np.float32)
+    after = np.zeros((count, tail), np.float32)
+    state.channels = np.concatenate([before, state.channels, after], axis=1)
+    state.record(op.op, before_sec=op.before_sec, after_sec=op.after_sec)
+
+
+def _repeat(state: _Edit, op: RepeatOp) -> None:
+    frames = state.frames * op.play_count
+    _check_size(state, f"repeat x{op.play_count}", frames, "Use a smaller play_count")
+    state.channels = np.tile(state.channels, (1, op.play_count))
+    state.record(op.op, play_count=op.play_count)
+
+
+def _dc_remove(state: _Edit, op: DcRemoveOp) -> None:
+    offsets = state.channels.mean(axis=1, keepdims=True)
+    state.channels = (state.channels - offsets).astype(np.float32)
+    state.record(op.op, offsets=[num(v, 6) for v in offsets.reshape(-1)])
+
+
+_OPS: dict[str, Any] = {
+    "trim": _trim,
+    "cut": _cut,
+    "fadeIn": _fade,
+    "fadeOut": _fade,
+    "gain": _gain,
+    "normalize": _normalize,
+    "resample": _resample,
+    "channels": _channels,
+    "reverse": _reverse,
+    "pad": _pad,
+    "repeat": _repeat,
+    "trimSilence": _trim_silence,
+    "dcRemove": _dc_remove,
+    "pitchShift": _pitch_shift,
+    "timeStretch": _time_stretch,
+    "moveRegion": _move_region,
+    "stretchRegion": _stretch_region,
+    "rearrange": _rearrange,
+    "editHits": _edit_hits,
+    "spectralEdit": _spectral_edit,
+}
+
+
 def _apply(state: _Edit, op: Any) -> None:
     name = op.op
-    if name == "trim":
-        first, last = state.window(name, op.start_sec, op.end_sec)
-        state.channels = np.ascontiguousarray(state.channels[:, first:last])
-        state.record(name, start_sec=op.start_sec, end_sec=op.end_sec)
-    elif name == "cut":
-        first, last = state.window(name, op.start_sec, op.end_sec)
-        if last - first >= state.frames:
-            raise ToolError(f"{EDIT}: cut would remove the whole audio. Use a smaller window.")
-        state.channels = np.ascontiguousarray(
-            np.concatenate([state.channels[:, :first], state.channels[:, last:]], axis=1)
-        )
-        state.record(name, start_sec=op.start_sec, end_sec=op.end_sec)
-    elif name in ("fadeIn", "fadeOut"):
-        _fade(state, op)
-    elif name == "gain":
-        state.channels = (
-            state.channels.astype(np.float64) * audio_io.db_to_gain(op.gain_db)
-        ).astype(np.float32)
-        state.record(name, gain_db=op.gain_db)
-    elif name == "normalize":
-        _normalize(state, op)
-    elif name == "resample":
-        if op.sample_rate != state.sample_rate:
-            frames = state.frames * op.sample_rate / state.sample_rate
-            _check_size(state, f"resample to {op.sample_rate} Hz", frames, "Choose a lower rate")
-            state.channels = audio_io.resample_channels(
-                state.channels, state.sample_rate, op.sample_rate
-            )
-            state.warn_phase("resample")
-        state.sample_rate = op.sample_rate
-        state.record(name, sample_rate=op.sample_rate)
-    elif name == "channels":
-        _channels(state, op)
-    elif name == "reverse":
-        state.channels = np.ascontiguousarray(state.channels[:, ::-1])
-        state.record(name)
-    elif name == "pad":
-        count = state.channels.shape[0]
-        head, tail = (round(sec * state.sample_rate) for sec in (op.before_sec, op.after_sec))
-        _check_size(state, "pad", state.frames + head + tail, "Pad less")
-        before = np.zeros((count, head), np.float32)
-        after = np.zeros((count, tail), np.float32)
-        state.channels = np.concatenate([before, state.channels, after], axis=1)
-        state.record(name, before_sec=op.before_sec, after_sec=op.after_sec)
-    elif name == "repeat":
-        frames = state.frames * op.play_count
-        _check_size(state, f"repeat x{op.play_count}", frames, "Use a smaller play_count")
-        state.channels = np.tile(state.channels, (1, op.play_count))
-        state.record(name, play_count=op.play_count)
-    elif name == "trimSilence":
-        _trim_silence(state, op)
-    elif name == "dcRemove":
-        offsets = state.channels.mean(axis=1, keepdims=True)
-        state.channels = (state.channels - offsets).astype(np.float32)
-        state.record(name, offsets=[round_to(v, 6) for v in offsets.reshape(-1)])
-    elif name == "pitchShift":
-        _pitch_shift(state, op)
-    elif name == "timeStretch":
-        _time_stretch(state, op)
-    elif name == "moveRegion":
-        _move_region(state, op)
-    elif name == "stretchRegion":
-        _stretch_region(state, op)
-    elif name == "rearrange":
-        _rearrange(state, op)
-    elif name == "editHits":
-        _edit_hits(state, op)
-    elif name == "spectralEdit":
-        _spectral_edit(state, op)
+    _OPS[name](state, op)
     limit = audio_io.max_seconds()
     if state.duration > limit:
         raise ToolError(
@@ -1057,8 +1071,8 @@ async def _edit(args: EditArgs, ctx: ToolContext) -> ToolResult:
     buffer = await jobs.run_blocking(audio_io.load_audio, EDIT, args.path, ctx=ctx)
     stem = audio_io.stem(buffer, args.path)
     ctx.stem = stem
-    ops_json = [op.model_dump(exclude_none=True) for op in args.ops]
     if args.dry_run:
+        ops_json = [op.model_dump(exclude_none=True) for op in args.ops]
         warnings: list[str] = []
         plan = audio_io.write_audio_output(
             EDIT,

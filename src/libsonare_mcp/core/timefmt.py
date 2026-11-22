@@ -12,6 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .errors import ToolError
 
+# Slack when comparing seconds computed two ways (a window edge against a file length).
+TIME_EPS = 1e-9
+
 TimeValue = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
@@ -45,12 +48,12 @@ def check_range(
     if window is None:
         return 0.0, duration, None
     start, end = window.start_sec, window.end_sec
-    if start >= duration - 1e-9:
+    if start >= duration - TIME_EPS:
         raise ToolError(
             f"{tool}: start_sec {start:g} is not inside the audio (length {duration:.3f} s). "
             f"Pass a start_sec below {duration:.3f}."
         )
-    if end > duration + 1e-9:
+    if end > duration + TIME_EPS:
         return (
             start,
             duration,

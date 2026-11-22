@@ -19,9 +19,10 @@ from ..core.audio_io import (
     AudioWriteArgs,
 )
 from ..core.errors import ToolError, library_message
-from ..core.project import MAX_TEMPO_BPM
-from ..core.response import round_to
+from ..core.project import DEFAULT_TEMPO_BPM, MAX_TEMPO_BPM
+from ..core.response import num
 from ..core.schema import (
+    MAX_SEED,
     DetailArgs,
     Fixtures,
     TimeSignature,
@@ -33,11 +34,13 @@ from ..core.schema import (
 GENERATE = "audio_generate"
 
 MAX_GENERATE_SECONDS = 600.0
-DEFAULT_CLICK_BPM = 120.0
 CLICK_SECONDS = 0.05
 CLICK_HZ = 1000.0
 CLICK_LEVEL = 0.5
 DEFAULT_LEVEL = 0.5
+# libsonare's own defaults for the feature transforms (hop is n_fft / 4 for linear scales).
+DEFAULT_FEATURE_FFT = 2048
+DEFAULT_CONSTANT_Q_HOP = 512
 
 NAMING_ALLOW: dict[str, str] = {
     "quality": "a lossy encoder setting from 0 to 1, not a physical quantity",
@@ -151,7 +154,7 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
     seed: int | None = Field(
         default=None,
         ge=0,
-        le=0xFFFFFFFF,
+        le=MAX_SEED,
         description="noise, roomIr: random seed 0..4294967295 (default 0); the same seed "
         "gives the same audio.",
     )
@@ -159,7 +162,7 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
         default=None,
         gt=0,
         le=MAX_TEMPO_BPM,
-        description=f"click: tempo in quarter notes per minute (default {DEFAULT_CLICK_BPM:g}).",
+        description=f"click: tempo in quarter notes per minute (default {DEFAULT_TEMPO_BPM:g}).",
     )
     time_signature: TimeSignature | None = Field(
         default=None,
@@ -265,50 +268,71 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
         "(default: the same relative spot as in the default room).",
     )
 
+    @property
+    def rate(self) -> int:
+        """The output sample rate, with the default applied."""
+        return self.sample_rate or DEFAULT_SAMPLE_RATE
+
     @model_validator(mode="after")
     def _kind_arguments(self) -> GenerateArgs:
+        self._check_scope()
+        self._check_duration()
+        self._check_frequencies()
+        if self.kind == "fromFeatures":
+            self._feature_arguments()
+        if self.kind == "roomIr":
+            self._room_arguments()
+        return self
+
+    def _check_scope(self) -> None:
         allowed = KIND_FIELDS[self.kind]
         for name in self.model_fields_set & set().union(*KIND_FIELDS.values()):
             if name not in allowed:
                 owners = ", ".join(k for k, v in KIND_FIELDS.items() if name in v)
                 raise ValueError(f"'{name}' applies only to kind {owners}, not '{self.kind}'")
-        rate = self.sample_rate or DEFAULT_SAMPLE_RATE
-        nyquist = rate / 2
+
+    def _check_duration(self) -> None:
         if self.kind in ("tone", "chirp", "noise", "silence") and self.duration_sec is None:
             raise ValueError(f"kind '{self.kind}' needs 'duration_sec'")
         if self.kind == "click" and self.duration_sec is None:
             if self.bar_count is None:
                 raise ValueError("kind 'click' needs 'bar_count' or 'duration_sec'")
-            tempo, meter, period = _click_grid(self)
-            seconds = self.bar_count * meter.numerator * period
+            tempo, meter, _ = _click_grid(self)
+            seconds = _click_seconds(self)
             if seconds > MAX_GENERATE_SECONDS:
                 raise ValueError(
                     f"{self.bar_count} bars of {meter.numerator}/{meter.denominator} at "
                     f"{tempo:g} BPM last {seconds:g} s, over the {MAX_GENERATE_SECONDS:g} s "
                     "limit; pass fewer bars or a faster tempo"
                 )
+
+    def _check_frequencies(self) -> None:
+        nyquist = self.rate / 2
         if self.frequency_hz is not None and self.frequency_hz >= nyquist:
-            raise ValueError(f"frequency_hz must be below Nyquist ({nyquist:g} Hz at {rate} Hz)")
-        fmin, fmax = self.fmin_hz or CHIRP_FMIN_HZ, self.fmax_hz or CHIRP_FMAX_HZ
+            raise ValueError(
+                f"frequency_hz must be below Nyquist ({nyquist:g} Hz at {self.rate} Hz)"
+            )
         if self.kind == "chirp":
+            fmin, fmax = self.fmin_hz or CHIRP_FMIN_HZ, self.fmax_hz or CHIRP_FMAX_HZ
             if fmax >= nyquist:
-                raise ValueError(f"fmax_hz must be below Nyquist ({nyquist:g} Hz at {rate} Hz)")
+                raise ValueError(
+                    f"fmax_hz must be below Nyquist ({nyquist:g} Hz at {self.rate} Hz)"
+                )
             if fmin >= fmax:
                 raise ValueError(f"fmin_hz ({fmin:g}) must be below fmax_hz ({fmax:g})")
-        if self.kind == "fromFeatures":
-            self._feature_arguments()
-        if self.kind == "roomIr" and self.like is not None:
+
+    def _room_arguments(self) -> None:
+        if self.like is not None:
             clash = sorted(self.model_fields_set & ROOM_FIELDS)
             if clash:
                 raise ValueError(f"'like' takes the room from a recording; drop {', '.join(clash)}")
-        elif self.kind == "roomIr":
-            dims = self.room()
-            for label, point in (("source", self.source_pos()), ("listener", self.listener_pos())):
-                if not all(0 < p < d for p, d in zip(point, dims, strict=True)):
-                    raise ValueError(
-                        f"{label} {list(point)} must lie strictly inside the room {list(dims)}"
-                    )
-        return self
+            return
+        dims = self.room()
+        for label, point in (("source", self.source_pos()), ("listener", self.listener_pos())):
+            if not all(0 < p < d for p, d in zip(point, dims, strict=True)):
+                raise ValueError(
+                    f"{label} {list(point)} must lie strictly inside the room {list(dims)}"
+                )
 
     def _feature_arguments(self) -> None:
         if self.features_path is None or self.feature_kind is None:
@@ -351,9 +375,15 @@ def _pink(rng: np.random.Generator, count: int) -> np.ndarray:
 
 def _click_grid(args: GenerateArgs) -> tuple[float, TimeSignature, float]:
     """The click's tempo, meter and seconds between clicks (one per beat unit)."""
-    tempo = args.tempo_bpm or DEFAULT_CLICK_BPM
+    tempo = args.tempo_bpm or DEFAULT_TEMPO_BPM
     meter = args.time_signature or TimeSignature(numerator=4, denominator=4)
     return tempo, meter, 60.0 / tempo * 4 / meter.denominator
+
+
+def _click_seconds(args: GenerateArgs) -> float:
+    """The length of ``bar_count`` bars of the click."""
+    _, meter, period = _click_grid(args)
+    return cast(int, args.bar_count) * meter.numerator * period
 
 
 def _click_track(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, Any]]:
@@ -362,7 +392,7 @@ def _click_track(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, A
     accent = 6.0 if args.accent_db is None else args.accent_db
     if args.bar_count is not None:
         beats = args.bar_count * numerator
-        seconds = args.duration_sec if args.duration_sec is not None else beats * period
+        seconds = args.duration_sec if args.duration_sec is not None else _click_seconds(args)
     else:
         seconds = cast(float, args.duration_sec)
         beats = math.ceil(seconds / period)
@@ -388,7 +418,7 @@ def _click_track(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, A
 
 
 def _synthesize(args: GenerateArgs) -> tuple[np.ndarray, dict[str, Any]]:
-    rate = args.sample_rate or DEFAULT_SAMPLE_RATE
+    rate = args.rate
     level = DEFAULT_LEVEL if args.amplitude is None else args.amplitude
     kind = args.kind
     if kind == "silence":
@@ -408,14 +438,15 @@ def _synthesize(args: GenerateArgs) -> tuple[np.ndarray, dict[str, Any]]:
             "amplitude": level,
         }
     if kind == "noise":
-        rng = np.random.default_rng(args.seed or 0)
+        seed = args.seed or 0
+        rng = np.random.default_rng(seed)
         count = round(cast(float, args.duration_sec) * rate)
         color = args.color or "white"
         raw = _pink(rng, count) if color == "pink" else rng.standard_normal(count)
         peak = float(np.max(np.abs(raw), initial=0.0)) or 1.0
         return (raw / peak * level).astype(np.float32), {
             "color": color,
-            "seed": args.seed or 0,
+            "seed": seed,
             "amplitude": level,
         }
     if kind == "click":
@@ -454,8 +485,8 @@ def _room_ir(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, Any]]
             "room_m": [geometry["length_m"], geometry["width_m"], geometry["height_m"]],
             "source": list(geometry["source"]),
             "listener": list(geometry["listener"]),
-            "absorption": round_to(geometry.get("absorption", ROOM_ABSORPTION_DEFAULT)),
-            "estimate_confidence": round_to(estimate.confidence),
+            "absorption": num(geometry.get("absorption", ROOM_ABSORPTION_DEFAULT)),
+            "estimate_confidence": num(estimate.confidence),
             "seed": seed,
         }
     else:
@@ -517,8 +548,10 @@ def _from_features(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str,
     feature = cast(str, args.feature_kind)
     n_fft = args.n_fft
     hop = args.hop_length
-    default_fft = (rows - 1) * 2 if feature == "stft" else 2048
-    effective_hop = hop or (512 if feature in ("cqt", "vqt") else (n_fft or default_fft) // 4)
+    default_fft = (rows - 1) * 2 if feature == "stft" else DEFAULT_FEATURE_FFT
+    effective_hop = hop or (
+        DEFAULT_CONSTANT_Q_HOP if feature in ("cqt", "vqt") else (n_fft or default_fft) // 4
+    )
     if frames * effective_hop / rate > MAX_GENERATE_SECONDS:
         raise ToolError(
             f"{GENERATE}: the features cover {frames * effective_hop / rate:.0f} s, over the "
@@ -557,15 +590,14 @@ def _planned_seconds(args: GenerateArgs) -> float | None:
     if args.duration_sec is not None:
         return args.duration_sec
     if args.kind == "click":
-        _, meter, period = _click_grid(args)
-        return cast(int, args.bar_count) * meter.numerator * period
+        return _click_seconds(args)
     return None
 
 
 def _generate_blocking(args: GenerateArgs) -> dict[str, Any]:
     seconds = _planned_seconds(args)
     if seconds is not None:
-        rate = args.sample_rate or DEFAULT_SAMPLE_RATE
+        rate = args.rate
         audio_io.check_output_size(
             GENERATE,
             f"a {args.kind} signal",
@@ -580,7 +612,7 @@ def _generate_blocking(args: GenerateArgs) -> dict[str, Any]:
         GENERATE,
         args,
         signal.reshape(1, -1),
-        args.sample_rate or DEFAULT_SAMPLE_RATE,
+        args.rate,
         source=None,
         stem=args.kind,
         tag=audio_io.output_tag(GENERATE),
@@ -608,9 +640,6 @@ async def _generate(args: GenerateArgs, ctx: ToolContext) -> ToolResult:
 
 def _generate_probe(fx: Fixtures) -> dict[str, Any]:
     return {"kind": "chirp", "duration_sec": 600, "sample_rate": 384000, "dry_run": True}
-
-
-# --- registry -------------------------------------------------------------------------------
 
 
 # --- registry -------------------------------------------------------------------------------

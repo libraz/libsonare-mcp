@@ -87,6 +87,9 @@ MAX_NOTES = 100000
 MAX_OFFSET = 2**31 - 1
 MAX_LIMIT = 1000
 MAX_TRACKS = 64
+# Steps one call may carry (edit ops, processor chains) and the largest seed a tool accepts.
+MAX_OPS = 64
+MAX_SEED = 0xFFFFFFFF
 DEFAULT_VELOCITY = 96
 DRUM_CHANNEL = 9
 

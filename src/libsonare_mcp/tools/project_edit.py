@@ -36,7 +36,6 @@ from ..core.project import (
 from ..core.project_instruments import (
     GAIN_DB_MAX,
     GAIN_DB_MIN,
-    MAX_OPS,
     Instrument,
     TrackId,
     TrackName,
@@ -45,6 +44,7 @@ from ..core.project_instruments import (
 )
 from ..core.response import num
 from ..core.schema import (
+    MAX_OPS,
     DetailArgs,
     Fixtures,
     StrictModel,

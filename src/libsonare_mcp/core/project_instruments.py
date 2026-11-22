@@ -17,7 +17,7 @@ from .errors import ToolError
 from .schema import StrictModel
 
 MAX_ID = 2**32 - 1
-MAX_OPS = 64
+ENVELOPE_MS_MAX = 10000
 GAIN_DB_MIN = -120.0
 GAIN_DB_MAX = 24.0
 MAX_ZONES = 128
@@ -77,10 +77,16 @@ class BuiltinInstrument(StrictModel):
         default="sine", description="Oscillator: sine, saw, sawtooth, square or triangle."
     )
     gain_db: float = gain_db_field("Output gain (default 0)", default=0.0)
-    attack_ms: float | None = Field(default=None, ge=0, le=10000, description="Attack in ms.")
-    decay_ms: float | None = Field(default=None, ge=0, le=10000, description="Decay in ms.")
+    attack_ms: float | None = Field(
+        default=None, ge=0, le=ENVELOPE_MS_MAX, description="Attack in ms."
+    )
+    decay_ms: float | None = Field(
+        default=None, ge=0, le=ENVELOPE_MS_MAX, description="Decay in ms."
+    )
     sustain: float | None = Field(default=None, ge=0, le=1, description="Sustain level, 0-1.")
-    release_ms: float | None = Field(default=None, ge=0, le=10000, description="Release in ms.")
+    release_ms: float | None = Field(
+        default=None, ge=0, le=ENVELOPE_MS_MAX, description="Release in ms."
+    )
     polyphony: int | None = Field(default=None, ge=1, le=256, description="Voices, 1-256.")
 
 

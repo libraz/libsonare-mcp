@@ -18,12 +18,11 @@ from pydantic import Field, model_validator
 from ..core import audio_io, cache, jobs, leadsheet
 from ..core.audio_io import (
     LOW_CONFIDENCE,
-    TIME_EPS,
     AudioBuffer,
     MultiAudioWriteArgs,
 )
 from ..core.errors import ToolError
-from ..core.response import round_to
+from ..core.response import num
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -31,7 +30,7 @@ from ..core.schema import (
     ToolDef,
     ToolResult,
 )
-from ..core.timefmt import TimeValue
+from ..core.timefmt import TIME_EPS, TimeValue
 
 SPLIT = "audio_split"
 
@@ -141,30 +140,98 @@ def _analysis(buffer: AudioBuffer, ctx: ToolContext) -> Any:
     )
 
 
+def _label(index: int) -> str:
+    """The 1-based, zero-padded file number of part ``index``."""
+    return f"{index + 1:03d}"
+
+
 def _numbered(bounds: list[int], total: int, names: list[str] | None = None) -> list[_Part]:
     edges = [0, *bounds, total]
     parts = []
     for i, (a, b) in enumerate(itertools.pairwise(edges)):
-        label = f"{i + 1:03d}" + (f"-{names[i]}" if names and names[i] else "")
+        label = _label(i) + (f"-{names[i]}" if names and names[i] else "")
         parts.append(_Part(a, b, label))
     return parts
+
+
+def _time_bounds(args: SplitArgs, buffer: AudioBuffer) -> list[int]:
+    cuts = cast(list[float], args.times_sec)
+    if cuts[-1] >= buffer.duration - TIME_EPS:
+        raise ToolError(
+            f"{SPLIT}: cut time {cuts[-1]:g} s is not inside the audio (length "
+            f"{buffer.duration:.3f} s). Use times_sec below {buffer.duration:.3f}."
+        )
+    return [round(t * buffer.sample_rate) for t in cuts]
+
+
+def _section_bounds(buffer: AudioBuffer) -> tuple[list[int], list[str]]:
+    """The cut samples between detected sections and the section names for the files."""
+    sr = buffer.sample_rate
+    audio_io.check_heavy(SPLIT, buffer)
+    found = libsonare.analyze_sections(cast(Any, buffer.mono()), sr).sections
+    starts = [float(s.start_sec) for s in found]
+    bounds = [round(t * sr) for t in starts[1:] if 0 < t < buffer.duration]
+    names = [re.sub(r"[^a-z0-9]+", "-", (s.type or "").lower()) for s in found]
+    if not bounds:
+        raise ToolError(
+            f"{SPLIT}: only one section was found, so there is nothing to split. "
+            "Use by='bars' or by='times'."
+        )
+    return bounds, names[: len(bounds) + 1]
+
+
+def _grid_bounds(
+    args: SplitArgs, buffer: AudioBuffer, ctx: ToolContext, warnings: list[str]
+) -> list[int]:
+    """The cut samples on every ``every_count``-th detected beat or bar."""
+    sr = buffer.sample_rate
+    audio_io.check_heavy(SPLIT, buffer)
+    result = _analysis(buffer, ctx)
+    beats = [float(b.time_sec) for b in result.beats]
+    if result.time_signature.confidence < LOW_CONFIDENCE:
+        warnings.append(
+            f"meter confidence is {result.time_signature.confidence:.2f} "
+            f"({result.time_signature.numerator}/{result.time_signature.denominator}); bar "
+            "and beat boundaries may be off. Use by='times' for exact cuts"
+        )
+    if args.by == "beats":
+        if len(beats) <= args.every_count:
+            raise ToolError(
+                f"{SPLIT}: only {len(beats)} beats were found, not enough for a file every "
+                f"{args.every_count}. Lower 'every_count'."
+            )
+        picks = list(range(args.every_count, len(beats), args.every_count))
+        picks = _merge_tail_index(picks, len(beats), args.every_count)
+        cuts_s = [beats[i] for i in picks]
+    else:
+        downs = [float(b.time_sec) for b in result.downbeats]
+        if args.from_bar > len(downs):
+            raise ToolError(
+                f"{SPLIT}: from_bar {args.from_bar} is past the last of {len(downs)} detected "
+                f"bars. Use from_bar 1..{len(downs)}."
+            )
+        first = args.from_bar - 1
+        picks = list(range(first, len(downs), args.every_count))
+        if args.from_bar == 1:
+            picks = picks[1:]
+        picks = _merge_tail_index(picks, len(downs), args.every_count)
+        cuts_s = [downs[i] for i in picks]
+    bounds = [round(t * sr) for t in cuts_s if 0 < round(t * sr) < buffer.frames]
+    if not bounds:
+        raise ToolError(
+            f"{SPLIT}: the grid gives a single file with every_count={args.every_count}. "
+            "Lower 'every_count'."
+        )
+    return bounds
 
 
 def _split_blocking(
     args: SplitArgs, buffer: AudioBuffer, ctx: ToolContext
 ) -> tuple[list[_Part], list[str]]:
-    sr = buffer.sample_rate
-    total = buffer.frames
     warnings: list[str] = []
     names: list[str] | None = None
     if args.by == "times":
-        cuts = cast(list[float], args.times_sec)
-        if cuts[-1] >= buffer.duration - TIME_EPS:
-            raise ToolError(
-                f"{SPLIT}: cut time {cuts[-1]:g} s is not inside the audio (length "
-                f"{buffer.duration:.3f} s). Use times_sec below {buffer.duration:.3f}."
-            )
-        bounds = [round(t * sr) for t in cuts]
+        bounds = _time_bounds(args, buffer)
     elif args.by == "silence":
         spans = libsonare.split_silence(cast(Any, buffer.mono()), args.top_db)
         if len(spans) == 0:
@@ -174,56 +241,10 @@ def _split_blocking(
             )
         return _span_parts(spans), warnings
     elif args.by == "sections":
-        audio_io.check_heavy(SPLIT, buffer)
-        found = libsonare.analyze_sections(cast(Any, buffer.mono()), sr).sections
-        starts = [float(s.start_sec) for s in found]
-        bounds = [round(t * sr) for t in starts[1:] if 0 < t < buffer.duration]
-        names = [re.sub(r"[^a-z0-9]+", "-", (s.type or "").lower()) for s in found]
-        names = names[: len(bounds) + 1]
-        if not bounds:
-            raise ToolError(
-                f"{SPLIT}: only one section was found, so there is nothing to split. "
-                "Use by='bars' or by='times'."
-            )
+        bounds, names = _section_bounds(buffer)
     else:
-        audio_io.check_heavy(SPLIT, buffer)
-        result = _analysis(buffer, ctx)
-        beats = [float(b.time_sec) for b in result.beats]
-        if result.time_signature.confidence < LOW_CONFIDENCE:
-            warnings.append(
-                f"meter confidence is {result.time_signature.confidence:.2f} "
-                f"({result.time_signature.numerator}/{result.time_signature.denominator}); bar "
-                "and beat boundaries may be off. Use by='times' for exact cuts"
-            )
-        if args.by == "beats":
-            if len(beats) <= args.every_count:
-                raise ToolError(
-                    f"{SPLIT}: only {len(beats)} beats were found, not enough for a file every "
-                    f"{args.every_count}. Lower 'every_count'."
-                )
-            picks = list(range(args.every_count, len(beats), args.every_count))
-            picks = _merge_tail_index(picks, len(beats), args.every_count)
-            cuts_s = [beats[i] for i in picks]
-        else:
-            downs = [float(b.time_sec) for b in result.downbeats]
-            if args.from_bar > len(downs):
-                raise ToolError(
-                    f"{SPLIT}: from_bar {args.from_bar} is past the last of {len(downs)} detected "
-                    f"bars. Use from_bar 1..{len(downs)}."
-                )
-            first = args.from_bar - 1
-            picks = list(range(first, len(downs), args.every_count))
-            if args.from_bar == 1:
-                picks = picks[1:]
-            picks = _merge_tail_index(picks, len(downs), args.every_count)
-            cuts_s = [downs[i] for i in picks]
-        bounds = [round(t * sr) for t in cuts_s if 0 < round(t * sr) < total]
-        if not bounds:
-            raise ToolError(
-                f"{SPLIT}: the grid gives a single file with every_count={args.every_count}. "
-                "Lower 'every_count'."
-            )
-    parts = _numbered(bounds, total, names)
+        bounds = _grid_bounds(args, buffer, ctx, warnings)
+    parts = _numbered(bounds, buffer.frames, names)
     _check_count(len(parts), "every_count")
     return parts, warnings
 
@@ -245,7 +266,7 @@ def _check_count(count: int, knob: str) -> None:
 
 def _span_parts(spans: Any) -> list[_Part]:
     """The numbered parts of silence-bounded ``(start, end)`` spans, within the part limit."""
-    parts = [_Part(int(a), int(b), f"{i + 1:03d}") for i, (a, b) in enumerate(spans)]
+    parts = [_Part(int(a), int(b), _label(i)) for i, (a, b) in enumerate(spans)]
     _check_count(len(parts), "top_db")
     return parts
 
@@ -254,9 +275,9 @@ def _part_row(i: int, p: _Part, sr: int) -> dict[str, Any]:
     """The ``index`` and time keys every split table row starts with."""
     return {
         "index": i + 1,
-        "start_sec": round_to(p.start / sr),
-        "end_sec": round_to(p.end / sr),
-        "duration_sec": round_to((p.end - p.start) / sr),
+        "start_sec": num(p.start / sr),
+        "end_sec": num(p.end / sr),
+        "duration_sec": num((p.end - p.start) / sr),
     }
 
 
@@ -269,7 +290,7 @@ def _common_silence(takes: list[AudioBuffer], top_db: float) -> tuple[list[_Part
         )
     parts = _span_parts(found.intervals)
     report = {
-        "silence_ceiling_db": round_to(found.report.silence_ceiling_db, 1),
+        "silence_ceiling_db": num(found.report.silence_ceiling_db, 1),
         "max_signal_interval_count": int(found.report.max_signal_intervals),
         "min_signal_interval_count": int(found.report.min_signal_intervals),
     }

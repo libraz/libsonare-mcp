@@ -96,7 +96,7 @@ def bandwidth_limit(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
     limit = float(freqs[above[-1]])
     return {
         **out,
-        "limit_hz": round(limit, 1),
+        "limit_hz": num(limit, 1),
         "limited": limit < BANDWIDTH_LIMITED_SHARE * nyquist,
         "peak_db": num(peak, 1),
     }
@@ -239,15 +239,14 @@ def _phase(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     left, right = (audio_io.as_f32(c) for c in buffer.channels)
     corr = libsonare.metering_stereo_correlation(left, right, sr)
     width = libsonare.metering_stereo_width(left, right, sr)
-    p_left = float(np.mean(left.astype(np.float64) ** 2))
+    wide_left = left.astype(np.float64)
+    p_left = float(np.mean(wide_left**2))
     p_right = float(np.mean(right.astype(np.float64) ** 2))
-    p_mid = float(np.mean(((left.astype(np.float64) + right) / 2.0) ** 2))
+    p_mid = float(np.mean(((wide_left + right) / 2.0) ** 2))
     mean_power = (p_left + p_right) / 2.0
     # A silent pair reads as silent; a cancelling fold and pure side are infinite.
     fold = audio_io.power_db(p_mid / mean_power) if mean_power > 0 else -math.inf
-    ms = math.inf if math.isinf(width) else audio_io.amplitude_db(width)
-    if mean_power == 0:
-        ms = -math.inf
+    ms = -math.inf if mean_power == 0 else audio_io.amplitude_db(width)
     return {
         "applicable": True,
         "stereo_correlation": num(corr),
@@ -321,7 +320,7 @@ def _mastering_profile(buffer: audio_io.AudioBuffer, warnings: list[str]) -> dic
     else:
         if buffer.n_channels > 2:
             warnings.append("masteringProfile read the mono downmix of the channels.")
-        profile = libsonare.mastering_audio_profile(audio_io.as_f32(buffer.mono()), sr)
+        profile = libsonare.mastering_audio_profile(cast(Any, buffer.mono()), sr)
     loud, spec, dyn = profile.loudness, profile.spectral, profile.dynamics
     return {
         "tempo_bpm": num(profile.bpm, 2),
@@ -389,6 +388,9 @@ def _issues(
     n = buffer.frames
     rows: list[dict[str, Any]] = []
 
+    def fix_for(stage: str) -> str | None:
+        return f"audio_repair stage '{stage}'" if stage in suggested else None
+
     def stage_issue(
         issue: str,
         stage: str,
@@ -403,7 +405,7 @@ def _issues(
                 stage in suggested,
                 ch,
                 metrics(found[key]),
-                f"audio_repair stage '{stage}'" if stage in suggested else None,
+                fix_for(stage),
                 _reason(analysis, stage) if stage not in suggested else None,
             )
         )
@@ -423,7 +425,7 @@ def _issues(
             clipped,
             ch,
             clip_metrics,
-            "audio_repair stage 'declip'" if "declip" in suggested else None,
+            fix_for("declip"),
             None if "declip" in suggested or not clipped else _reason(analysis, "declip"),
         )
     )
@@ -473,7 +475,7 @@ def _issues(
             "dereverb" in suggested,
             ch,
             _reverb_metrics(found["reverb"]),
-            "audio_repair stage 'dereverb'" if "dereverb" in suggested else None,
+            fix_for("dereverb"),
             "Measurement only: a higher (less negative) ratio means more sustain; "
             "dereverb is never recommended automatically.",
         )
@@ -542,7 +544,7 @@ async def _diagnose(args: DiagnoseArgs, ctx: ToolContext) -> ToolResult:
         if buffer.n_channels == 2:
             left, right = (audio_io.as_f32(c) for c in buffer.channels)
             joint = libsonare.mastering_repair_detect_trim_range_stereo(left, right, sr)
-        silent_ratio = libsonare.metering_silence_ratio(audio_io.as_f32(buffer.mono()), sr)
+        silent_ratio = libsonare.metering_silence_ratio(cast(Any, buffer.mono()), sr)
         rows = _issues(
             buffer,
             per_channel,
@@ -559,6 +561,7 @@ async def _diagnose(args: DiagnoseArgs, ctx: ToolContext) -> ToolResult:
         out = {
             "rows": rows,
             "stages": stages,
+            "bandwidth": bandwidth,
             "reasons": list(analysis.explanation),
             "per_channel": per_channel,
             "lufs": analysis.integrated_lufs,
@@ -579,7 +582,7 @@ async def _diagnose(args: DiagnoseArgs, ctx: ToolContext) -> ToolResult:
         "issues": out["rows"],
         "suggested_stages": out["stages"],
         "reasons": out["reasons"],
-        "bandwidth": next(r["metrics"] for r in out["rows"] if r["issue"] == "bandwidth"),
+        "bandwidth": out["bandwidth"],
         "n_channels": buffer.n_channels,
         "sample_rate": buffer.sample_rate,
     }

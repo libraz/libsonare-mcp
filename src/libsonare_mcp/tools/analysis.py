@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import bisect
 from collections.abc import Sequence
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 
 import libsonare
 import numpy as np
@@ -63,18 +63,16 @@ NAMING_ALLOW: dict[str, str] = {
 }
 
 
-LOW_CONFIDENCE = 0.5
+ANALYZE = "audio_analyze"
 
 
-def _pick(obj: Any, names: Sequence[str], digits: int = 3) -> dict[str, Any]:
+def _pick(obj: Any, names: Sequence[str]) -> dict[str, Any]:
     """Selected numeric/text attributes of a library result object."""
     out: dict[str, Any] = {}
     for name in names:
         value = getattr(obj, name, None)
         out[name] = (
-            num(value, digits)
-            if isinstance(value, float) and not isinstance(value, bool)
-            else value
+            num(value) if isinstance(value, float) and not isinstance(value, bool) else value
         )
     return out
 
@@ -153,7 +151,7 @@ Aspect = Literal[
     "rhythm",
     "hits",
 ]
-ASPECTS: tuple[str, ...] = tuple(Aspect.__args__)  # type: ignore[attr-defined]
+ASPECTS: tuple[str, ...] = get_args(Aspect)
 DEFAULT_ASPECTS: list[Aspect] = ["tempo", "meter", "key", "chords", "sections"]
 PagedList = Literal["beats", "onsets", "chords", "tempoCurve", "hits"]
 
@@ -269,13 +267,13 @@ def _check_paging(args: AnalyzeArgs) -> None:
     names = _paged_names(args)
     if args.paged_list is not None and args.paged_list not in names:
         raise ToolError(
-            f"audio_analyze: list {args.paged_list!r} is not part of this request "
+            f"{ANALYZE}: list {args.paged_list!r} is not part of this request "
             f"(returned lists: {', '.join(names) or 'none'}). Request its aspect or name "
             "another list."
         )
     if args.paged_list is None and args.offset > 0 and len(names) != 1:
         raise ToolError(
-            f"audio_analyze: offset {args.offset} needs 'list' when "
+            f"{ANALYZE}: offset {args.offset} needs 'list' when "
             f"{'no' if not names else 'several'} paged lists are returned "
             f"({', '.join(names) or 'none'}). Name the list to page through."
         )
@@ -371,7 +369,7 @@ def _analyze_blocking(
         return page(rows, start, args.limit, _list_field(token), truncated)
 
     def at(t: float) -> dict[str, Any]:
-        return {"time_sec": round(t + offset, 3), **grid.tag(t)}
+        return {"time_sec": num(t + offset, 3), **grid.tag(t)}
 
     if not grid.valid:
         warnings.append("no beat grid was found, so bar and beat are left out")
@@ -400,14 +398,14 @@ def _analyze_blocking(
             "alternatives": candidates if full else candidates[:3],
         }
         data["tempo"] = tempo
-        if best["confidence"] < LOW_CONFIDENCE:
+        if best["confidence"] < audio_io.LOW_CONFIDENCE:
             warnings.append(
                 f"tempo confidence is {best['confidence']:.2f}; check half and double time "
                 f"({best['tempo_bpm'] / 2:.1f} / {best['tempo_bpm'] * 2:.1f} BPM)"
             )
         if args.compute_tempo_curve:
             curve = [
-                {"time_sec": round(t + offset, 3), "tempo_bpm": num(b, 2)}
+                {"time_sec": num(t + offset, 3), "tempo_bpm": num(b, 2)}
                 for t, b in zip(beat_times, result.beat_local_bpm, strict=False)
             ]
             data["tempo_curve"] = paged(curve, "tempoCurve")
@@ -428,7 +426,7 @@ def _analyze_blocking(
                 for c in result.time_signature_candidates
             ]
         data["meter"] = meter
-        if ts.confidence < LOW_CONFIDENCE:
+        if ts.confidence < audio_io.LOW_CONFIDENCE:
             warnings.append(
                 f"meter {ts.numerator}/{ts.denominator} has low confidence ({ts.confidence:.2f}); "
                 "bar and beat numbers are approximate"
@@ -468,7 +466,7 @@ def _analyze_blocking(
             }
             for c in keys[: args.n_key_candidates]
         ]
-        if keys[0]["confidence"] < LOW_CONFIDENCE:
+        if keys[0]["confidence"] < audio_io.LOW_CONFIDENCE:
             warnings.append(
                 f"key confidence is {keys[0]['confidence']:.2f}; compare key_candidates "
                 "(relative major/minor pairs are easily confused)"
@@ -479,8 +477,8 @@ def _analyze_blocking(
         rows = []
         for index, c in enumerate(chords):
             row = {
-                "start_sec": round(c.start_sec + offset, 3),
-                "end_sec": round(c.end_sec + offset, 3),
+                "start_sec": num(c.start_sec + offset, 3),
+                "end_sec": num(c.end_sec + offset, 3),
                 **grid.tag(c.start_sec),
                 "symbol": c.name or f"{c.root_name}:{c.quality}",
                 "confidence": num(c.confidence),
@@ -500,8 +498,8 @@ def _analyze_blocking(
         for s in result.sections:
             row = {
                 "type": s.type,
-                "start_sec": round(s.start_sec + offset, 3),
-                "end_sec": round(s.end_sec + offset, 3),
+                "start_sec": num(s.start_sec + offset, 3),
+                "end_sec": num(s.end_sec + offset, 3),
                 **grid.tag(s.start_sec),
             }
             if full:
@@ -515,10 +513,11 @@ def _analyze_blocking(
         )
         rows = []
         for h in events:
-            row = {**at(h.onset_sample / sr), "strength": num(h.strength)}
+            start, end = audio_io.sample_span_sec(h, sr)
+            row = {**at(start), "strength": num(h.strength)}
             if full:
                 row.update(
-                    end_sec=num(h.offset_sample / sr + offset),
+                    end_sec=num(end + offset),
                     peak_db=num(audio_io.amplitude_db(h.peak_amplitude), 1),
                     percussive_ratio=num(h.percussive_ratio),
                 )
@@ -646,7 +645,7 @@ def tools() -> list[ToolDef]:
     """Tools defined by this module."""
     return [
         ToolDef(
-            name="audio_analyze",
+            name=ANALYZE,
             title="Analyze tempo, key and chords",
             description=(
                 "Analyses music: tempo (BPM) with alternatives, beats, onsets, meter (time "

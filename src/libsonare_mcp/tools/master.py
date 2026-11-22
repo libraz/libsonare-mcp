@@ -20,7 +20,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator
 
-from ..core import audio_io, catalog, jobs, processing
+from ..core import audio_io, catalog, jobs, metering, processing
 from ..core.audio_io import AudioWriteArgs
 from ..core.errors import unknown_name_message
 from ..core.response import num
@@ -35,6 +35,9 @@ ASSISTANT_BASE_PRESET = "streaming"
 RETARGET_MIN_LU = 0.1
 # Shortfall below the loudness target that earns a warning on the result.
 TARGET_SHORTFALL_WARN_LU = 0.5
+
+# Octave centre frequencies the match EQ curve is reported at.
+OCTAVE_CENTRES_HZ = (31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
 
 NAMING_ALLOW: dict[str, str] = {
     "quality": "a lossy encoder setting from 0 to 1, not a physical quantity",
@@ -146,22 +149,18 @@ class MasterArgs(AudioWriteArgs, DetailArgs):
 
 def _integrated(data: np.ndarray, sample_rate: int) -> float:
     data = np.atleast_2d(data)
-    interleaved = audio_io.interleave(np.asarray(data, np.float32))
-    return float(
-        libsonare.lufs_interleaved(interleaved, data.shape[0], sample_rate).integrated_lufs
-    )
+    return float(metering.lufs(np.asarray(data, np.float32), sample_rate).integrated_lufs)
 
 
-def _curve_points(curve: Any) -> list[dict[str, float]]:
+def _curve_points(curve: Any) -> list[dict[str, Any]]:
     """The match EQ curve sampled at octave centres 31.5 Hz..16 kHz."""
     freqs = np.asarray(curve.frequencies, dtype=np.float64)
     gains = np.asarray(curve.gain_db, dtype=np.float64)
     if freqs.size == 0:
         return []
-    centres = [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
     return [
-        {"frequency_hz": hz, "gain_db": round(float(np.interp(hz, freqs, gains)), 2)}
-        for hz in centres
+        {"frequency_hz": hz, "gain_db": num(np.interp(hz, freqs, gains), 2)}
+        for hz in OCTAVE_CENTRES_HZ
         if freqs[0] <= hz <= freqs[-1]
     ]
 
@@ -269,7 +268,7 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
     tag = audio_io.output_tag(MASTER)
 
     def work() -> dict[str, Any]:
-        progress = jobs.thread_progress(ctx, 0.0, 1.0)
+        progress = jobs.thread_progress(ctx)
         planes = processing.planes(buffer.channels)
         out: dict[str, Any] = {}
         args_target = args.target_lufs

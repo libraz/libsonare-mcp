@@ -11,7 +11,7 @@ import itertools
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 
 import libsonare
 import numpy as np
@@ -75,12 +75,14 @@ Feature = Literal[
     "tempogramRatio",
     "spectrum",
 ]
-FEATURE_NAMES: tuple[str, ...] = tuple(Feature.__args__)  # type: ignore[attr-defined]
+FEATURE_NAMES: tuple[str, ...] = get_args(Feature)
 DEFAULT_FEATURES: list[Feature] = ["centroid", "bandwidth", "rolloff", "flatness", "zcr", "rms"]
 TONNETZ_LABELS = ["fifth_x", "fifth_y", "minor_x", "minor_y", "major_x", "major_y"]
 TEMPO_BPM_RANGE = (30.0, 300.0)
 TEMPOGRAM_WIN = 384
 TEMPOGRAMS = ("tempogram", "tempogramRatio")
+# Tempograms whose statistics and series are reduced to the strongest tempo per frame.
+COMPACTED_TEMPOGRAMS = ("tempogram", "fourierTempogram")
 # Octave bands of the spectrum feature: lower edges from 31.25 Hz, as many as fit below Nyquist.
 SPECTRUM_FIRST_BAND_HZ = 31.25
 SPECTRUM_N_FFT = 2048
@@ -144,7 +146,7 @@ def _spectrum_bands(buffer: audio_io.AudioBuffer) -> tuple[np.ndarray, list[str]
     The scale is the mel view's: dB re 1, floored ``render.DB_RANGE`` below the loudest cell.
     """
     sr = buffer.sample_rate
-    mono = np.pad(np.ascontiguousarray(buffer.mono(), dtype=np.float32), (0, SPECTRUM_N_FFT))
+    mono = np.pad(buffer.mono(), (0, SPECTRUM_N_FFT))
     edges = [e for e in (SPECTRUM_FIRST_BAND_HZ * 2.0**i for i in range(16)) if e < sr / 2]
     n = max(1, -(-buffer.frames // HOP))
     power = np.stack(
@@ -241,7 +243,7 @@ def _compact(
     name: str, matrix: np.ndarray, labels: list[str], sr: int
 ) -> tuple[np.ndarray, list[str]]:
     """Statistics/series form: a tempogram is reduced to its strongest tempo per frame."""
-    if name not in ("tempogram", "fourierTempogram"):
+    if name not in COMPACTED_TEMPOGRAMS:
         return matrix, labels
     rows = np.arange(matrix.shape[0])
     with np.errstate(divide="ignore"):
@@ -288,7 +290,7 @@ def _write_export(
     def write(tmp: Path) -> None:
         if fmt == "npy":
             with tmp.open("wb") as handle:
-                np.save(handle, matrix.astype(np.float32))
+                np.save(handle, matrix.astype(np.float32, copy=False))
             return
         with tmp.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
@@ -313,9 +315,10 @@ def _features_blocking(
     try:
         for i, name in enumerate(args.features):
             report(i / len(args.features), f"computing {name}")
-            compute: Callable[[], Any] = lambda n=name: _feature_matrix(  # noqa: E731
-                buffer, n, args.tempogram_mode
-            )
+
+            def compute(n: str = name) -> Any:
+                return _feature_matrix(buffer, n, args.tempogram_mode)
+
             if name in TEMPOGRAMS:
                 matrix, labels = compute()
             else:
@@ -329,7 +332,7 @@ def _features_blocking(
                 grid = series_grid(times, args.resolution)
                 points = []
                 for j in grid:
-                    t = round(float(times[j] + offset), 3)
+                    t = num(times[j] + offset, 3)
                     if small.shape[0] == 1:
                         points.append({"time_sec": t, "value": num(small[0, j], 4)})
                     else:
@@ -365,7 +368,7 @@ def _features_blocking(
         summary = f"Statistics (mean, std, p10, p50, p90) of {kinds} over the audio."
     data: dict[str, Any] = {
         "summary": summary,
-        "feature_hop_sec": round(HOP / sr, 6),
+        "feature_hop_sec": num(HOP / sr, 6),
         "n_frames": int(np.ceil(buffer.frames / HOP)),
         "stats": stats,
     }
@@ -374,7 +377,7 @@ def _features_blocking(
     if files:
         data["files"] = files
     notes: list[str] = []
-    if {"tempogram", "fourierTempogram"} & set(args.features):
+    if set(COMPACTED_TEMPOGRAMS) & set(args.features):
         notes.append(
             "tempogram and fourierTempogram statistics and series show the strongest tempo "
             "(BPM) per frame; export writes the full matrix"

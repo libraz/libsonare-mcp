@@ -22,7 +22,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, model_validator
 
-from ..core import audio_io, jobs, metering, paths, render
+from ..core import audio_io, jobs, metering, paths, render, response
 from ..core.catalog import cantus
 from ..core.errors import ToolError, unknown_name_sentence
 from ..core.metering import METER_HOP_SEC, MOMENTARY_WINDOW_SEC, SHORT_TERM_WINDOW_SEC
@@ -73,6 +73,8 @@ SCOPE_POINTS = 200_000
 SCOPE_CELLS = 256
 SCOPE_FLOOR_DB = -40.0
 MAX_BAR_LINES = 20000
+SCOPE_HEADROOM = 1.05
+SCOPE_MIN_LIMIT = 0.1
 
 NAMING_ALLOW: dict[str, str] = {
     "width": "image width in pixels",
@@ -244,7 +246,7 @@ class _View:
         self.t1 = self.t0 + buffer.duration
         self.name = name
         self.warnings = warnings
-        self.mono = buffer.mono()
+        self.mono: Any = buffer.mono()
 
     @property
     def span(self) -> tuple[float, float]:
@@ -272,7 +274,7 @@ class _View:
 
 def _stft_db(view: _View, hop: int) -> np.ndarray:
     def compute() -> np.ndarray:
-        result = libsonare.stft(audio_io.as_f32(view.mono), view.sr, N_FFT, hop, db=True)
+        result = libsonare.stft(view.mono, view.sr, N_FFT, hop, db=True)
         return np.asarray(result.db, dtype=np.float32)
 
     return view.cached("stft_db", {"hop": hop}, compute)
@@ -348,7 +350,7 @@ def _mel(view: _View) -> tuple[bytes, dict[str, Any], str]:
 
     def compute() -> np.ndarray:
         res = libsonare.mel_spectrogram(
-            audio_io.as_f32(view.mono),
+            view.mono,
             view.sr,
             N_FFT,
             hop,
@@ -380,7 +382,7 @@ def _mel(view: _View) -> tuple[bytes, dict[str, Any], str]:
         "n_fft": N_FFT,
         "hop_samples": hop,
         "n_mels": MEL_BINS,
-        "band_centers_hz": [round(f, 1) for f in centers],
+        "band_centers_hz": [response.num(f, 1) for f in centers],
         "pcen": pcen,
     }
     formula = "HTK" if MEL_HTK else "Slaney"
@@ -401,12 +403,10 @@ def _cqt(view: _View) -> tuple[bytes, dict[str, Any], str]:
 
     def compute() -> tuple[np.ndarray, list[float]]:
         if gamma is None:
-            res = libsonare.cqt(
-                audio_io.as_f32(view.mono), view.sr, hop, CQT_FMIN_HZ, bins, CQT_BINS_PER_OCTAVE
-            )
+            res = libsonare.cqt(view.mono, view.sr, hop, CQT_FMIN_HZ, bins, CQT_BINS_PER_OCTAVE)
         else:
             res = libsonare.vqt(
-                audio_io.as_f32(view.mono),
+                view.mono,
                 view.sr,
                 hop,
                 CQT_FMIN_HZ,
@@ -441,7 +441,7 @@ def _cqt(view: _View) -> tuple[bytes, dict[str, Any], str]:
 
 def _chroma_features(view: _View, hop: int) -> np.ndarray:
     def compute() -> np.ndarray:
-        res = libsonare.chroma(audio_io.as_f32(view.mono), view.sr, N_FFT, hop)
+        res = libsonare.chroma(view.mono, view.sr, N_FFT, hop)
         return np.asarray(res.features, dtype=np.float32)
 
     return view.cached("chroma", {"hop": hop}, compute)
@@ -468,7 +468,7 @@ def _pitch(view: _View) -> tuple[bytes, dict[str, Any], str]:
     hop = view.hop()
 
     def compute() -> tuple[np.ndarray, np.ndarray]:
-        res = libsonare.pitch_pyin(audio_io.as_f32(view.mono), view.sr, N_FFT, hop)
+        res = libsonare.pitch_pyin(view.mono, view.sr, N_FFT, hop)
         return np.asarray(res.f0, dtype=np.float64), np.asarray(res.voiced_flag, dtype=bool)
 
     f0, voiced = view.cached("pitch", {"hop": hop}, compute)
@@ -489,7 +489,7 @@ def _pitch(view: _View) -> tuple[bytes, dict[str, Any], str]:
         x_range=view.span,
         y_scale="notes",
     )
-    meta["analysis"] = {"hop_samples": hop, "voiced_ratio": round(float(ok.mean()), 3)}
+    meta["analysis"] = {"hop_samples": hop, "voiced_ratio": response.num(ok.mean(), 3)}
     return png, meta, f"{float(ok.mean()):.0%} of frames pitched"
 
 
@@ -502,7 +502,7 @@ def _loudness(view: _View) -> tuple[bytes, dict[str, Any], str]:
     channels = view.buffer.channels
 
     def compute() -> tuple[np.ndarray, np.ndarray]:
-        inter = audio_io.as_f32(channels.T.reshape(-1))
+        inter = audio_io.interleave(channels)
         series = libsonare.lufs_series_interleaved(inter, channels.shape[0], view.sr)
         return (
             np.asarray(series.momentary_lufs, dtype=np.float64),
@@ -553,7 +553,7 @@ def _tempogram(view: _View) -> tuple[bytes, dict[str, Any], str]:
     hop = _base_hop(view.sr)
 
     def compute() -> np.ndarray:
-        env = libsonare.onset_strength(audio_io.as_f32(view.mono), view.sr, N_FFT, hop, MEL_BINS)
+        env = libsonare.onset_strength(view.mono, view.sr, N_FFT, hop, MEL_BINS)
         return np.asarray(libsonare.tempogram(env, view.sr, hop, TEMPOGRAM_WIN), dtype=np.float32)
 
     lags = view.cached("tempogram", {"hop": hop}, compute)
@@ -603,7 +603,7 @@ def _onsets(view: _View) -> tuple[bytes, dict[str, Any], str]:
     hop = view.hop()
 
     def compute() -> tuple[np.ndarray, np.ndarray]:
-        x = audio_io.as_f32(view.mono)
+        x = view.mono
         env = libsonare.onset_strength(x, view.sr, N_FFT, hop, MEL_BINS)
         found = libsonare.detect_onsets(x, view.sr, n_fft=N_FFT, hop_length=hop)
         return np.asarray(env, dtype=np.float64), np.asarray(found, dtype=np.float64)
@@ -629,7 +629,7 @@ def _reassigned(view: _View) -> tuple[bytes, dict[str, Any], str]:
     frames = view.mono.size // hop + 1
 
     def compute() -> np.ndarray:
-        res = libsonare.reassigned_spectrogram(audio_io.as_f32(view.mono), view.sr, N_FFT, hop)
+        res = libsonare.reassigned_spectrogram(view.mono, view.sr, N_FFT, hop)
         times = np.asarray(res.times, dtype=np.float64).ravel()
         freqs = np.asarray(res.frequencies, dtype=np.float64).ravel()
         power = np.asarray(res.magnitude, dtype=np.float64).ravel() ** 2
@@ -668,15 +668,15 @@ def _scope(view: _View) -> tuple[bytes, dict[str, Any], str]:
     if kind == "vectorscope":
         report = libsonare.metering_vectorscope(left, right, view.sr, SCOPE_POINTS)
         x, y = np.asarray(report.side), np.asarray(report.mid)
-        limit = max(0.1, float(np.max(np.abs(np.concatenate([x, y])))) * 1.05)
+        limit = max(SCOPE_MIN_LIMIT, float(np.max(np.abs(np.concatenate([x, y])))) * SCOPE_HEADROOM)
         x_range, y_range = (-limit, limit), (-limit, limit)
         labels = ("side", "mid")
         detail = "mid against side"
-        analysis: dict[str, Any] = {"n_points": int(x.size), "limit": round(limit, 4)}
+        analysis: dict[str, Any] = {"n_points": int(x.size), "limit": response.num(limit, 4)}
     else:
         report = libsonare.metering_phase_scope(left, right, view.sr, SCOPE_POINTS)
         x, y = np.asarray(report.angle_rad), np.asarray(report.radius)
-        top = max(0.1, float(report.max_radius) * 1.05)
+        top = max(SCOPE_MIN_LIMIT, float(report.max_radius) * SCOPE_HEADROOM)
         x_range, y_range = (-math.pi, math.pi), (0.0, top)
         labels = ("angle (rad)", "radius")
         detail = (
@@ -685,9 +685,9 @@ def _scope(view: _View) -> tuple[bytes, dict[str, Any], str]:
         )
         analysis = {
             "n_points": int(x.size),
-            "stereo_correlation": round(float(report.correlation), 3),
-            "average_abs_angle_rad": round(float(report.average_abs_angle_rad), 3),
-            "max_radius": round(float(report.max_radius), 3),
+            "stereo_correlation": response.num(report.correlation, 3),
+            "average_abs_angle_rad": response.num(report.average_abs_angle_rad, 3),
+            "max_radius": response.num(report.max_radius, 3),
         }
     counts, _, _ = np.histogram2d(y, x, bins=SCOPE_CELLS, range=(y_range, x_range))
     density = metering.grid_db(
@@ -724,7 +724,7 @@ _KINDS: dict[str, Callable[[_View], tuple[bytes, dict[str, Any], str]]] = {
 }
 
 
-def _view(meta: dict[str, Any], detail: str) -> dict[str, Any]:
+def _visible_meta(meta: dict[str, Any], detail: str) -> dict[str, Any]:
     """The numbers behind the picture; 'concise' leaves out the analysis parameters."""
     if detail == "full":
         return meta
@@ -752,7 +752,7 @@ async def _visualize(args: VisualizeArgs, ctx: ToolContext) -> ToolResult:
     )
     audio_io.require_channels(ctx.tool, buffer)
     name = buffer.info.path.name if buffer.info.path is not None else "audio"
-    ctx.stem = buffer.info.path.stem if buffer.info.path is not None else "audio"
+    ctx.stem = audio_io.stem(buffer, "audio")
     if args.kind in HEAVY_KINDS:
         audio_io.check_heavy(ctx.tool, buffer)
     if args.kind != "waveform" and buffer.duration < MIN_SECONDS:
@@ -778,8 +778,8 @@ async def _visualize(args: VisualizeArgs, ctx: ToolContext) -> ToolResult:
         ),
         "kind": args.kind,
         "sample_rate": buffer.sample_rate,
-        "window": {"start_sec": round(view.t0, 3), "end_sec": round(view.t1, 3)},
-        "view": _view(meta, args.detail),
+        "window": {"start_sec": response.num(view.t0, 3), "end_sec": response.num(view.t1, 3)},
+        "view": _visible_meta(meta, args.detail),
     }
     if files:
         data["files"] = files
@@ -1007,7 +1007,7 @@ async def _midi_visualize(args: MidiVisualizeArgs, ctx: ToolContext) -> ToolResu
         ),
         "tracks": [{"id": t.id, "name": t.name, "drawn": t.id in meta["tracks"]} for t in picked],
         **seconds,
-        "view": _view(meta, args.detail),
+        "view": _visible_meta(meta, args.detail),
     }
     if files:
         data["files"] = files

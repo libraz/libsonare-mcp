@@ -84,12 +84,12 @@ _UI_RGB = {
     _FG: (20, 20, 20),
     _GRID: (200, 200, 200),
     _LANE: (238, 238, 238),
-    _WAVE: (31, 119, 180),
-    _CURVES[0]: (31, 119, 180),
-    _CURVES[1]: (255, 127, 14),
-    _CURVES[2]: (44, 160, 44),
-    _CURVES[3]: (214, 39, 40),
-    _MARK: (214, 39, 40),
+    _WAVE: _TRACK_RGB[0],
+    _CURVES[0]: _TRACK_RGB[0],
+    _CURVES[1]: _TRACK_RGB[1],
+    _CURVES[2]: _TRACK_RGB[2],
+    _CURVES[3]: _TRACK_RGB[3],
+    _MARK: _TRACK_RGB[3],
     _AXIS: (90, 90, 90),
     _CHORD: (255, 248, 210),
 }
@@ -166,7 +166,7 @@ def _size(width: int, height: int) -> tuple[int, int, bool]:
     return w, h, (w, h) != (width, height)
 
 
-def _finite_array(name: str, value: ArrayLike, ndim: int) -> NDArray[np.float64]:
+def _numeric_array(name: str, value: ArrayLike, ndim: int) -> NDArray[np.float64]:
     try:
         arr = np.asarray(value, dtype=np.float64)
     except (TypeError, ValueError):
@@ -201,9 +201,13 @@ def _ticks(lo: float, hi: float, target: int, steps: Sequence[float] | None = No
     return vals, step
 
 
+def _decimals(step: float) -> int:
+    """Decimal places that resolve a tick ``step``."""
+    return max(0, -math.floor(math.log10(step) + 1e-9))
+
+
 def _fmt(v: float, step: float) -> str:
-    dec = max(0, -math.floor(math.log10(step) + 1e-9)) if step < 1 else 0
-    return f"{v:.{dec}f}"
+    return f"{v:.{_decimals(step)}f}"
 
 
 def _fmt_time(v: float, step: float, as_clock: bool) -> str:
@@ -212,7 +216,7 @@ def _fmt_time(v: float, step: float, as_clock: bool) -> str:
     m, sec = divmod(v, 60.0)
     if step >= 1:
         return f"{int(m)}:{round(sec):02d}"
-    dec = max(0, -math.floor(math.log10(step) + 1e-9))
+    dec = _decimals(step)
     return f"{int(m)}:{sec:0{3 + dec}.{dec}f}"
 
 
@@ -259,12 +263,9 @@ def _y_ticks(axis: YAxis, rows: int, px: int) -> list[tuple[float, str]]:
     if axis.kind == "pitch_class":
         names = PITCH_CLASS_NAMES if rows == 12 else tuple(str(i) for i in range(rows))
         return [((i + 0.5) / rows, names[i]) for i in range(rows)]
-    if axis.kind == "hz_log":
-        cand = [f for f in _ROUND_HZ if axis.lo <= f <= axis.hi]
-        return [(_axis_frac(axis, f), _hz_label(f)) for f in cand]
-    if axis.kind == "mel":
-        cand = [f for f in _ROUND_HZ if axis.rows_hz[0] <= f <= axis.rows_hz[-1]]
-        return [(_axis_frac(axis, f), _hz_label(f)) for f in cand]
+    if axis.kind in ("hz_log", "mel"):
+        lo, hi = (axis.rows_hz[0], axis.rows_hz[-1]) if axis.kind == "mel" else (axis.lo, axis.hi)
+        return [(_axis_frac(axis, f), _hz_label(f)) for f in _ROUND_HZ if lo <= f <= hi]
     if axis.kind == "notes":
         lo_m = math.ceil(69 + 12 * math.log2(axis.lo / 440.0) - 1e-9)
         hi_m = math.floor(69 + 12 * math.log2(axis.hi / 440.0) + 1e-9)
@@ -419,18 +420,22 @@ def _colorbar(
     cv.text(x0, r.y0 - 14, label, _AXIS)
 
 
+# Posterize steps, coarser by one level each; the first is lossless.
+_POSTERIZE_STEPS = (1, 4, 16)
 # (posterize step, scale) tried in order until the PNG fits.
-_ATTEMPTS = [(1, 1.0), (4, 1.0), (16, 1.0)] + [
+_ATTEMPTS = [(step, 1.0) for step in _POSTERIZE_STEPS] + [
     (16, s) for s in (0.85, 0.7, 0.55, 0.4, 0.28, 0.18, 0.1)
 ]
 
 
 def _encode(img: Image.Image) -> tuple[bytes, Image.Image]:
     """Encode as PNG at or under MAX_BYTES: posterize data levels, then shrink."""
-    lut = [[i // step * step if i < _LEVELS else i for i in range(256)] for step in (1, 4, 16)]
+    lut = [
+        [i // step * step if i < _LEVELS else i for i in range(256)] for step in _POSTERIZE_STEPS
+    ]
     data, cand = b"", img
     for step, scale in _ATTEMPTS:
-        cand = img.point(lut[(1, 4, 16).index(step)]) if step > 1 else img
+        cand = img.point(lut[_POSTERIZE_STEPS.index(step)]) if step > 1 else img
         if scale < 1.0:
             size = (max(int(img.width * scale), 16), max(int(img.height * scale), 16))
             cand = cand.resize(size, Image.Resampling.NEAREST)
@@ -476,7 +481,7 @@ def heatmap(
     the colour scale is [max - DB_RANGE, max] clipped to the data minimum. Large matrices are
     mean-pooled to the pixel grid. ``square`` fits a square plot (similarity matrices).
     """
-    m = _finite_array("matrix", matrix, 2).astype(np.float32)
+    m = _numeric_array("matrix", matrix, 2).astype(np.float32)
     w, h, clamped = _size(width, height)
     x0, x1 = float(x_range[0]), float(x_range[1])
     if not x1 > x0:
@@ -565,8 +570,9 @@ def waveform(
     ``channels`` is (n,) or (n_channels, n); the time axis starts at ``start_time``.
     """
     x = np.asarray(channels, dtype=np.float32)
-    x = x[None, :] if x.ndim == 1 else x
-    x = np.nan_to_num(_finite_array("channels", x, 2).astype(np.float32))
+    x = np.nan_to_num(
+        _numeric_array("channels", x[None, :] if x.ndim == 1 else x, 2).astype(np.float32)
+    )
     if not sample_rate > 0:
         raise ToolError(f"sample_rate {sample_rate} is invalid. Pass a positive rate in Hz")
     nch, n = x.shape
@@ -582,13 +588,13 @@ def waveform(
     peak = float(np.abs(x).max())
     amp = max(1.0, peak * 1.02)
     edges = np.arange(r.w) * n // r.w
+    half = (lane - 1) / 2
     cv = _Canvas(w, h)
     d = cv.draw
     _x_axis(cv, r, t0, t1, _time_ticks(t0, t1, r.w), "time (s)", grid=True)
     for c in range(nch):
         ly0 = r.y0 + c * lane
-        mid = ly0 + (lane - 1) / 2
-        half = (lane - 1) / 2
+        mid = ly0 + half
         if n >= r.w:
             mn = np.minimum.reduceat(x[c], edges)
             mx = np.maximum.reduceat(x[c], edges)
@@ -641,12 +647,12 @@ def curves(
     ``y_scale`` ``log`` and ``notes`` need positive values (Hz); ``notes`` labels the axis
     with note names. ``markers`` are times drawn as vertical lines (onsets).
     """
-    tt = _finite_array("t", t, 1)
+    tt = _numeric_array("t", t, 1)
     if not series:
         raise ToolError("no series given. Pass at least one named series")
     data: dict[str, NDArray[np.float64]] = {}
     for name, values in series.items():
-        a = _finite_array(f"series '{name}'", values, 1)
+        a = _numeric_array(f"series '{name}'", values, 1)
         if a.shape != tt.shape:
             raise ToolError(
                 f"series '{name}' has {a.size} points but t has {tt.size}. Pass equal lengths"

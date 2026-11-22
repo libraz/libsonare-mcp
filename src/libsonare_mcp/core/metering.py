@@ -24,6 +24,22 @@ LOW_BAND_HZ = 250.0
 HIGH_BAND_HZ = 4000.0
 
 
+def lufs(channels: np.ndarray, sample_rate: int) -> Any:
+    """The core's BS.1770 loudness of ``(channels, frames)`` planes (channel sum)."""
+    return libsonare.lufs_interleaved(audio_io.interleave(channels), len(channels), sample_rate)
+
+
+def true_peak_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float:
+    """The highest true peak (dBTP) over the channels (rows)."""
+    return max(libsonare.metering_true_peak_dbtp(audio_io.as_f32(c), sample_rate) for c in channels)
+
+
+def clipped_samples(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> int:
+    """Clipped samples summed over the channels (rows)."""
+    audios = (libsonare.Audio.from_buffer(audio_io.as_f32(c), sample_rate) for c in channels)
+    return sum(int(a.detect_clipping().clipped_samples) for a in audios)
+
+
 def peak_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float:
     """The highest sample peak over the channels (rows); -inf for digital silence."""
     level = max(libsonare.metering_peak_db(audio_io.as_f32(c), sample_rate) for c in channels)

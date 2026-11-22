@@ -124,6 +124,13 @@ INTERNAL_FIX = "Retrying this call will not help; report the arguments and this 
 _ARGUMENT_FIX = "Change the argument it names"
 _MAX_ARGUMENTS_CHARS = 400
 
+
+def _invalid_format_fix() -> str:
+    if shutil.which("ffmpeg") is None:
+        return "Install ffmpeg to read more formats, or convert the file to WAV or FLAC."
+    return "Re-export the file as WAV or FLAC; ffmpeg is available but did not read it either."
+
+
 # What went wrong and how to fix it, for every libsonare error code.
 _SONARE_HINTS: dict[libsonare.ErrorCode, tuple[str, str | Callable[[], str]]] = {
     libsonare.ErrorCode.OK: ("libsonare reported a failure without an error code", INTERNAL_FIX),
@@ -133,7 +140,7 @@ _SONARE_HINTS: dict[libsonare.ErrorCode, tuple[str, str | Callable[[], str]]] = 
     ),
     libsonare.ErrorCode.INVALID_FORMAT: (
         "libsonare does not read this file format",
-        lambda: _invalid_format_fix(),
+        _invalid_format_fix,
     ),
     libsonare.ErrorCode.DECODE_FAILED: (
         "libsonare could not decode the file",
@@ -205,12 +212,6 @@ _CANTUS_HINTS: dict[libcantus.ErrorCode, tuple[str, str]] = {
     libcantus.ErrorCode.RELEASED_HANDLE: ("libcantus was given a released handle", INTERNAL_FIX),
     libcantus.ErrorCode.INTERNAL: ("libcantus failed internally", INTERNAL_FIX),
 }
-
-
-def _invalid_format_fix() -> str:
-    if shutil.which("ffmpeg") is None:
-        return "Install ffmpeg to read more formats, or convert the file to WAV or FLAC."
-    return "Re-export the file as WAV or FLAC; ffmpeg is available but did not read it either."
 
 
 def _compact(args: Mapping[str, Any] | None) -> str:

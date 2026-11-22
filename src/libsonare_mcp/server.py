@@ -23,7 +23,7 @@ from mcp.server.stdio import stdio_server
 from pydantic import ValidationError
 
 from . import __version__
-from .core import paths, response
+from .core import audio_io, paths, response
 from .core.errors import (
     ToolError,
     is_library_error,
@@ -198,7 +198,9 @@ def _error(text: str) -> types.CallToolResult:
 
 def _spill_writer(tool: ToolDef, ctx: ToolContext):
     def spill(text: str):
-        path = paths.reserve_name(ctx.stem or tool.name, tool.name.split("_", 1)[-1], "json")
+        path = paths.reserve_name(
+            ctx.stem or tool.name, audio_io.tool_short_name(tool.name), "json"
+        )
         path.write_text(text, encoding="utf-8")
         return path
 

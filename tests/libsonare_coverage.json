@@ -3429,7 +3429,7 @@
   "used_by": "libsonare_mcp.tools.loudness"
  },
  "metering_true_peak_dbtp": {
-  "used_by": "libsonare_mcp.core.processing"
+  "used_by": "libsonare_mcp.core.metering"
  },
  "metering_vectorscope": {
   "param": "kind",

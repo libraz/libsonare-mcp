@@ -55,13 +55,13 @@ NAMING_ALLOW: dict[str, str] = {
 }
 
 
-def _check_mono_chain(tool: str, entries: Sequence[ChainEntry], channels: int, where: str) -> None:
+def _check_mono_chain(tool: str, entries: Sequence[ChainEntry], channels: int) -> None:
     if channels != 1:
         return
     for index, entry in enumerate(entries):
         if entry["stereo_only"]:
             raise ToolError(
-                f"{tool}: {where}chain[{index}] '{entry['processor']}' needs stereo input and "
+                f"{tool}: chain[{index}] '{entry['processor']}' needs stereo input and "
                 'the audio is mono. Convert it first with audio_edit ops [{"op": "channels", '
                 '"to": "stereo"}], or drop that processor.'
             )
@@ -242,9 +242,9 @@ def _check_automation(lanes: Sequence[AutomationLane], entries: Sequence[ChainEn
             raise ToolError(
                 f"{where} has no automatable parameter '{lane.param}'. Automatable: {have}."
             )
+        low = -math.inf if info.min is None else info.min
+        high = math.inf if info.max is None else info.max
         for point in lane.points:
-            low = -math.inf if info.min is None else info.min
-            high = math.inf if info.max is None else info.max
             if not low <= point.value <= high:
                 raise ToolError(
                     f"{where} {lane.param} value {point.value:g} is outside {low:g}..{high:g}. "
@@ -395,7 +395,7 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
     ctx.stem = stem
     form: catalog.ProcessorForm = "offline" if args.automation is None else "realtime"
     entries = catalog.validate_chain(PROCESS, args.chain, form=form, sample_rate=buffer.sample_rate)
-    _check_mono_chain(PROCESS, entries, buffer.n_channels, "")
+    _check_mono_chain(PROCESS, entries, buffer.n_channels)
     if entries and buffer.n_channels > 2:
         raise ToolError(
             f"{PROCESS}: the file has {buffer.n_channels} channels; a chain handles mono or "

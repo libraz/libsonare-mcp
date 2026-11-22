@@ -395,20 +395,26 @@ def _reference_targets(
     ]
 
 
+def _note_row(index: int, start_sec: float, end_sec: float, pitch: float | None) -> dict[str, Any]:
+    return {
+        "note_index": index,
+        "start_sec": num(start_sec, 3),
+        "end_sec": num(end_sec, 3),
+        "pitch": num(pitch, 2),
+        "name": None if pitch is None else note_name(round(pitch)),
+    }
+
+
 def _note_rows(notes: Sequence[libsonare.VocalNote], sr: int, offset_sec: float) -> list[Any]:
-    rows = []
-    for index, note in enumerate(notes):
-        pitch = note.center_midi
-        rows.append(
-            {
-                "note_index": index,
-                "start_sec": num(offset_sec + note.source_start_sample / sr, 3),
-                "end_sec": num(offset_sec + note.source_end_sample / sr, 3),
-                "pitch": num(pitch, 2),
-                "name": None if pitch is None else note_name(round(pitch)),
-            }
+    return [
+        _note_row(
+            index,
+            offset_sec + note.source_start_sample / sr,
+            offset_sec + note.source_end_sample / sr,
+            note.center_midi,
         )
-    return rows
+        for index, note in enumerate(notes)
+    ]
 
 
 def _note_edit(base: libsonare.VocalNoteEdit, edit: NoteEdit) -> libsonare.VocalNoteEdit:
@@ -500,15 +506,7 @@ def _edit_polyphonic_notes(
         rows = []
         for index, (note, center) in enumerate(zip(notes, centers, strict=True)):
             start, end = audio_io.sample_span_sec(note, sr)
-            rows.append(
-                {
-                    "note_index": index,
-                    "start_sec": num(offset_sec + start, 3),
-                    "end_sec": num(offset_sec + end, 3),
-                    "pitch": num(center, 2),
-                    "name": note_name(round(center)),
-                }
-            )
+            rows.append(_note_row(index, offset_sec + start, offset_sec + end, center))
         facts: dict[str, Any] = {"notes": rows}
         _bad_index(opts.edits, len(notes))
         facts["n_edited"] = len(opts.edits)
@@ -603,6 +601,67 @@ def _voice_change_with_notes(
     return np.concatenate(out)[latency : latency + len(data)]
 
 
+def _tune_to_midi(
+    data: np.ndarray,
+    sr: int,
+    before: Any,
+    opts: TuneToMidiOptions,
+    targets: Sequence[libsonare.NoteTarget],
+    report: Any,
+) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
+    """Mode 'tuneToMidi': pull the detected notes onto the reference notes."""
+    report(0.4, "notes")
+    notes = libsonare.extract_notes(
+        cast(Any, data),
+        sr,
+        before.f0,
+        sr / PYIN_HOP,
+        voiced=[int(v) for v in before.voiced_flag],
+    )
+    assigned = libsonare.assign_note_targets(
+        notes,
+        sr,
+        targets,
+        unmatched_policy=opts.unmatched_policy,
+        max_correction_semitones=opts.max_correction_semitones,
+    )
+    report(0.6, "render")
+    out = np.asarray(libsonare.render_notes(cast(Any, data), sr, assigned.notes), np.float32)
+    facts = {
+        "n_notes": len(notes),
+        "n_assigned": assigned.assigned_count,
+        "n_reference_notes": len(targets),
+    }
+    return out, opts.model_dump(), facts
+
+
+def _voice_change(
+    data: np.ndarray, sr: int, opts: VoiceChangeOptions, targets: Sequence[libsonare.NoteTarget]
+) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
+    """Mode 'voiceChange': a preset or config, notes from a MIDI track, or a plain shift."""
+    facts: dict[str, Any] = {}
+    config = opts.config if opts.config is not None else opts.preset
+    if opts.midi is not None:
+        out = _voice_change_with_notes(data, sr, config, targets)
+        facts["n_midi_notes"] = len(targets)
+    elif config is not None:
+        out = np.asarray(
+            libsonare.realtime_voice_changer_render(cast(Any, data), sr, config=cast(Any, config)),
+            np.float32,
+        )
+    else:
+        out = np.asarray(
+            libsonare.voice_change(
+                cast(Any, data),
+                sr,
+                opts.pitch_semitones or 0.0,
+                1.0 if opts.formant_factor is None else opts.formant_factor,
+            ),
+            dtype=np.float32,
+        )
+    return out, opts.model_dump(exclude_none=True), facts
+
+
 def _auto_tune_key(text: str) -> tuple[libsonare.PitchClass, Any]:
     pitch_class, mode = _parse_key(text)
     return libsonare.PitchClass(pitch_class), mode
@@ -626,54 +685,11 @@ def _vocal_blocking(
         out, applied, facts = _auto_tune(data, sr, before, args.auto_tune or AutoTuneOptions())
     elif args.mode == "tuneToMidi":
         opts_t = cast(TuneToMidiOptions, args.tune_to_midi)
-        report(0.4, "notes")
-        notes = libsonare.extract_notes(
-            cast(Any, data),
-            sr,
-            before.f0,
-            sr / PYIN_HOP,
-            voiced=[int(v) for v in before.voiced_flag],
-        )
-        assigned = libsonare.assign_note_targets(
-            notes,
-            sr,
-            targets,
-            unmatched_policy=opts_t.unmatched_policy,
-            max_correction_semitones=opts_t.max_correction_semitones,
-        )
-        report(0.6, "render")
-        out = np.asarray(libsonare.render_notes(cast(Any, data), sr, assigned.notes), np.float32)
-        applied = opts_t.model_dump()
-        facts |= {
-            "n_notes": len(notes),
-            "n_assigned": assigned.assigned_count,
-            "n_reference_notes": len(targets),
-        }
+        out, applied, facts = _tune_to_midi(data, sr, before, opts_t, targets, report)
     elif args.mode == "voiceChange":
         opts_v = cast(VoiceChangeOptions, args.voice_change)
         report(0.4, "voice change")
-        config = opts_v.config if opts_v.config is not None else opts_v.preset
-        if opts_v.midi is not None:
-            out = _voice_change_with_notes(data, sr, config, targets)
-            facts["n_midi_notes"] = len(targets)
-        elif config is not None:
-            out = np.asarray(
-                libsonare.realtime_voice_changer_render(
-                    cast(Any, data), sr, config=cast(Any, config)
-                ),
-                np.float32,
-            )
-        else:
-            out = np.asarray(
-                libsonare.voice_change(
-                    cast(Any, data),
-                    sr,
-                    opts_v.pitch_semitones or 0.0,
-                    1.0 if opts_v.formant_factor is None else opts_v.formant_factor,
-                ),
-                dtype=np.float32,
-            )
-        applied = opts_v.model_dump(exclude_none=True)
+        out, applied, facts = _voice_change(data, sr, opts_v, targets)
     else:
         opts_e = cast(EditNotesOptions, args.edit_notes)
         report(0.3, "edit notes")
@@ -695,6 +711,28 @@ SET_CLIP_SOURCE_HINT = (
 )
 
 
+async def _reference_for(
+    args: VocalArgs, buffer: AudioBuffer, ctx: ToolContext
+) -> list[libsonare.NoteTarget]:
+    """The notes of the MIDI track the mode follows, or none when it takes no reference."""
+    if args.mode == "tuneToMidi":
+        opts_t = cast(TuneToMidiOptions, args.tune_to_midi)
+        label, reference, track = "reference", opts_t.reference, opts_t.track
+    elif args.mode == "voiceChange" and (opts := args.voice_change) and opts.midi is not None:
+        label, reference, track = "midi", opts.midi, opts.track
+    else:
+        return []
+    return await jobs.run_blocking(
+        _reference_targets,
+        VOCAL,
+        label,
+        reference,
+        track,
+        audio_io.window_offset(buffer),
+        ctx=ctx,
+    )
+
+
 async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
     warnings: list[str] = []
     buffer = await jobs.run_blocking(
@@ -706,28 +744,7 @@ async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
     audio_io.check_heavy(VOCAL, buffer)
     if args.mode == "voiceChange" and (opts := args.voice_change):
         catalog.check_voice_changer(VOCAL, opts)
-    targets: list[libsonare.NoteTarget] = []
-    if args.mode == "tuneToMidi":
-        opts_t = cast(TuneToMidiOptions, args.tune_to_midi)
-        targets = await jobs.run_blocking(
-            _reference_targets,
-            VOCAL,
-            "reference",
-            opts_t.reference,
-            opts_t.track,
-            audio_io.window_offset(buffer),
-            ctx=ctx,
-        )
-    if args.mode == "voiceChange" and (opts := args.voice_change) and opts.midi is not None:
-        targets = await jobs.run_blocking(
-            _reference_targets,
-            VOCAL,
-            "midi",
-            opts.midi,
-            opts.track,
-            audio_io.window_offset(buffer),
-            ctx=ctx,
-        )
+    targets = await _reference_for(args, buffer, ctx)
     audio_io.mono_warning(VOCAL, buffer, warnings)
     if args.dry_run:
         shape_only = buffer.channels[:1]

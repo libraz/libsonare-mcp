@@ -5,7 +5,7 @@ The tool is read-only. It reads an impulse response or estimates a room from a r
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import libsonare
 import numpy as np
@@ -86,14 +86,14 @@ def _band_rows(
 
 def _ir_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]:
     warnings: list[str] = []
-    mono = buffer.mono()
-    crest = libsonare.metering_crest_factor_db(audio_io.as_f32(mono), buffer.sample_rate)
+    mono = cast(Any, buffer.mono())
+    crest = libsonare.metering_crest_factor_db(mono, buffer.sample_rate)
     if crest < IR_MIN_CREST_DB:
         warnings.append(
             f"The input has a crest factor of {crest:.1f} dB, which is unlike an impulse "
             "response; the values may be meaningless. Use mode 'estimate' for recordings."
         )
-    result = libsonare.analyze_impulse_response(audio_io.as_f32(mono), buffer.sample_rate, bands)
+    result = libsonare.analyze_impulse_response(mono, buffer.sample_rate, bands)
     if not result.is_blind and result.confidence < 0.5:
         warnings.append(
             f"Low confidence ({result.confidence:.2f}): the decay could not be fitted well."
@@ -116,7 +116,7 @@ def _ir_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]:
 def _estimate_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]:
     warnings: list[str] = []
     result = libsonare.estimate_room(
-        audio_io.as_f32(buffer.mono()), buffer.sample_rate, n_octave_bands=bands
+        cast(Any, buffer.mono()), buffer.sample_rate, n_octave_bands=bands
     )
     rows = _band_rows(result.rt60_bands, None, None, None)
     for row, absorption in zip(rows, result.band_absorption, strict=False):

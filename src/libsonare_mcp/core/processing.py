@@ -47,9 +47,8 @@ def stack(rows: Sequence[Sequence[float] | np.ndarray]) -> np.ndarray:
 def measure(data: np.ndarray, sample_rate: int) -> dict[str, Any]:
     """Integrated LUFS (BS.1770 channel sum), true peak, LRA and band balance."""
     data = np.atleast_2d(np.asarray(data, dtype=np.float32))
-    interleaved = audio_io.interleave(data)
-    loud = libsonare.lufs_interleaved(interleaved, data.shape[0], sample_rate)
-    peak = max(libsonare.metering_true_peak_dbtp(row, sample_rate) for row in planes(data))
+    loud = metering.lufs(data, sample_rate)
+    peak = metering.true_peak_db(data, sample_rate)
     return {
         "integrated_lufs": num(loud.integrated_lufs, 2),
         "true_peak_dbtp": num(peak, 2),
@@ -118,11 +117,7 @@ def write(
     tag: str,
     warnings: list[str],
 ) -> dict[str, Any]:
-    if float(np.max(np.abs(data), initial=0.0)) > 1.0:
-        warnings.append(
-            "the output has samples above 0 dBFS; integer and lossy formats clip them. Lower "
-            "the gain or finish with audio_master"
-        )
+    audio_io.clip_warning(data, warnings, "Lower the gain or finish with audio_master")
     return audio_io.write_audio_output(
         tool, args, data, sample_rate, source=source.info, stem=stem, tag=tag, warnings=warnings
     )

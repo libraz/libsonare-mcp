@@ -29,7 +29,6 @@ from ..core.project import (
     project_stem,
 )
 from ..core.project_instruments import (
-    MAX_OPS,
     Instrument,
     Sf2Instrument,
     SynthInstrument,
@@ -40,6 +39,7 @@ from ..core.project_instruments import (
 from ..core.schema import (
     MAX_LIMIT,
     MAX_OFFSET,
+    MAX_OPS,
     DetailArgs,
     Fixtures,
     PpqRange,

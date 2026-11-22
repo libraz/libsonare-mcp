@@ -116,7 +116,6 @@ INFO_FULL_ONLY = ("tags", "size_bytes", "dc_offset_ratio", "silence_ratio", "cli
 def _measure_levels(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     sr = buffer.sample_rate
     auds = _channel_audio(buffer)
-    planes = [cast(Any, np.ascontiguousarray(ch, dtype=np.float32)) for ch in buffer.channels]
     clip_total = 0
     clip_regions = 0
     for a in auds:
@@ -124,9 +123,9 @@ def _measure_levels(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
         clip_total += int(report.clipped_samples)
         clip_regions += len(report.regions)
     out: dict[str, Any] = {
-        "peak_db": num(metering.peak_db(planes, sr), 2),
-        "rms_db": num(metering.rms_db(planes, sr), 2),
-        "true_peak_dbtp": num(max(a.true_peak_dbtp() for a in auds), 2),
+        "peak_db": num(metering.peak_db(buffer.channels, sr), 2),
+        "rms_db": num(metering.rms_db(buffer.channels, sr), 2),
+        "true_peak_dbtp": num(metering.true_peak_db(buffer.channels, sr), 2),
         "dc_offset_ratio": num(max(abs(a.dc_offset()) for a in auds), 6),
         "clipped_samples": clip_total,
         "clipped_region_count": clip_regions,
@@ -134,10 +133,7 @@ def _measure_levels(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
         "stereo_correlation": ABSENT,
     }
     if buffer.duration >= metering.MOMENTARY_WINDOW_SEC:
-        lufs = libsonare.lufs_interleaved(
-            audio_io.interleave(buffer.channels), buffer.n_channels, sr
-        )
-        out["integrated_lufs"] = num(lufs.integrated_lufs, 2)
+        out["integrated_lufs"] = num(metering.lufs(buffer.channels, sr).integrated_lufs, 2)
     else:
         out["integrated_lufs"] = ABSENT
     if buffer.n_channels == 2:
@@ -280,11 +276,10 @@ class LoudnessArgs(DetailArgs):
 
 
 def _preview(buffer: audio_io.AudioBuffer, names: list[str]) -> list[dict[str, Any]]:
+    targets = {n: PLATFORM_TARGETS[n] for n in names}
     table = [
-        libsonare.StreamingPlatform(
-            name=n, target_lufs=PLATFORM_TARGETS[n][0], ceiling_dbtp=PLATFORM_TARGETS[n][1]
-        )
-        for n in names
+        libsonare.StreamingPlatform(name=n, target_lufs=lufs, ceiling_dbtp=ceiling)
+        for n, (lufs, ceiling) in targets.items()
     ]
     sr = buffer.sample_rate
     if buffer.n_channels == 1:
@@ -295,8 +290,8 @@ def _preview(buffer: audio_io.AudioBuffer, names: list[str]) -> list[dict[str, A
     return [
         {
             "platform": item.name,
-            "target_lufs": PLATFORM_TARGETS[item.name][0],
-            "ceiling_dbtp": PLATFORM_TARGETS[item.name][1],
+            "target_lufs": targets[item.name][0],
+            "ceiling_dbtp": targets[item.name][1],
             "normalization_gain_db": num(item.normalization_gain_db, 2),
             "true_peak_after_gain_dbtp": num(item.true_peak_dbtp + item.normalization_gain_db, 2),
             "ceiling_risk": bool(item.ceiling_risk),
@@ -305,13 +300,12 @@ def _preview(buffer: audio_io.AudioBuffer, names: list[str]) -> list[dict[str, A
     ]
 
 
-def _program_lufs(buffer: audio_io.AudioBuffer) -> float:
+def _program_lufs(buffer: audio_io.AudioBuffer, inter: Any) -> float:
     """Integrated loudness as the playback renderer's meter reads it, fed one second at a time."""
     meter = libsonare.PlaybackLoudnessMeter(
         num_channels=buffer.n_channels, sample_rate=buffer.sample_rate
     )
     try:
-        inter = audio_io.interleave(buffer.channels)
         step = buffer.sample_rate * buffer.n_channels
         for start in range(0, inter.size, step):
             meter.push_interleaved(inter[start : start + step])
@@ -326,8 +320,7 @@ def _measure_loudness(buffer: audio_io.AudioBuffer, names: list[str]) -> dict[st
     inter = audio_io.interleave(buffer.channels)
     lufs = libsonare.lufs_interleaved(inter, n, sr)
     series = libsonare.lufs_series_interleaved(inter, n, sr)
-    auds = _channel_audio(buffer)
-    true_peak = max(a.true_peak_dbtp() for a in auds)
+    true_peak = metering.true_peak_db(buffer.channels, sr)
     mono = buffer.mono()
     levels: dict[str, Any] = {
         "integrated_lufs": num(lufs.integrated_lufs, 2),
@@ -335,14 +328,14 @@ def _measure_loudness(buffer: audio_io.AudioBuffer, names: list[str]) -> dict[st
         "max_short_term_lufs": num(lufs.max_short_term_lufs, 2),
         "loudness_range_lu": num(lufs.loudness_range_lu, 2),
         "true_peak_dbtp": num(true_peak, 2),
-        "sample_peak_db": num(max(a.peak_db() for a in auds), 2),
+        "sample_peak_db": num(metering.peak_db(buffer.channels, sr), 2),
         "plr_db": num(true_peak - lufs.integrated_lufs, 2),
         "crest_factor_db": num(metering.crest_db(buffer.channels, sr), 2),
         "dynamic_range_db": num(
-            libsonare.metering_dynamic_range(audio_io.as_f32(mono), sr).dynamic_range_db, 2
+            libsonare.metering_dynamic_range(cast(Any, mono), sr).dynamic_range_db, 2
         ),
-        "playback_program_lufs": num(_program_lufs(buffer), 2),
-        "clipped_samples": sum(int(a.detect_clipping().clipped_samples) for a in auds),
+        "playback_program_lufs": num(_program_lufs(buffer, inter), 2),
+        "clipped_samples": metering.clipped_samples(buffer.channels, sr),
         "stereo_correlation": ABSENT,
         "stereo_width": ABSENT,
     }

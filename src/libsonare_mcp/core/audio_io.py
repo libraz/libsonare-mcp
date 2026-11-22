@@ -31,7 +31,7 @@ from pydantic import Field, field_validator, model_validator
 
 from . import cache, paths
 from .errors import ToolError
-from .response import ABSENT, Absent
+from .response import ABSENT, Absent, Reported, num
 from .schema import DetailArgs, StrictModel, ToolContext
 from .timefmt import TimeRange, check_range
 
@@ -506,9 +506,14 @@ def require_channels(tool: str, buffer: AudioBuffer, *, allow_multichannel: bool
         )
 
 
+def _planes(channels: Any) -> np.ndarray:
+    """``(ch, n)`` float32 planes from a vector or matrix of samples."""
+    return np.atleast_2d(np.asarray(channels, dtype=np.float32))
+
+
 def resample_channels(channels: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
     """Resample each channel independently with libsonare (no inter-channel phase lock)."""
-    data = np.atleast_2d(np.asarray(channels, dtype=np.float32))
+    data = _planes(channels)
     if src_rate == dst_rate:
         return data
     rows = [
@@ -658,11 +663,6 @@ class WritePlan:
     tags: Mapping[str, str]
     warnings: tuple[str, ...] = ()
 
-    @property
-    def ext(self) -> str:
-        """File extension without the dot (the format name)."""
-        return self.format
-
     def describe(self) -> dict[str, Any]:
         """JSON-able encoding parameters for dry-run responses."""
         return {
@@ -767,7 +767,7 @@ def tpdf_quantize(data: np.ndarray, bits: int, seed: int = 0) -> np.ndarray:
     q = np.clip(np.round(np.asarray(data, np.float64) * scale + noise), -scale, scale - 1)
     if bits == 16:
         return q.astype(np.int16)
-    return (q.astype(np.int32) << (32 - bits)).astype(np.int32)
+    return q.astype(np.int32) << (32 - bits)
 
 
 def _encode_m4a(tool: str, path: Path, data: np.ndarray, sample_rate: int) -> None:
@@ -814,7 +814,7 @@ def _verify(tool: str, path: Path, plan: WritePlan, frames: int) -> None:
 
 def encode(tool: str, path: Path, channels: np.ndarray, plan: WritePlan) -> None:
     """Encode ``(ch, n)`` audio already at ``plan.sample_rate`` to ``path`` and verify it."""
-    data = np.atleast_2d(np.asarray(channels, dtype=np.float32))
+    data = _planes(channels)
     if plan.format == "m4a":
         _encode_m4a(tool, path, data, plan.sample_rate)
     else:
@@ -824,7 +824,7 @@ def encode(tool: str, path: Path, channels: np.ndarray, plan: WritePlan) -> None
             if plan.bit_depth == "float32":
                 frames: np.ndarray = data
             else:
-                frames = tpdf_quantize(data, int(plan.bit_depth or DEFAULT_BIT_DEPTH))
+                frames = tpdf_quantize(data, cast(int, plan.bit_depth))
         else:
             subtype = _LOSSY_SUBTYPES[plan.format]
             frames = data
@@ -870,6 +870,24 @@ def _out_frames(frames: int, src_rate: int, plan: WritePlan) -> int:
     return math.ceil(frames * plan.sample_rate / src_rate)
 
 
+def _sized_plan(
+    tool: str,
+    args: AudioWriteArgs,
+    *,
+    sample_rate: int,
+    channels: int,
+    frames: int,
+    source: AudioInfo | None,
+) -> tuple[WritePlan, int]:
+    """The resolved plan and output frame count, refused when the output is over budget."""
+    plan = resolve_plan(
+        tool, args, sample_rate=sample_rate, channels=channels, source=source, output=args.output
+    )
+    out_frames = _out_frames(frames, sample_rate, plan)
+    check_output_size(tool, f"the {plan.format} output", out_frames, channels, _RATE_FIX)
+    return plan, out_frames
+
+
 def plan_audio_output(
     tool: str,
     args: AudioWriteArgs,
@@ -882,13 +900,17 @@ def plan_audio_output(
     tag: str,
 ) -> dict[str, Any]:
     """Dry run of :func:`write_audio_output`: the file entry and plan, nothing reserved."""
-    plan = resolve_plan(
-        tool, args, sample_rate=sample_rate, channels=channels, source=source, output=args.output
+    plan, out_frames = _sized_plan(
+        tool, args, sample_rate=sample_rate, channels=channels, frames=frames, source=source
     )
-    out_frames = _out_frames(frames, sample_rate, plan)
-    check_output_size(tool, f"the {plan.format} output", out_frames, channels, _RATE_FIX)
     target = paths.resolve_output(
-        tool, args.output, stem=stem, tag=tag, ext=plan.ext, overwrite=args.overwrite, reserve=False
+        tool,
+        args.output,
+        stem=stem,
+        tag=tag,
+        ext=plan.format,
+        overwrite=args.overwrite,
+        reserve=False,
     )
     return {
         **_entry(target.path, plan, out_frames),
@@ -916,7 +938,7 @@ def write_audio_output(
     :func:`output_tag`. Plan warnings are appended to ``warnings``. With ``args.dry_run``
     this returns :func:`plan_audio_output` instead.
     """
-    data = np.atleast_2d(np.asarray(channels, dtype=np.float32))
+    data = _planes(channels)
     if args.dry_run:
         dry = plan_audio_output(
             tool,
@@ -932,19 +954,17 @@ def write_audio_output(
         if warnings is not None:
             warnings.extend(notes)
         return dry
-    plan = resolve_plan(
+    plan, _ = _sized_plan(
         tool,
         args,
         sample_rate=sample_rate,
         channels=data.shape[0],
+        frames=data.shape[1],
         source=source,
-        output=args.output,
     )
-    out_frames = _out_frames(data.shape[1], sample_rate, plan)
-    check_output_size(tool, f"the {plan.format} output", out_frames, data.shape[0], _RATE_FIX)
     data = resample_channels(data, sample_rate, plan.sample_rate)
     target = paths.resolve_output(
-        tool, args.output, stem=stem, tag=tag, ext=plan.ext, overwrite=args.overwrite
+        tool, args.output, stem=stem, tag=tag, ext=plan.format, overwrite=args.overwrite
     )
     path = paths.atomic_write(tool, target, lambda tmp: encode(tool, tmp, data, plan))
     if warnings is not None:
@@ -984,7 +1004,7 @@ def write_audio_outputs(
     """
     if not parts:
         raise ToolError(f"{tool}: there is nothing to write (no output parts).")
-    datas = [np.atleast_2d(np.asarray(d, dtype=np.float32)) for _, d in parts]
+    datas = [_planes(d) for _, d in parts]
     plan = resolve_plan(
         tool, args, sample_rate=sample_rate, channels=datas[0].shape[0], source=source
     )
@@ -994,7 +1014,7 @@ def write_audio_outputs(
     if warnings is not None:
         warnings.extend(plan.warnings)
     directory = paths.expand(tool, args.output_dir) if args.output_dir else paths.output_dir()
-    names = _multi_names(tool, args, [label for label, _ in parts], stem, plan.ext)
+    names = _multi_names(tool, args, [label for label, _ in parts], stem, plan.format)
     if args.dry_run:
         return [
             {
@@ -1038,11 +1058,11 @@ def window_offset(buffer: AudioBuffer) -> float:
     return buffer.window[0] if buffer.window else 0.0
 
 
-def window_json(buffer: AudioBuffer) -> dict[str, float] | Absent:
+def window_json(buffer: AudioBuffer) -> dict[str, Reported] | Absent:
     """The analysed range on the file timeline; left out when the whole file was read."""
     if buffer.window is None:
         return ABSENT
-    return {"start_sec": round(buffer.window[0], 3), "end_sec": round(buffer.window[1], 3)}
+    return {"start_sec": num(buffer.window[0], 3), "end_sec": num(buffer.window[1], 3)}
 
 
 def accept_loaded(
@@ -1060,7 +1080,6 @@ def accept_loaded(
 # --- shared by the tool modules -------------------------------------------------------------
 
 # Tolerance, in seconds, when comparing a time with a boundary of the audio.
-TIME_EPS = 1e-9
 # A detected key, tempo or meter rated below this is reported with a low-confidence warning.
 LOW_CONFIDENCE = 0.5
 CONCISE_ROWS = 20
@@ -1072,18 +1091,22 @@ RANGE_HELP_CUT = (
 )
 
 
-def clip_warning(data: np.ndarray, warnings: list[str]) -> None:
+def clip_warning(
+    data: np.ndarray,
+    warnings: list[str],
+    remedy: str = "Lower the gain or use a float32 format",
+) -> None:
+    """Warn when ``data`` has samples above 0 dBFS; ``remedy`` ends the sentence."""
     if float(np.max(np.abs(data), initial=0.0)) > 1.0:
         warnings.append(
-            "the output has samples above 0 dBFS; integer and lossy formats clip them. Lower "
-            "the gain or use a float32 format"
+            f"the output has samples above 0 dBFS; integer and lossy formats clip them. {remedy}"
         )
 
 
 def input_json(buffer: AudioBuffer) -> dict[str, Any]:
     return {
         "format": buffer.info.format,
-        "duration_sec": round(float(buffer.duration), 3),
+        "duration_sec": num(buffer.duration, 3),
         "sample_rate": buffer.sample_rate,
         "channel_count": buffer.n_channels,
     }
