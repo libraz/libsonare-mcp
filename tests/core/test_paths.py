@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -115,3 +116,19 @@ def test_atomic_write_many_all_or_nothing(tmp_path: Path) -> None:
     with pytest.raises(ToolError, match="already exist"):
         paths.atomic_write_many("t", d, {"a.wav": ok}, overwrite=False)
     paths.atomic_write_many("t", d, {"a.wav": ok}, overwrite=True)
+
+
+def test_a_canceled_scope_lands_no_write(tmp_path: Path) -> None:
+    def ok(p: Path) -> None:
+        p.write_bytes(b"x")
+
+    event = threading.Event()
+    event.set()
+    target = paths.resolve_output("t", None, stem="s", tag="t", ext="wav", overwrite=False)
+    with paths.cancel_scope(event):
+        with pytest.raises(ToolError, match="the call was canceled; nothing was written"):
+            paths.atomic_write("t", target, ok)
+        with pytest.raises(ToolError, match="the call was canceled"):
+            paths.atomic_write_many("t", tmp_path / "many", {"a.wav": ok}, overwrite=False)
+    assert not target.path.exists()
+    assert list((tmp_path / "many").iterdir()) == []

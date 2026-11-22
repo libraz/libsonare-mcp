@@ -263,6 +263,13 @@ def is_library_error(exc: BaseException) -> bool:
     return isinstance(exc, TypeError) and _from_libsonare_frame(exc)
 
 
+def canceled(tool: str) -> ToolError:
+    """The error a canceled call's abandoned work stops with."""
+    return ToolError(
+        f"{tool}: the call was canceled; nothing was written. Call it again to run it."
+    )
+
+
 def not_supported(tool: str, what: str, entry: str) -> ToolError:
     """The error for a feature whose libsonare entry point this libsonare does not have."""
     return ToolError(

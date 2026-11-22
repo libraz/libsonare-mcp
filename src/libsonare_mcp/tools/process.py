@@ -79,8 +79,7 @@ def _apply_chain(
     planes = processing.planes(data)
     steps: list[dict[str, Any]] = []
     for index, entry in enumerate(entries):
-        if ctx is not None and ctx.cancelled():
-            break
+        jobs.stop_if_canceled(ctx)
         if report is not None:
             report(index / len(entries), entry["processor"])
         name, params = cast(Any, entry["processor"]), dict(entry["params"])

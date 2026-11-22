@@ -821,8 +821,7 @@ def _apply_all(piece: Piece, selected: list[Part], ops: list[Any], ctx: ToolCont
     st = _State(piece, selected)
     report = jobs.thread_progress(ctx, 0.1, 0.8)
     for n, op in enumerate(ops):
-        if ctx.cancelled():
-            break
+        jobs.stop_if_canceled(ctx)
         report(n / max(len(ops), 1), op.op)
         try:
             _apply(n, op, st)

@@ -1023,8 +1023,7 @@ def _edit_blocking(
     state = _Edit(np.asarray(buffer.channels, dtype=np.float32), buffer.sample_rate)
     total = max(1, len(args.ops))
     for index, op in enumerate(args.ops):
-        if ctx.cancelled():
-            break
+        jobs.stop_if_canceled(ctx)
         ctx.progress_from_thread(0.9 * index / total, op.op)
         _apply(state, op)
     audio_io.clip_warning(state.channels, state.warnings)

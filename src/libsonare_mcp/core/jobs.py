@@ -5,8 +5,8 @@ Every libsonare / libcantus call runs under one process-wide
 during a native call, so calls in worker threads really overlap. On cancellation the
 worker thread is abandoned: the call's ``cancel_event`` is set (libsonare APIs with a
 ``cancel`` callback stop early), the caller gets the cancellation at once, and the
-thread runs to completion in the background. Abandoned threads still running are counted
-for ``music_capabilities``.
+thread runs to completion in the background, writing no file (``paths.cancel_scope``).
+Abandoned threads still running are counted for ``music_capabilities``.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ from typing import Any, TypeVar
 import anyio
 import anyio.to_thread
 
+from . import paths
+from .errors import canceled
 from .schema import ToolContext
 
 MAX_CONCURRENCY_ENV = "SONARE_MCP_MAX_CONCURRENCY"
@@ -72,7 +74,10 @@ async def run_blocking(
     def work() -> T:
         global _abandoned_running
         try:
-            return fn(*args, **kwargs)
+            if ctx is None:
+                return fn(*args, **kwargs)
+            with paths.cancel_scope(ctx.cancel_event):
+                return fn(*args, **kwargs)
         finally:
             with _lock:
                 state["done"] = True
@@ -89,6 +94,12 @@ async def run_blocking(
                 state["abandoned"] = True
                 _abandoned_running += 1
         raise
+
+
+def stop_if_canceled(ctx: ToolContext | None) -> None:
+    """Raise the cancellation error once ``ctx`` is canceled; for worker loops."""
+    if ctx is not None and ctx.cancelled():
+        raise canceled(ctx.tool)
 
 
 def thread_progress(

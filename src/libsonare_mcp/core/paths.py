@@ -4,18 +4,21 @@ Paths are the identifiers tools exchange. Inputs may live anywhere readable; out
 never replace an existing file unless the caller passes ``overwrite``. Auto-named
 outputs are reserved with ``O_CREAT | O_EXCL`` so concurrent calls cannot pick the
 same name, and every write goes to a temporary file first and lands with ``os.replace``.
+A write inside ``cancel_scope`` does not land once the scope's event is set.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import tempfile
-from collections.abc import Callable, Mapping
+import threading
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from .errors import ToolError
+from .errors import ToolError, canceled
 
 OUTPUT_DIR_ENV = "SONARE_MCP_OUTPUT_DIR"
 
@@ -156,6 +159,26 @@ def resolve_output(
     return OutputPath(path, reserved=False)
 
 
+_scope = threading.local()
+
+
+@contextlib.contextmanager
+def cancel_scope(event: threading.Event) -> Iterator[None]:
+    """Refuse every write this thread makes once ``event`` is set."""
+    previous = getattr(_scope, "event", None)
+    _scope.event = event
+    try:
+        yield
+    finally:
+        _scope.event = previous
+
+
+def _refuse_if_canceled(tool: str) -> None:
+    event = getattr(_scope, "event", None)
+    if event is not None and event.is_set():
+        raise canceled(tool)
+
+
 def atomic_write(tool: str, target: OutputPath, writer: Callable[[Path], None]) -> Path:
     """Write via a sibling temporary file with the same extension, then ``os.replace``."""
     path = target.path
@@ -164,6 +187,7 @@ def atomic_write(tool: str, target: OutputPath, writer: Callable[[Path], None]) 
     tmp = Path(tmp_name)
     try:
         writer(tmp)
+        _refuse_if_canceled(tool)
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -196,6 +220,7 @@ def atomic_write_many(
     try:
         for name, writer in writers.items():
             writer(staging / name)
+        _refuse_if_canceled(tool)
         for name in writers:
             os.replace(staging / name, directory / name)
     finally:

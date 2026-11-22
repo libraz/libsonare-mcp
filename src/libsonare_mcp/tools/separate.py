@@ -127,8 +127,7 @@ def _separate_blocking(
         return list(zip(names, parts, strict=True))
     rows: dict[str, list[np.ndarray]] = {name: [] for name in names}
     for index, channel in enumerate(buffer.channels):
-        if ctx.cancelled():
-            break
+        jobs.stop_if_canceled(ctx)
         ctx.progress_from_thread(0.1 + 0.6 * index / buffer.n_channels, args.method)
         data = np.ascontiguousarray(channel)
         if args.method == "nnFilter":
