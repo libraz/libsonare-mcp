@@ -22,6 +22,8 @@ from pydantic import Field, field_validator, model_validator
 
 from ..core import audio_io, catalog, jobs, paths, project
 from ..core.errors import ToolError, library_message, not_supported
+from ..core.piece import TrackRef as SmfTrackRef
+from ..core.piece import smf_track_index
 from ..core.project import (
     MAX_PPQ,
     MAX_TEMPO_BPM,
@@ -62,7 +64,7 @@ MAX_DELAY_SAMPLES = 192000
 NAMING_ALLOW: dict[str, str] = {
     "destination": "a MIDI destination id, an identifier rather than a quantity",
     "key_fifths": "a key signature's count of sharps (positive) or flats (negative)",
-    "smf_track": "a 0-based track index inside a .mid file, an ordinal rather than a quantity",
+    "smf_track": "a track of a .mid file by id or name, an identifier rather than a quantity",
     "value": "an automation value whose unit is the lane target's (dB or pan)",
     "lane": "an automation lane id, an identifier rather than a quantity",
     "new_track": "a track address (id, name or op reference), not a quantity",
@@ -212,10 +214,10 @@ class AddMidiClipOp(StrictModel):
     track: TrackRef = _track_field()
     path: str = Field(description="A .mid/.midi file path; write one with the midi_ tools.")
     start_ppq: float = _ppq_field("Where the clip starts (default 0)", default=0.0, ge=0)
-    smf_track: int | None = Field(
+    smf_track: SmfTrackRef | None = Field(
         default=None,
-        ge=0,
-        description="0-based track of the .mid file to place. Default: all tracks merged.",
+        description="The track of the .mid file to place, by its id (integer from 1) or its "
+        "unique name as midi_read lists them. Default: all tracks merged.",
     )
 
 
@@ -991,12 +993,15 @@ def _add_audio_clip(where: str, i: int, op: AddAudioClipOp, b: _Batch) -> None:
 
 def _add_midi_clip(where: str, i: int, op: AddMidiClipOp, b: _Batch) -> None:
     track = _track(where, i, op.track, b)
-    kind, _ = project.reference_kind(where, op.path)
+    kind, path = project.reference_kind(where, op.path)
     if kind != "midi":
         raise ToolError(f"{where}: {op.path} is not a .mid/.midi file. Pass a MIDI file.")
-    clip = project.add_midi_clip_from_smf(
-        where, b.project, track.id, op.path, op.start_ppq, op.smf_track
+    index = (
+        None
+        if op.smf_track is None
+        else smf_track_index(f"{where}: {path.name}", path.read_bytes(), op.smf_track)
     )
+    clip = project.add_midi_clip_from_smf(where, b.project, track.id, op.path, op.start_ppq, index)
     b.record(i, "clip", clip)
 
 

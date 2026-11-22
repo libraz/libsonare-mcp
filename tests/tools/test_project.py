@@ -501,6 +501,17 @@ async def test_edit_refuses_without_core_entry(call_tool, fx, tmp_path, op, entr
     assert source.read_bytes() == before
 
 
+async def test_add_midi_clip_names_the_tracks_of_the_file(call_tool, fx, tmp_path) -> None:
+    source = song_copy(fx, tmp_path)
+    op = {"op": "addMidiClip", "track": BASS_TRACK, "path": str(fx.smf_two_tracks)}
+    _, result = await call_tool(
+        "project_edit", {"path": str(source), "ops": [op | {"smf_track": 3}]}
+    )
+    text = error_text(result)
+    assert text.startswith("project_edit: ops[0] (addMidiClip): smf_two_tracks.mid: "), text
+    assert "there is no track with id 3. Pass one of the ids 1, 2" in text
+
+
 async def test_edit_add_audio_clip_without_length_plays_the_file(call_tool, fx, tmp_path) -> None:
     source = song_copy(fx, tmp_path)
     ops = [

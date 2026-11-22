@@ -46,7 +46,7 @@ Options of mode 'tuneToMidi'.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `reference` | string | required | The melody to follow: a .mid/.midi file whose times are on the audio file's own timeline (with 'range', the same seconds as the file, not the window). |
-| `track_index` | integer (≥ 0) | `0` | 0-based track of the .mid file that carries the melody (default 0). |
+| `track` | integer or string | `1` | The track of the .mid file that carries the melody, by its id (integer from 1) or its unique name as midi_read lists them. Default 1, the first. |
 | `unmatched_policy` | one of `"leave"`, `"mute"`, `"nearest"` | `"leave"` | What happens to a sung note that overlaps no reference note: 'leave' keeps it as sung, 'mute' silences it, 'nearest' follows the closest reference note. |
 | `max_correction_semitones` | number (≥ 0.0, ≤ 12.0) | `2.0` | Largest correction applied to one note, in semitones (0-12, default 2). |
 
@@ -59,7 +59,7 @@ Options of mode 'voiceChange'.
 | `preset` | string | optional | A voice changer preset name (music_catalog kind 'voicePresets'). Excludes config. |
 | `config` | object | optional | A whole voice changer document: retune, formant, eq, gate, compressor, de-esser, reverb, harmony, vocoder, character and pitch correction. Start from a preset's 'document' (music_catalog kind 'voicePresets' with an id) and change fields. Excludes preset. |
 | `midi` | string | optional | A .mid/.midi file whose notes play the voice changer (harmony voices, vocoder carrier), on the audio file's own timeline. Needs preset or config. |
-| `track_index` | integer (≥ 0) | `0` | 0-based track of 'midi' that carries the notes (default 0). |
+| `track` | integer or string | `1` | The track of 'midi' that carries the notes, by its id (integer from 1) or its unique name as midi_read lists them. Default 1, the first. |
 | `pitch_semitones` | number (≥ -24.0, ≤ 24.0) | optional | Pitch shift in semitones, +-24 (default 0). Excludes preset and config. |
 | `formant_factor` | number (≥ 0.55, ≤ 1.65) | optional | Formant warp 0.55-1.65 applied after the pitch shift, relative to it (1 = formants follow the pitch; default 1). Excludes preset and config. |
 

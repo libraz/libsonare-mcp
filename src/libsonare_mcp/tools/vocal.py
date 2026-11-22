@@ -26,6 +26,7 @@ from ..core.audio_io import (
     AudioWriteArgs,
 )
 from ..core.errors import ToolError, library_message
+from ..core.piece import TrackRef, smf_track_index
 from ..core.pitch import note_name
 from ..core.response import round_or_none
 from ..core.schema import (
@@ -132,10 +133,10 @@ class TuneToMidiOptions(StrictModel):
             "timeline (with 'range', the same seconds as the file, not the window)."
         )
     )
-    track_index: int = Field(
-        default=0,
-        ge=0,
-        description="0-based track of the .mid file that carries the melody (default 0).",
+    track: TrackRef = Field(
+        default=1,
+        description="The track of the .mid file that carries the melody, by its id (integer "
+        "from 1) or its unique name as midi_read lists them. Default 1, the first.",
     )
     unmatched_policy: UnmatchedPolicy = Field(
         default="leave",
@@ -162,8 +163,10 @@ class VoiceChangeOptions(catalog.VoiceChangerChoice):
             "carrier), on the audio file's own timeline. Needs preset or config."
         ),
     )
-    track_index: int = Field(
-        default=0, ge=0, description="0-based track of 'midi' that carries the notes (default 0)."
+    track: TrackRef = Field(
+        default=1,
+        description="The track of 'midi' that carries the notes, by its id (integer from 1) or "
+        "its unique name as midi_read lists them. Default 1, the first.",
     )
     pitch_semitones: float | None = Field(
         default=None,
@@ -361,7 +364,7 @@ def _pitch_change_stats(before: Any, after: Any) -> dict[str, Any]:
 
 
 def _reference_targets(
-    tool: str, label: str, reference: str, track_index: int, offset_sec: float
+    tool: str, label: str, reference: str, track: TrackRef, offset_sec: float
 ) -> list[libsonare.NoteTarget]:
     """The notes of a .mid track, moved onto the processed window's timeline."""
     kind, path = project.reference_kind(tool, reference)
@@ -370,20 +373,20 @@ def _reference_targets(
             f"{tool}: {label} {path.name} is not a .mid/.midi file. Write the notes with "
             "midi_write first."
         )
+    smf = path.read_bytes()
     try:
-        targets = libsonare.note_targets_from_smf(path.read_bytes(), track_index=track_index)
+        index = smf_track_index(f"{tool}: {label} {path.name}", smf, track)
+        targets = libsonare.note_targets_from_smf(smf, track_index=index)
     except libsonare.SonareError as exc:
         raise ToolError(
             library_message(
-                f"{tool}: {label} track {track_index} of {path.name}",
-                exc,
-                fix="Pass the track_index of the notes (midi_read lists the tracks).",
+                f"{tool}: {label} {path.name}", exc, fix="Pass a .mid file midi_read can read."
             )
         ) from exc
     if not targets:
         raise ToolError(
-            f"{tool}: {label} track {track_index} of {path.name} has no notes. Pass the "
-            "track_index of the notes."
+            f"{tool}: {label} track {track!r} of {path.name} has no notes. Pass the track of "
+            "the notes (midi_read lists the tracks)."
         )
     return [
         libsonare.NoteTarget(t.start_sec - offset_sec, t.end_sec - offset_sec, t.target_midi)
@@ -711,7 +714,7 @@ async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
             VOCAL,
             "reference",
             opts_t.reference,
-            opts_t.track_index,
+            opts_t.track,
             audio_io.window_offset(buffer),
             ctx=ctx,
         )
@@ -721,7 +724,7 @@ async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
             VOCAL,
             "midi",
             opts.midi,
-            opts.track_index,
+            opts.track,
             audio_io.window_offset(buffer),
             ctx=ctx,
         )

@@ -82,28 +82,45 @@ class Piece:
         """The parts ``ref`` names (all parts for ``None``)."""
         if ref is None:
             return list(self.parts)
-        if isinstance(ref, int):
-            hits = [p for p in self.parts if p.id == ref]
-            if not hits:
-                ids = ", ".join(str(p.id) for p in self.parts)
-                raise ToolError(
-                    f"{tool}: there is no track with id {ref}. Pass one of the ids {ids}, or a "
-                    "track name."
-                )
-            return hits
-        hits = [p for p in self.parts if p.name == ref]
+        return [pick_part(tool, self.parts, ref)]
+
+
+def pick_part(tool: str, parts: Sequence[Part], ref: TrackRef) -> Part:
+    """The one part ``ref`` names: a track id (from 1) or a unique track name."""
+    if isinstance(ref, int):
+        hits = [p for p in parts if p.id == ref]
         if not hits:
+            ids = ", ".join(str(p.id) for p in parts)
             raise ToolError(
-                f"{tool}: "
-                + unknown_name_message("track", ref, [p.name for p in self.parts])
-                + ". Pass a name from the file or a track id."
+                f"{tool}: there is no track with id {ref}. Pass one of the ids {ids}, or a "
+                "track name."
             )
-        if len(hits) > 1:
-            ids = ", ".join(str(p.id) for p in hits)
-            raise ToolError(
-                f"{tool}: the name '{ref}' matches several tracks (ids {ids}). Pass the id."
-            )
-        return hits
+        return hits[0]
+    hits = [p for p in parts if p.name == ref]
+    if not hits:
+        raise ToolError(
+            f"{tool}: "
+            + unknown_name_message("track", ref, [p.name for p in parts])
+            + ". Pass a name from the file or a track id."
+        )
+    if len(hits) > 1:
+        ids = ", ".join(str(p.id) for p in hits)
+        raise ToolError(
+            f"{tool}: the name '{ref}' matches several tracks (ids {ids}). Pass the id."
+        )
+    return hits[0]
+
+
+def smf_track_index(tool: str, smf: bytes, ref: TrackRef) -> int:
+    """The 0-based index among a .mid file's MIDI-bearing tracks of the track ``ref`` names.
+
+    The index is what libsonare's SMF readers take; ``ref`` is the id or name midi_read lists.
+    """
+    project = libsonare.Project()
+    project.import_smf(smf)
+    tracks = project.tracks()
+    parts = [Part(t.id, t.name or f"track {t.id}", None, []) for t in tracks]
+    return [t.id for t in tracks].index(pick_part(tool, parts, ref).id)
 
 
 def inline_parts(tool: str, tracks: Sequence[InlineTrack]) -> list[Part]:

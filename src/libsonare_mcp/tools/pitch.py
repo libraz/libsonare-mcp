@@ -16,6 +16,7 @@ from pydantic import Field, model_validator
 
 from ..core import audio_io, catalog, jobs, paths
 from ..core.errors import ToolError, is_library_error
+from ..core.piece import TrackRef, smf_track_index
 from ..core.pitch import note_name
 from ..core.response import (
     DEFAULT_LIMIT,
@@ -55,11 +56,10 @@ class PitchReference(StrictModel):
         default=None,
         description="Standard MIDI file whose notes are the targets (the melody being performed).",
     )
-    track: int = Field(
-        default=0,
-        ge=0,
-        le=255,
-        description="With midi: index among note-carrying tracks (tempo-only tracks do not count).",
+    track: TrackRef = Field(
+        default=1,
+        description="With midi: the track whose notes are the targets, by its id (integer from "
+        "1) or its unique name as midi_read lists them. Default 1, the first.",
     )
 
     @model_validator(mode="after")
@@ -229,8 +229,9 @@ def _deviate_to_scale(notes: list[dict[str, Any]], classes: set[int]) -> None:
 
 
 def _deviate_to_midi(tool: str, notes: list[dict[str, Any]], ref: PitchReference) -> None:
-    path = paths.resolve_input(tool, cast(str, ref.midi))
-    targets = libsonare.note_targets_from_smf(path.read_bytes(), track_index=ref.track)
+    smf = paths.resolve_input(tool, cast(str, ref.midi)).read_bytes()
+    index = smf_track_index(tool, smf, ref.track)
+    targets = libsonare.note_targets_from_smf(smf, track_index=index)
     for note in notes:
         best, overlap = None, 0.0
         for target in targets:

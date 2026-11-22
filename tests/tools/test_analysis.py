@@ -493,10 +493,16 @@ async def test_pitch_deviation_against_key(fx, call_tool) -> None:
 async def test_pitch_deviation_against_midi(fx, call_tool) -> None:
     data, result = await call_tool(
         "audio_pitch",
-        {"path": str(fx.sine_440), "reference": {"midi": str(fx.smf_two_tracks), "track": 0}},
+        {"path": str(fx.sine_440), "reference": {"midi": str(fx.smf_two_tracks), "track": "bass"}},
     )
     assert not result.is_error
     assert "deviation" in data
+    text, result = await call_tool(
+        "audio_pitch",
+        {"path": str(fx.sine_440), "reference": {"midi": str(fx.smf_two_tracks), "track": 3}},
+    )
+    assert result.is_error
+    assert "there is no track with id 3. Pass one of the ids 1, 2" in text
 
 
 async def test_pitch_pages_notes(fx, call_tool) -> None:

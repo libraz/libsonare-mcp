@@ -72,7 +72,7 @@ Place a .mid file on a track as one MIDI clip.
 | `track` | integer (≥ 1, ≤ 4294967295) or string or [OpRef](#opref) | required | The track: its id (integer >= 1), its name (a string, unique in the project; '3' is a name), or {"op": n} for the track op n of this batch created. Tracks imported from a .mid file may share names or have none; address them by id. |
 | `path` | string | required | A .mid/.midi file path; write one with the midi\_ tools. |
 | `start_ppq` | number (≥ 0, ≤ 1000000000000.0) | `0.0` | Where the clip starts (default 0), in quarter notes (PPQ) from the project start. |
-| `smf_track` | integer (≥ 0) | optional | 0-based track of the .mid file to place. Default: all tracks merged. |
+| `smf_track` | integer or string | optional | The track of the .mid file to place, by its id (integer from 1) or its unique name as midi_read lists them. Default: all tracks merged. |
 
 ### SetClipSourceOp
 

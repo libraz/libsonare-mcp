@@ -30,7 +30,7 @@ Tracks the fundamental frequency of a monophonic voice or instrument with pYIN o
 | --- | --- | --- | --- |
 | `key` | string | optional | Key whose scale tones are the targets, for example 'C major' or 'A minor'. |
 | `midi` | string | optional | Standard MIDI file whose notes are the targets (the melody being performed). |
-| `track` | integer (≥ 0, ≤ 255) | `0` | With midi: index among note-carrying tracks (tempo-only tracks do not count). |
+| `track` | integer or string | `1` | With midi: the track whose notes are the targets, by its id (integer from 1) or its unique name as midi_read lists them. Default 1, the first. |
 
 ### TimeRange
 
