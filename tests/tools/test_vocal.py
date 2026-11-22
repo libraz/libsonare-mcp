@@ -108,7 +108,13 @@ async def test_separate_hpss_with_residual_has_a_live_residual(mix_file, call_to
 
 
 async def test_separate_nmf_components_sum_to_input(mix_file, call_tool) -> None:
-    args = {"path": mix_file, "method": "nmf", "components": 3, "format": "wav", "bit_depth": "32f"}
+    args = {
+        "path": mix_file,
+        "method": "nmf",
+        "components": 3,
+        "format": "wav",
+        "bit_depth": "float32",
+    }
     data, result = await call_tool("audio_separate", args)
     ok(result)
     assert [p["part"] for p in data["parts"]] == ["component-1", "component-2", "component-3"]

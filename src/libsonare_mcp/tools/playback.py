@@ -24,14 +24,18 @@ from pydantic import Field, model_validator
 
 from ..core import audio_io, jobs, paths
 from ..core.errors import ToolError
-from ..core.schema import Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
+from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange
 
 TOOL = "audio_play"
 STOP_TIMEOUT = 2.0
 
+NAMING_ALLOW: dict[str, str] = {
+    "pid": "an operating-system process id, not a quantity",
+}
 
-class PlayArgs(StrictModel):
+
+class PlayArgs(DetailArgs):
     """Arguments of audio_play."""
 
     action: Literal["play", "stop"] = Field(
@@ -44,8 +48,9 @@ class PlayArgs(StrictModel):
     )
     range: TimeRange | None = Field(
         default=None,
-        description="For 'play': play only this window of the file. It is cut to a temporary "
-        "WAV first, which is deleted when playback ends.",
+        description="For 'play': play only this window {start_sec, end_sec} of the file. An "
+        "end_sec past the end is clipped (reported in warnings). It is cut to a temporary WAV "
+        "first, which is deleted when playback ends.",
     )
 
     @model_validator(mode="after")
@@ -116,9 +121,11 @@ def _file_seconds(path: Path) -> float | None:
         return None
 
 
-def _clip_to_temp(path: Path, window: TimeRange) -> tuple[Path, float]:
+def _clip_to_temp(
+    path: Path, window: TimeRange, warnings: list[str]
+) -> tuple[Path, audio_io.AudioBuffer]:
     """Cut ``window`` into a temporary WAV; the file is removed again if the cut fails."""
-    buffer = audio_io.load_range(TOOL, str(path), window)
+    buffer = audio_io.load_range(TOOL, str(path), window, warnings)
     fd, name = tempfile.mkstemp(prefix="sonare-play-", suffix=".wav")
     os.close(fd)
     target = Path(name)
@@ -127,12 +134,12 @@ def _clip_to_temp(path: Path, window: TimeRange) -> tuple[Path, float]:
     except BaseException:
         _unlink(target)
         raise
-    return target, buffer.duration
+    return target, buffer
 
 
 def _clip_to_output(path: Path, window: TimeRange) -> Path:
     """Cut ``window`` into an auto-named WAV in the output directory, for a user to open."""
-    buffer = audio_io.load_range(TOOL, str(path), window)
+    buffer = audio_io.load_range(TOOL, str(path), window, [])
     target = paths.reserve_name(path.stem, "play", "wav")
     _write_wav(buffer, target)
     return target
@@ -199,26 +206,31 @@ async def _play(args: PlayArgs, ctx: ToolContext) -> ToolResult:
             f"Open {where} in a player yourself."
         )
     player, argv = found
+    warnings: list[str] = []
     if args.range is None:
         target, clip = path, None
         duration = _file_seconds(path)
         window = None
     else:
-        clip, duration = await jobs.run_blocking(_clip_to_temp, path, args.range, ctx=ctx)
+        clip, buffer = await jobs.run_blocking(_clip_to_temp, path, args.range, warnings, ctx=ctx)
         target = clip
-        window = {"start": args.range.start, "end": args.range.end}
+        duration = buffer.duration
+        start, end = cast(tuple[float, float], buffer.window)
+        window = {"start_sec": start, "end_sec": end}
     pid = _start(player, argv, target, clip).proc.pid
-    return ToolResult(
-        {
-            "summary": f"Playing {path.name} with {player} (pid {pid}) in the background; "
-            "action 'stop' ends it.",
-            "pid": pid,
-            "player": player,
-            "path": str(path),
-            "range": window,
-            "duration": duration,
-        }
-    )
+    data: dict[str, Any] = {
+        "summary": f"Playing {path.name} with {player} (pid {pid}) in the background; "
+        "action 'stop' ends it.",
+        "pid": pid,
+        "player": player,
+        "path": str(path),
+        "range": window,
+        "duration_sec": duration,
+        "warnings": warnings,
+    }
+    if args.detail == "full":
+        data["command"] = [*argv, str(target)]
+    return ToolResult(data)
 
 
 async def _stop(ctx: ToolContext) -> ToolResult:
@@ -227,7 +239,7 @@ async def _stop(ctx: ToolContext) -> ToolResult:
         summary = "No playback started by this server is running; nothing was stopped."
     else:
         summary = f"Stopped {stopped} playback(s) started by this server."
-    return ToolResult({"summary": summary, "stopped": stopped})
+    return ToolResult({"summary": summary, "stopped_count": stopped, "warnings": []})
 
 
 async def _handle(args: PlayArgs, ctx: ToolContext) -> ToolResult:
@@ -256,8 +268,8 @@ def tools() -> list[ToolDef]:
                 "measurements (use audio_analyze, audio_loudness or audio_visualize, which "
                 "return numbers and images). Players started before a server restart can no "
                 "longer be stopped by this tool. Example: "
-                '{"action": "play", "path": "song.wav", "range": {"start": "0:30", '
-                '"end": "1:00"}}.'
+                '{"action": "play", "path": "song.wav", "range": {"start_sec": 30, '
+                '"end_sec": 60}}.'
             ),
             input_model=PlayArgs,
             handler=_handle,

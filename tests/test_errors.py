@@ -168,7 +168,7 @@ CASES: list[tuple[str, str, Args, tuple[str, ...]]] = [
         "float-33.0-for-bit-depth",
         "audio_edit",
         _sine_args(bit_depth=33.0),
-        ("bit_depth", "16 or 24", "32f"),
+        ("bit_depth", "16 or 24", "float32"),
     ),
     (
         "float-16.0-for-bit-depth",

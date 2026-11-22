@@ -46,7 +46,7 @@ MAX_SAMPLE_RATE = 384000
 
 Route = Literal["libsonare", "soundfile", "ffmpeg"]
 AudioFormat = Literal["wav", "flac", "ogg", "opus", "mp3", "aiff", "m4a"]
-BitDepth = Literal[16, 24, "32f"]
+BitDepth = Literal[16, 24, "float32"]
 
 WRITE_FORMATS: tuple[str, ...] = ("wav", "flac", "ogg", "opus", "mp3", "aiff", "m4a")
 PCM_FORMATS = frozenset({"wav", "flac", "aiff"})
@@ -80,16 +80,16 @@ _SF_CONTAINERS = {
     "opus": "OGG",
     "mp3": "MP3",
 }
-_PCM_SUBTYPES: dict[Any, str] = {16: "PCM_16", 24: "PCM_24", "32f": "FLOAT"}
+_PCM_SUBTYPES: dict[Any, str] = {16: "PCM_16", 24: "PCM_24", "float32": "FLOAT"}
 _LOSSY_SUBTYPES = {"ogg": "VORBIS", "opus": "OPUS", "mp3": "MPEG_LAYER_III"}
 _SUBTYPE_DEPTHS: dict[str, BitDepth] = {
     "PCM_S8": 16,
     "PCM_U8": 16,
     "PCM_16": 16,
     "PCM_24": 24,
-    "PCM_32": "32f",
-    "FLOAT": "32f",
-    "DOUBLE": "32f",
+    "PCM_32": "float32",
+    "FLOAT": "float32",
+    "DOUBLE": "float32",
 }
 
 
@@ -438,8 +438,8 @@ def _format_problem(
         return "bit_depth and quality are mutually exclusive; pass at most one"
     if bit_depth is not None and fmt not in PCM_FORMATS:
         return f"bit_depth applies to wav, flac and aiff, not {fmt}; drop it or change format"
-    if bit_depth == "32f" and fmt == "flac":
-        return "flac stores 16 or 24 bit; use bit_depth 16 or 24, or format wav for 32f"
+    if bit_depth == "float32" and fmt == "flac":
+        return "flac stores 16 or 24 bit; use bit_depth 16 or 24, or format wav for float32"
     if quality is not None and fmt not in QUALITY_FORMATS:
         return f"quality applies to ogg, opus and mp3, not {fmt}; drop it or change format"
     if fmt == "opus" and sample_rate is not None and sample_rate != OPUS_SAMPLE_RATE:
@@ -464,7 +464,7 @@ class AudioFormatArgs(StrictModel):
     bit_depth: BitDepth | None = Field(
         default=None,
         description=(
-            "PCM bit depth for wav/flac/aiff: 16, 24 or '32f' (32-bit float; not flac). "
+            "PCM bit depth for wav/flac/aiff: 16, 24 or 'float32' (32-bit float; not flac). "
             "Default: the input's depth, else 24. Excludes quality."
         ),
     )
@@ -501,7 +501,7 @@ class AudioFormatArgs(StrictModel):
     def _integral_depth(cls, value: Any) -> Any:
         # Literal matching would accept 16.0 for 16; strict input wants the integer.
         if isinstance(value, float):
-            raise ValueError("bit_depth must be the integer 16 or 24, or the string '32f'")
+            raise ValueError("bit_depth must be the integer 16 or 24, or the string 'float32'")
         return value
 
     @model_validator(mode="after")
@@ -646,7 +646,7 @@ def resolve_plan(
         depth = args.bit_depth
         if depth is None and source is not None:
             depth = source.bit_depth
-        if depth is None or (fmt == "flac" and depth == "32f"):
+        if depth is None or (fmt == "flac" and depth == "float32"):
             depth = DEFAULT_BIT_DEPTH
     elif fmt in QUALITY_FORMATS:
         quality = DEFAULT_QUALITY if args.quality is None else args.quality
@@ -716,7 +716,7 @@ def encode(tool: str, path: Path, channels: np.ndarray, plan: WritePlan) -> None
         container = _SF_CONTAINERS[plan.format]
         if plan.format in PCM_FORMATS:
             subtype = _PCM_SUBTYPES[plan.bit_depth]
-            if plan.bit_depth == "32f":
+            if plan.bit_depth == "float32":
                 frames: np.ndarray = data
             else:
                 frames = tpdf_quantize(data, int(plan.bit_depth or DEFAULT_BIT_DEPTH))

@@ -287,7 +287,7 @@ def test_tags_are_read_for_tag_formats_only(tmp_path: Path) -> None:
     [
         ({"bit_depth": 16, "quality": 0.5}, "mutually exclusive"),
         ({"format": "mp3", "bit_depth": 16}, "bit_depth applies to wav, flac and aiff"),
-        ({"format": "flac", "bit_depth": "32f"}, "flac stores 16 or 24 bit"),
+        ({"format": "flac", "bit_depth": "float32"}, "flac stores 16 or 24 bit"),
         ({"format": "wav", "quality": 0.5}, "quality applies to ogg, opus and mp3"),
         ({"format": "opus", "sample_rate": 44100}, "opus output is always 48000"),
         ({"format": "mp3", "sample_rate": 96000}, "mp3 supports sample rates"),
@@ -310,7 +310,7 @@ def test_write_args_rejections(kwargs: dict[str, Any], message: str) -> None:
 def test_write_args_accept_edges_and_describe_every_field() -> None:
     args(quality=0, format="ogg")
     args(quality=1, format="mp3")
-    args(bit_depth="32f", format="aiff", sample_rate=384000)
+    args(bit_depth="float32", format="aiff", sample_rate=384000)
     args(format="opus", sample_rate=48000)
     for model in (AudioWriteArgs, MultiAudioWriteArgs):
         props = model.model_json_schema()["properties"]
@@ -332,7 +332,7 @@ def _source(tmp_path: Path, name: str = "in.wav", **kwargs: Any) -> audio_io.Aud
     [
         ("wav", {"bit_depth": 16}, "PCM_16", SR, 1e-3),
         ("wav", {"bit_depth": 24}, "PCM_24", SR, 1e-5),
-        ("wav", {"bit_depth": "32f"}, "FLOAT", SR, 1e-7),
+        ("wav", {"bit_depth": "float32"}, "FLOAT", SR, 1e-7),
         ("flac", {"bit_depth": 16}, "PCM_16", SR, 1e-3),
         ("flac", {"bit_depth": 24}, "PCM_24", SR, 1e-5),
         ("aiff", {"bit_depth": 24}, "PCM_24", SR, 1e-5),

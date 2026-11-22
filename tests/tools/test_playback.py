@@ -14,10 +14,11 @@ import pytest
 import soundfile as sf
 
 from libsonare_mcp.core.schema import ToolDef
-from libsonare_mcp.server import build_server
 from libsonare_mcp.tools import playback
 
 pytestmark = pytest.mark.anyio
+
+MODULES = ("libsonare_mcp.tools.playback",)
 
 SAMPLE_RATE = 48000
 
@@ -74,12 +75,11 @@ def fake_player(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 @pytest.fixture
-def call_tool(call_tool):
+def call_tool(call_tool, module_server):
     """``call_tool`` against a server that lists only the playback tool."""
-    server = build_server(playback.tools())
 
     async def call(name: str, arguments: dict[str, Any] | None = None):
-        return await call_tool(name, arguments, server=server)
+        return await call_tool(name, arguments, server=module_server)
 
     return call
 
@@ -108,14 +108,14 @@ async def test_play_without_range_starts_the_player(call_tool, fx, fake_player) 
     assert proc.kwargs["stdout"] == subprocess.DEVNULL
     assert proc.kwargs["stderr"] == subprocess.DEVNULL
     assert data["range"] is None
-    assert data["duration"] == pytest.approx(3.0, abs=0.05)
+    assert data["duration_sec"] == pytest.approx(3.0, abs=0.05)
     assert data["summary"]
 
 
 async def test_play_with_range_cuts_a_temp_wav_removed_when_playback_ends(
     call_tool, fx, fake_player
 ) -> None:
-    window = {"start": 0.5, "end": 1.5}
+    window = {"start_sec": 0.5, "end_sec": 1.5}
     data, result = await call_tool(
         "audio_play", {"action": "play", "path": str(fx.sine_440), "range": window}
     )
@@ -128,7 +128,7 @@ async def test_play_with_range_cuts_a_temp_wav_removed_when_playback_ends(
     assert info.samplerate == SAMPLE_RATE
     assert info.frames == SAMPLE_RATE
     assert data["range"] == window
-    assert data["duration"] == pytest.approx(1.0)
+    assert data["duration_sec"] == pytest.approx(1.0)
     proc.finish()
     assert _eventually(lambda: not clip.exists())
 
@@ -139,13 +139,13 @@ async def test_stop_terminates_only_playbacks_this_server_started(
     await call_tool("audio_play", {"action": "play", "path": str(fx.sine_440)})
     await call_tool(
         "audio_play",
-        {"action": "play", "path": str(fx.clicks_120), "range": {"start": 0, "end": 1}},
+        {"action": "play", "path": str(fx.clicks_120), "range": {"start_sec": 0, "end_sec": 1}},
     )
     clip = Path(fake_player[1].argv[-1])
     outsider = FakeProcess(["somebody-else"])
     data, result = await call_tool("audio_play", {"action": "stop"})
     assert result.is_error is False, data
-    assert data["stopped"] == 2
+    assert data["stopped_count"] == 2
     assert all(proc.terminated for proc in fake_player)
     assert outsider.terminated is False
     assert not clip.exists()
@@ -154,7 +154,7 @@ async def test_stop_terminates_only_playbacks_this_server_started(
 async def test_stop_with_nothing_running_is_not_an_error(call_tool) -> None:
     data, result = await call_tool("audio_play", {"action": "stop"})
     assert result.is_error is False, data
-    assert data["stopped"] == 0
+    assert data["stopped_count"] == 0
 
 
 async def test_no_player_names_the_input_path(call_tool, fx, monkeypatch) -> None:
@@ -171,7 +171,7 @@ async def test_no_player_with_range_writes_the_clip_for_the_user(
     monkeypatch.setattr(playback, "_find_player", lambda: None)
     _, result = await call_tool(
         "audio_play",
-        {"action": "play", "path": str(fx.sine_440), "range": {"start": 0, "end": 1}},
+        {"action": "play", "path": str(fx.sine_440), "range": {"start_sec": 0, "end_sec": 1}},
     )
     assert result.is_error
     clips = list(output_dir.glob("*.play.wav"))
@@ -198,14 +198,48 @@ async def test_stop_rejects_play_arguments(call_tool, fx) -> None:
     assert result.is_error
 
 
-async def test_range_past_the_end_is_rejected(call_tool, fx, fake_player) -> None:
+async def test_range_end_past_the_file_is_clipped_with_a_warning(
+    call_tool, fx, fake_player
+) -> None:
     data, result = await call_tool(
         "audio_play",
-        {"action": "play", "path": str(fx.sine_440), "range": {"start": 0, "end": 999}},
+        {"action": "play", "path": str(fx.sine_440), "range": {"start_sec": 1, "end_sec": 999}},
+    )
+    assert result.is_error is False, data
+    assert data["range"] == {"start_sec": 1, "end_sec": pytest.approx(3.0, abs=0.05)}
+    assert data["duration_sec"] == pytest.approx(2.0, abs=0.05)
+    assert any("clipped" in w for w in data["warnings"])
+    (proc,) = fake_player
+    assert sf.info(proc.argv[-1]).duration == pytest.approx(2.0, abs=0.05)
+
+
+async def test_range_start_past_the_file_is_rejected(call_tool, fx, fake_player) -> None:
+    data, result = await call_tool(
+        "audio_play",
+        {"action": "play", "path": str(fx.sine_440), "range": {"start_sec": 99, "end_sec": 100}},
     )
     assert result.is_error
-    assert "past the end" in data
+    assert "start_sec" in data
     assert fake_player == []
+
+
+async def test_range_with_a_clock_string_is_rejected(call_tool, fx, fake_player) -> None:
+    _, result = await call_tool(
+        "audio_play",
+        {"action": "play", "path": str(fx.sine_440), "range": {"start_sec": "0:30", "end_sec": 40}},
+    )
+    assert result.is_error
+    assert fake_player == []
+
+
+async def test_full_detail_adds_the_player_command(call_tool, fx, fake_player) -> None:
+    data, result = await call_tool(
+        "audio_play", {"action": "play", "path": str(fx.sine_440), "detail": "full"}
+    )
+    assert result.is_error is False, data
+    assert data["command"] == ["afplay", str(fx.sine_440)]
+    concise, _ = await call_tool("audio_play", {"action": "play", "path": str(fx.sine_440)})
+    assert "command" not in concise
 
 
 @pytest.mark.parametrize("tool", playback.tools(), ids=lambda t: t.name)
