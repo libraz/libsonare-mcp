@@ -1036,7 +1036,7 @@ async def test_generate_room_ir_like_a_silent_take_is_refused(tmp_path, call_too
     _, result = await call_tool("audio_generate", {"kind": "roomIr", "like": source})
     assert result.is_error
     text = error_text(result)
-    assert "like file" in text and "no measurable dimensions" in text
+    assert "no measurable dimensions" in text and '"like"' in text
 
 
 @pytest.mark.parametrize("feature", ["stft", "mel", "mfcc", "cqt", "vqt"])

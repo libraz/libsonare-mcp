@@ -337,7 +337,7 @@ async def test_edit_library_refusal_names_the_op(call_tool, fx, tmp_path) -> Non
     ops = [{"op": "splitClip", "clip": BASS_CLIP, "split_ppq": 500.0}]
     _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
     text = error_text(result)
-    assert text.startswith("project_edit: ops[0] (splitClip): libsonare refused it")
+    assert text.startswith("project_edit: ops[0] (splitClip): libsonare refused the call")
 
 
 async def test_edit_clip_fades_loop_annotations(call_tool, fx, tmp_path) -> None:

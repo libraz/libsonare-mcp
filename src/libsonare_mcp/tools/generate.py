@@ -18,7 +18,7 @@ from ..core.audio_io import (
     DEFAULT_SAMPLE_RATE,
     AudioWriteArgs,
 )
-from ..core.errors import ToolError
+from ..core.errors import ToolError, library_message
 from ..core.response import round_to
 from ..core.schema import (
     DetailArgs,
@@ -417,8 +417,7 @@ def _room_ir(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, Any]]
             geometry = libsonare.room_geometry_from_estimate(estimate, **cast(Any, placement))
         except libsonare.SonareError as exc:
             raise ToolError(
-                f"{GENERATE}: like file {take.info.path}: {exc}. Pass a recording with an "
-                "audible reverb tail, or give length_m, width_m and height_m instead of 'like'."
+                library_message(GENERATE, exc, args.model_dump(exclude_none=True))
             ) from exc
         result = libsonare.synthesize_rir(**cast(Any, geometry), sample_rate=rate, seed=seed)
         detail: dict[str, Any] = {

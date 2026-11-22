@@ -18,7 +18,7 @@ from pydantic import Field, field_validator, model_validator
 
 from ..core import audio_io, catalog, jobs, leadsheet, paths, project, response
 from ..core.audio_io import DEFAULT_SAMPLE_RATE, AudioWriteArgs
-from ..core.errors import ToolError, not_supported
+from ..core.errors import ToolError, library_message, not_supported
 from ..core.project import (
     DEFAULT_TEMPO_BPM,
     MAX_TEMPO_BPM,
@@ -702,8 +702,7 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
             audio = project.bounce(RENDER, loaded, instruments=instruments, options=options)
         except libsonare.SonareError as exc:
             raise ToolError(
-                f"{RENDER}: libsonare refused the render: {exc}. Check the instruments and "
-                "their patch fields."
+                library_message(RENDER, exc, args.model_dump(exclude_none=True))
             ) from exc
     if args.range is not None:
         sec = project.ppq_to_seconds_fn(p)

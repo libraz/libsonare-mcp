@@ -21,7 +21,7 @@ import libsonare
 from pydantic import Field, field_validator, model_validator
 
 from ..core import audio_io, catalog, jobs, paths, project
-from ..core.errors import ToolError, not_supported
+from ..core.errors import ToolError, library_message, not_supported
 from ..core.project import (
     MAX_TEMPO_BPM,
     check_output_name,
@@ -1526,9 +1526,7 @@ def _apply(batch: _Batch, ops: Sequence[Any]) -> None:
         try:
             _OPS[op.op](where, index, op, batch)
         except libsonare.SonareError as exc:
-            raise ToolError(
-                f"{where}: libsonare refused it: {exc}. Change this op; nothing was written."
-            ) from exc
+            raise ToolError(library_message(where, exc, op.model_dump(exclude_none=True))) from exc
 
 
 async def _edit(args: EditArgs, ctx: ToolContext) -> ToolResult:
