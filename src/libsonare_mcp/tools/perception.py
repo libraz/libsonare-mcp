@@ -65,6 +65,7 @@ LOG_ROWS = 384
 LOG_FMIN_HZ = 30.0
 MEL_BINS = 128
 MEL_FMIN_HZ = 20.0
+MEL_HTK = True
 CQT_FMIN_HZ = 32.70319566257483
 CQT_BINS_PER_OCTAVE = 36
 CQT_MAX_BINS = 252
@@ -325,6 +326,20 @@ def _spectrogram(view: _View) -> tuple[bytes, dict[str, Any], str]:
     return png, meta, f"{LOG_FMIN_HZ:g} Hz-{hi / 1000:g} kHz on a log axis"
 
 
+def _mel_bands(sr: int) -> dict[str, Any]:
+    """The band layout of the mel view, shared by the spectrogram and its row frequencies."""
+    return {"n_mels": MEL_BINS, "fmin_hz": MEL_FMIN_HZ, "fmax_hz": sr / 2, "htk": MEL_HTK}
+
+
+def mel_band_centers_hz(sr: int) -> tuple[float, ...]:
+    """Center frequency of each band of the mel view at ``sr``, as the core places them."""
+    bands = _mel_bands(sr)
+    edges = libsonare.mel_frequencies(
+        bands["n_mels"] + 2, bands["fmin_hz"], bands["fmax_hz"], bands["htk"]
+    )
+    return tuple(float(f) for f in edges[1:-1])
+
+
 def _mel(view: _View) -> tuple[bytes, dict[str, Any], str]:
     hop = view.hop()
     hi = view.sr / 2
@@ -333,14 +348,19 @@ def _mel(view: _View) -> tuple[bytes, dict[str, Any], str]:
 
     def compute() -> np.ndarray:
         res = libsonare.mel_spectrogram(
-            audio_io.as_f32(view.mono), view.sr, N_FFT, hop, MEL_BINS, MEL_FMIN_HZ, hi, True
+            audio_io.as_f32(view.mono),
+            view.sr,
+            N_FFT,
+            hop,
+            **_mel_bands(view.sr),
         )
         if pcen:
             return np.asarray(libsonare.pcen(res.power, view.sr, hop), dtype=np.float32)
         return np.asarray(res.db, dtype=np.float32)
 
     values = view.cached("mel", {"hop": hop, "pcen": pcen}, compute)
-    axis = render.YAxis("mel", MEL_FMIN_HZ, hi, "frequency (Hz, mel scale)")
+    centers = mel_band_centers_hz(view.sr)
+    axis = render.YAxis("mel", MEL_FMIN_HZ, hi, "frequency (Hz, mel scale)", centers)
     scale: dict[str, Any] = (
         {"value_range": (0.0, max(float(values.max()), 1e-6)), "value_label": "PCEN"}
         if pcen
@@ -356,8 +376,15 @@ def _mel(view: _View) -> tuple[bytes, dict[str, Any], str]:
         ),
         **scale,
     )
-    meta["analysis"] = {"n_fft": N_FFT, "hop_samples": hop, "n_mels": MEL_BINS, "pcen": pcen}
-    return png, meta, f"{MEL_BINS} HTK mel bands, {MEL_FMIN_HZ:g} Hz-{hi / 1000:g} kHz"
+    meta["analysis"] = {
+        "n_fft": N_FFT,
+        "hop_samples": hop,
+        "n_mels": MEL_BINS,
+        "band_centers_hz": [round(f, 1) for f in centers],
+        "pcen": pcen,
+    }
+    formula = "HTK" if MEL_HTK else "Slaney"
+    return png, meta, f"{MEL_BINS} {formula} mel bands, {MEL_FMIN_HZ:g} Hz-{hi / 1000:g} kHz"
 
 
 def _cqt(view: _View) -> tuple[bytes, dict[str, Any], str]:

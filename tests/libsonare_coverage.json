@@ -771,6 +771,10 @@
   "param": "overrides",
   "tool": "audio_master"
  },
+ "MasteringChainConfigInput": {
+  "param": "overrides",
+  "tool": "audio_master"
+ },
  "MasteringChainResult": {
   "alias_of": "master_audio"
  },
@@ -888,6 +892,9 @@
  "MaterialPresetName": {
   "param": "material_preset",
   "tool": "audio_generate"
+ },
+ "MelNorm": {
+  "alias_of": "mel_filterbank"
  },
  "MelSpectrogramResult": {
   "alias_of": "mel_spectrogram"
@@ -3343,6 +3350,14 @@
   "param": "features",
   "tool": "audio_features",
   "value": "mfccDelta"
+ },
+ "mel_filterbank": {
+  "alias_of": "mel_spectrogram"
+ },
+ "mel_frequencies": {
+  "param": "kind",
+  "tool": "audio_visualize",
+  "value": "mel"
  },
  "mel_spectrogram": {
   "param": "kind",

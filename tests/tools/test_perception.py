@@ -102,6 +102,43 @@ async def test_every_kind_returns_png_and_meta(kind, fx, call_tool) -> None:
     assert "warnings" not in data
 
 
+MEL_PROBE_HZ = 3000.0
+
+
+async def test_mel_rows_are_labelled_with_the_bands_the_spectrogram_used(
+    tmp_path, call_tool, monkeypatch
+) -> None:
+    """A 3 kHz tone peaks in the row whose reported center frequency is 3 kHz.
+
+    Any difference between the layout the spectrogram is computed with and the one its row
+    frequencies come from (HTK flag, fmin, fmax, band count) moves the peak off that row.
+    """
+    sr = 48000
+    tone = np.asarray(libsonare.tone(MEL_PROBE_HZ, sr, 2.0, 0.0, 0.5), dtype=np.float32)
+    path = tmp_path / "tone_3k.wav"
+    sf.write(path, tone, sr)
+    drawn: dict[str, Any] = {}
+    heatmap = perception.render.heatmap
+
+    def spy(matrix, **kwargs):
+        drawn["matrix"], drawn["axis"] = np.asarray(matrix), kwargs["y_axis"]
+        return heatmap(matrix, **kwargs)
+
+    monkeypatch.setattr(perception.render, "heatmap", spy)
+    data, result = await call_tool(
+        "audio_visualize", {"path": str(path), "kind": "mel", "detail": "full"}
+    )
+    assert not result.is_error, data
+    centers = drawn["axis"].rows_hz
+    assert len(centers) == drawn["matrix"].shape[0]
+    assert data["view"]["analysis"]["band_centers_hz"] == [round(f, 1) for f in centers]
+    row = int(np.argmax(drawn["matrix"].mean(axis=1)))
+    spacing = centers[row + 1] - centers[row]
+    assert abs(centers[row] - MEL_PROBE_HZ) <= spacing, (
+        f"the tone peaks in row {row}, labelled {centers[row]:.0f} Hz"
+    )
+
+
 async def test_pcen_replaces_the_db_scale_of_the_mel_view(fx, call_tool) -> None:
     args = {"path": str(fx.progression_c), "kind": "mel", "detail": "full"}
     plain, plain_result = await call_tool("audio_visualize", args)

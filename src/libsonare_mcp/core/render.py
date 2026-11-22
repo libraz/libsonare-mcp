@@ -140,7 +140,8 @@ class YAxis:
     """Meaning of matrix rows, row 0 at the bottom edge and the last row at the top.
 
     ``hz`` rows are linear in Hz; ``hz_log`` and ``notes`` (note-name ticks) rows are
-    evenly spaced in log Hz (CQT); ``mel`` rows are evenly spaced on the HTK mel scale;
+    evenly spaced in log Hz (CQT); ``mel`` rows sit at the center frequencies in
+    ``rows_hz``, one per row, as the analysis that built the matrix reports them;
     ``linear`` is any other linear unit (BPM, seconds). ``lo`` and ``hi`` are the values
     at the bottom and top edges. ``pitch_class`` ignores them and labels each row C..B.
     """
@@ -149,6 +150,7 @@ class YAxis:
     lo: float = 0.0
     hi: float = 1.0
     label: str = ""
+    rows_hz: tuple[float, ...] = ()
 
 
 # --- validation and layout helpers -------------------------------------------------
@@ -222,10 +224,6 @@ def _hz_label(f: float) -> str:
     return f"{f / 1000:g}k" if f >= 1000 else f"{f:g}"
 
 
-def _mel(f: NDArray[np.float64] | float) -> Any:
-    return 2595.0 * np.log10(1.0 + np.asarray(f) / 700.0)
-
-
 def _axis_check(axis: YAxis) -> None:
     if axis.kind == "pitch_class":
         return
@@ -236,14 +234,21 @@ def _axis_check(axis: YAxis) -> None:
             f"y axis lower bound {axis.lo} must be positive for kind '{axis.kind}'. "
             "Pass the lowest frequency in Hz (> 0)"
         )
+    if axis.kind == "mel":
+        hz = np.asarray(axis.rows_hz, dtype=np.float64)
+        if hz.size == 0 or not (np.all(np.isfinite(hz)) and np.all(np.diff(hz) > 0)):
+            raise ToolError(
+                "y axis kind 'mel' needs rows_hz rising and finite. "
+                "Pass the band center frequencies the analysis reports"
+            )
 
 
 def _axis_frac(axis: YAxis, v: float) -> float:
     if axis.kind in ("hz_log", "notes"):
         return math.log(v / axis.lo) / math.log(axis.hi / axis.lo)
     if axis.kind == "mel":
-        lo, hi = float(_mel(axis.lo)), float(_mel(axis.hi))
-        return (float(_mel(v)) - lo) / (hi - lo)
+        rows = len(axis.rows_hz)
+        return (float(np.interp(v, axis.rows_hz, np.arange(rows))) + 0.5) / rows
     return (v - axis.lo) / (axis.hi - axis.lo)
 
 
@@ -252,8 +257,11 @@ def _y_ticks(axis: YAxis, rows: int, px: int) -> list[tuple[float, str]]:
     if axis.kind == "pitch_class":
         names = PITCH_CLASS_NAMES if rows == 12 else tuple(str(i) for i in range(rows))
         return [((i + 0.5) / rows, names[i]) for i in range(rows)]
-    if axis.kind in ("hz_log", "mel"):
+    if axis.kind == "hz_log":
         cand = [f for f in _ROUND_HZ if axis.lo <= f <= axis.hi]
+        return [(_axis_frac(axis, f), _hz_label(f)) for f in cand]
+    if axis.kind == "mel":
+        cand = [f for f in _ROUND_HZ if axis.rows_hz[0] <= f <= axis.rows_hz[-1]]
         return [(_axis_frac(axis, f), _hz_label(f)) for f in cand]
     if axis.kind == "notes":
         lo_m = math.ceil(69 + 12 * math.log2(axis.lo / 440.0) - 1e-9)
@@ -472,6 +480,11 @@ def heatmap(
     if not x1 > x0:
         raise ToolError(f"x range ({x0}, {x1}) is empty. Pass start < end")
     _axis_check(y_axis)
+    if y_axis.kind == "mel" and len(y_axis.rows_hz) != m.shape[0]:
+        raise ToolError(
+            f"y axis has {len(y_axis.rows_hz)} rows_hz for a matrix of {m.shape[0]} rows. "
+            "Pass one center frequency per row"
+        )
     finite = np.isfinite(m)
     if not finite.any():
         raise ToolError("matrix has no finite values. Pass analyzed data for a non-silent range")

@@ -19,6 +19,11 @@ MAX_BYTES = 400 * 1024
 YA = render.YAxis
 
 
+def _mel_axis(rows: int) -> render.YAxis:
+    """A mel axis whose rows sit at rising center frequencies between 30 Hz and 8 kHz."""
+    return YA("mel", 30, 8000, "Hz", tuple(float(f) for f in np.geomspace(35, 7800, rows)))
+
+
 def _noisy(rows: int, cols: int) -> np.ndarray:
     return RNG.normal(-40.0, 25.0, (rows, cols))
 
@@ -43,7 +48,7 @@ def _cases(width: int, height: int) -> dict[str, tuple[bytes, dict]]:
             _noisy(1025, 3000), x_range=(0, 30), y_axis=hz, title="s", **size
         ),
         "mel": render.heatmap(
-            _noisy(128, 1800), x_range=(0, 30), y_axis=YA("mel", 30, 8000, "Hz"), title="m", **size
+            _noisy(128, 1800), x_range=(0, 30), y_axis=_mel_axis(128), title="m", **size
         ),
         "cqt": render.heatmap(
             _noisy(84, 1800),
@@ -261,5 +266,9 @@ def test_empty_and_bad_inputs_are_rejected() -> None:
         render.heatmap(np.zeros((2, 2)), x_range=(1, 1), y_axis=axis, title="t")
     with pytest.raises(ToolError, match=r"must be positive for kind 'mel'\. "):
         render.heatmap(np.zeros((2, 2)), x_range=(0, 1), y_axis=YA("mel", 0, 8000), title="t")
+    with pytest.raises(ToolError, match=r"needs rows_hz rising and finite\. "):
+        render.heatmap(np.zeros((2, 2)), x_range=(0, 1), y_axis=YA("mel", 30, 8000), title="t")
+    with pytest.raises(ToolError, match=r"has 3 rows_hz for a matrix of 2 rows\. "):
+        render.heatmap(np.zeros((2, 2)), x_range=(0, 1), y_axis=_mel_axis(3), title="t")
     with pytest.raises(ToolError, match=r"sample_rate 0 is invalid\. "):
         render.waveform(np.zeros(10), 0, 0.0, title="w")
