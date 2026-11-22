@@ -493,12 +493,21 @@ async def test_transcribe_dry_run_writes_nothing(call_tool, melody, output_dir) 
     assert not output_dir.exists() or not list(output_dir.iterdir())
 
 
+async def test_transcribe_accepts_a_midi_suffix(call_tool, melody, tmp_path) -> None:
+    out = str(tmp_path / "melody.midi")
+    args = {"path": melody, "tempo_bpm": 100.0, "output": out, "dry_run": True}
+    data, result = await call_tool("audio_transcribe", args)
+    ok(result)
+    assert data["files"][0]["path"] == out
+
+
 @pytest.mark.parametrize(
     ("extra", "needle"),
     [
         ({"context": "SMF"}, "is not a project file"),
         ({"context": "PROJECT", "tempo_bpm": 90.0}, "context and tempo_bpm exclude each other"),
-        ({"output": "x.json"}, "output must end in .mid"),
+        ({"output": "x.json"}, "must end in .mid"),
+        ({"output": "x.txt"}, "change the extension"),
     ],
 )
 async def test_transcribe_rejects(call_tool, melody, fx, extra, needle) -> None:

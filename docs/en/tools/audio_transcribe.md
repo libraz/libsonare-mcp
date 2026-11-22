@@ -13,15 +13,15 @@ Converts pitched audio (a melody, a bass line, a piano part) into notes and writ
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `output` | string | optional | The .mid file to write. Default: '&lt;input stem>.transcribe.mid'. |
+| `overwrite` | boolean | `false` | Replace an existing file at 'output' (default false). |
+| `dry_run` | boolean | `false` | Report what would be written, with the planned path, only. |
 | `path` | string | required | Input audio file path. |
 | `polyphonic` | boolean | `false` | Track several simultaneous notes (slower; for chords and piano). The default follows a single melodic line. |
 | `context` | string | optional | A project file (.sonare.json) whose tempo map and time signatures the .mid is written with, so it lines up with the project. Excludes tempo_bpm. |
 | `tempo_bpm` | number (> 0, ≤ 1000.0) | optional | A constant tempo for the .mid (quarter notes per minute). Default: the context's tempo map, else one derived from the audio. |
 | `quantize_ppq` | number (> 0, ≤ 4.0) | optional | Snap notes to this grid in quarter notes (0.25 = sixteenths). Default: off. |
 | `range` | [TimeRange](#timerange) | optional | Only transcribe this window ({start_sec, end_sec}, in seconds); notes keep the file's own times. Omit for the whole file. |
-| `output` | string | optional | The .mid file to write. Default: '&lt;input stem>.transcribe.mid'. |
-| `overwrite` | boolean | `false` | Replace an existing 'output' file. |
-| `dry_run` | boolean | `false` | Report the output path; write nothing. |
 
 ### TimeRange
 

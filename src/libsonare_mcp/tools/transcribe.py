@@ -7,23 +7,22 @@ threads and report progress per stage.
 
 from __future__ import annotations
 
-import functools
-from pathlib import Path
 from typing import Any
 
 import libsonare
 import numpy as np
 from pydantic import Field, model_validator
 
-from ..core import audio_io, jobs, leadsheet, paths, project
+from ..core import audio_io, jobs, leadsheet, project
 from ..core.audio_io import (
     AudioBuffer,
 )
 from ..core.errors import ToolError
+from ..core.piece import OutputArgs, check_mid_name, midi_file, write_bytes, write_target
 from ..core.pitch import note_name
+from ..core.project import MAX_TEMPO_BPM
 from ..core.response import num
 from ..core.schema import (
-    DetailArgs,
     Fixtures,
     ToolContext,
     ToolDef,
@@ -33,17 +32,14 @@ from ..core.timefmt import TimeRange
 
 TRANSCRIBE = "audio_transcribe"
 
-MAX_TEMPO_BPM = 1000.0
 MAX_QUANTIZE_PPQ = 4.0
 TRANSCRIPTION_TRACK = "transcription"
-
-NAMING_ALLOW: dict[str, str] = {}
 
 
 # --- audio_transcribe -----------------------------------------------------------------------
 
 
-class TranscribeArgs(DetailArgs):
+class TranscribeArgs(OutputArgs):
     """Arguments of audio_transcribe."""
 
     path: str = Field(description="Input audio file path.")
@@ -87,15 +83,12 @@ class TranscribeArgs(DetailArgs):
         default=None,
         description="The .mid file to write. Default: '<input stem>.transcribe.mid'.",
     )
-    overwrite: bool = Field(default=False, description="Replace an existing 'output' file.")
-    dry_run: bool = Field(default=False, description="Report the output path; write nothing.")
 
     @model_validator(mode="after")
     def _check(self) -> TranscribeArgs:
         if self.context is not None and self.tempo_bpm is not None:
             raise ValueError("context and tempo_bpm exclude each other; pass one")
-        if self.output is not None and not self.output.lower().endswith(".mid"):
-            raise ValueError("output must end in .mid")
+        check_mid_name(self.output)
         return self
 
 
@@ -112,16 +105,12 @@ def _tempo_map(args: TranscribeArgs) -> tuple[list[dict[str, Any]], list[dict[st
         return (
             [dict(s) for s in sheet.tempo_segments],
             [dict(s) for s in sheet.time_signatures],
-            ("context"),
+            "context",
         )
     if args.tempo_bpm is not None:
         return [{"start_ppq": 0.0, "tempo_bpm": args.tempo_bpm}], [], "given"
     sheet = leadsheet.derive_leadsheet(TRANSCRIBE, args.path, ("tempo",))
     return [dict(s) for s in sheet.tempo_segments], [], "derived"
-
-
-def _write_smf(data: bytes, tmp: Path) -> None:
-    tmp.write_bytes(data)
 
 
 def _transcribe_blocking(
@@ -180,16 +169,8 @@ async def _transcribe(args: TranscribeArgs, ctx: ToolContext) -> ToolResult:
     audio_io.require_channels(TRANSCRIBE, buffer)
     audio_io.check_heavy(TRANSCRIBE, buffer)
     audio_io.mono_warning(TRANSCRIBE, buffer, warnings)
-    target = paths.resolve_output(
-        TRANSCRIBE,
-        args.output,
-        stem=stem,
-        tag=audio_io.output_tag(TRANSCRIBE),
-        ext="mid",
-        overwrite=args.overwrite,
-        reserve=not args.dry_run,
-    )
-    entry = {"path": str(target.path), "kind": "midi", "format": "mid"}
+    target = write_target(TRANSCRIBE, args, stem, audio_io.output_tag(TRANSCRIBE))
+    entry = midi_file(target.path)
     if args.dry_run:
         return ToolResult(
             {
@@ -205,7 +186,7 @@ async def _transcribe(args: TranscribeArgs, ctx: ToolContext) -> ToolResult:
             _transcribe_blocking, args, buffer, ctx, ctx=ctx
         )
         await ctx.progress(0.9, "write")
-        paths.atomic_write(TRANSCRIBE, target, functools.partial(_write_smf, data))
+        write_bytes(TRANSCRIBE, target, data)
     except BaseException:
         target.release()
         raise
