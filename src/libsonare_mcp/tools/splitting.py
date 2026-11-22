@@ -15,7 +15,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, model_validator
 
-from ..core import audio_io, cache, jobs
+from ..core import audio_io, cache, jobs, leadsheet
 from ..core.audio_io import (
     LOW_CONFIDENCE,
     TIME_EPS,
@@ -134,7 +134,7 @@ def _analysis(buffer: AudioBuffer, ctx: ToolContext) -> Any:
     def compute() -> Any:
         report = jobs.thread_progress(ctx)
         report(0.1, "analyzing")
-        return libsonare.analyze(cast(Any, buffer.mono()), buffer.sample_rate)
+        return leadsheet.full_analysis(buffer.mono(), buffer.sample_rate)
 
     return cache.analysis_cache().get_or_compute(
         buffer.key, "split.analyze", {}, buffer.window, compute

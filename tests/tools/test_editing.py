@@ -1139,3 +1139,23 @@ async def test_detail_levels_add_the_input_and_signal_facts(fx, call_tool) -> No
     data, result = await call_tool("audio_generate", {"kind": "tone", "duration_sec": 0.1})
     ok(result)
     assert data["signal"] == {"kind": "tone"}
+
+
+async def test_split_reads_beats_from_the_shared_full_analysis(
+    fx, tmp_path, call_tool, monkeypatch
+) -> None:
+    from libsonare_mcp.core import leadsheet
+
+    calls: list[int] = []
+    real = leadsheet.full_analysis
+
+    def counted(mono: Any, sample_rate: int, **options: Any) -> Any:
+        calls.append(sample_rate)
+        return real(mono, sample_rate, **options)
+
+    monkeypatch.setattr(leadsheet, "full_analysis", counted)
+    source = tmp_path / "song.wav"
+    source.write_bytes(fx.song_am.read_bytes())
+    _, result = await call_tool("audio_split", {"path": str(source), "by": "beats"})
+    ok(result)
+    assert len(calls) == 1
