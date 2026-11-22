@@ -15,7 +15,7 @@ Reports what an audio file is and how loud it is: container and codec, duration,
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `path` | string | optional | Audio file to inspect; give either 'path' or 'paths'. |
 | `paths` | array of string (1 to 50 items) | optional | Several files or glob patterns (for example '~/Music/\*.wav'), at most 50 files after expansion. A file that cannot be read is reported in its own entry. |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
+| `range` | [TimeRange](#timerange) | optional | Analyze only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
 
 ### TimeRange
 

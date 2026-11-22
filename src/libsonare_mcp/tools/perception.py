@@ -190,7 +190,7 @@ class VisualizeArgs(DetailArgs):
     pcen: bool = Field(
         default=False,
         description=(
-            "With kind mel: draw per-channel energy normalisation (PCEN), which flattens "
+            "With kind mel: draw per-channel energy normalization (PCEN), which flattens "
             "loudness and noise differences, instead of dB."
         ),
     )
@@ -260,7 +260,7 @@ class _View:
         if hop > 2 * N_FFT:
             self.warnings.append(
                 f"The audio is long, so spectral frames of {N_FFT} samples are taken every "
-                f"{hop / self.sr * 1000:.0f} ms and about {N_FFT / hop:.0%} of it is analysed. "
+                f"{hop / self.sr * 1000:.0f} ms and about {N_FFT / hop:.0%} of it is analyzed. "
                 "Pass a shorter 'range' to see all of it."
             )
         return hop
@@ -1031,12 +1031,12 @@ def tools() -> list[ToolDef]:
             title="Draw MIDI as a piano roll",
             description=(
                 "Draws a MIDI file, a project file's MIDI tracks or inline tracks as a "
-                "piano-roll PNG: notes as rectangles (pitch up, quarter notes right) coloured "
+                "piano-roll PNG: notes as rectangles (pitch up, quarter notes right) colored "
                 "per track and shaded by velocity, bar lines from the time signatures and an "
                 "optional chord strip. The reply carries the PPQ and pitch ranges drawn, and "
                 "'save' keeps the PNG as a file. Use it to look at an arrangement, a "
                 "generated part or an edit. Do not use it to list exact notes (midi_read), to "
-                "analyse harmony (theory_analyze) or to draw audio (audio_visualize). "
+                "analyze harmony (theory_analyze) or to draw audio (audio_visualize). "
                 'Example: {"source": "song.mid", "range": {"start_ppq": 0, "end_ppq": 32}, '
                 '"track": "bass"}.'
             ),

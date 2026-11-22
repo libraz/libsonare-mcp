@@ -233,7 +233,7 @@ async def _separate(args: SeparateArgs, ctx: ToolContext) -> ToolResult:
         for (label, data), f in zip(parts, files, strict=True)
     ]
     warnings.append(
-        "these are signal-processing components (HPSS / NMF / nearest-neighbour filter), not "
+        "these are signal-processing components (HPSS / NMF / nearest-neighbor filter), not "
         "vocal, drum or bass stems"
     )
     if args.method == "nnFilter":
@@ -277,8 +277,8 @@ def tools() -> list[ToolDef]:
                 "residual; method 'nmf' factorizes the spectrogram into 2-16 components that "
                 "add back up to the input (linked across channels for stereo, seeded by "
                 "'nmf_init'); method 'nnFilter' splits a repeating background from a "
-                "non-repeating foreground by nearest-neighbour filtering of the spectrogram. "
-                "Separation is signal-based (HPSS, NMF, nearest-neighbour masks), NOT a "
+                "non-repeating foreground by nearest-neighbor filtering of the spectrogram. "
+                "Separation is signal-based (HPSS, NMF, nearest-neighbor masks), NOT a "
                 "learned stem-separation model: the components are not named instruments, and "
                 "a vocal cannot be cleanly isolated from a mix. Use it to pull drums "
                 "away from sustained pads, to listen to what an NMF component holds, or as "

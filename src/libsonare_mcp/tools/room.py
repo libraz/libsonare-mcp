@@ -32,7 +32,7 @@ OCTAVE_BAND_FIRST_HZ = 125.0
 
 NAMING_ALLOW: dict[str, str] = {
     "confidence": "estimator score in [0, 1]",
-    "volume_m3": "room volume in cubic metres; the unit list has no volume unit",
+    "volume_m3": "room volume in cubic meters; the unit list has no volume unit",
 }
 
 
@@ -166,7 +166,7 @@ async def _acoustics(args: AcousticsArgs, ctx: ToolContext) -> ToolResult:
     if buffer.n_channels > 1:
         warnings.append("The channels were averaged to mono.")
     compute = _ir_result if args.mode == "ir" else _estimate_result
-    await ctx.progress(0.1, "analysing")
+    await ctx.progress(0.1, "analyzing")
 
     def work() -> dict[str, Any]:
         return audio_io.cached(

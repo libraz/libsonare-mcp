@@ -16,7 +16,7 @@ Measures room acoustics: from an impulse response it reports reverberation time 
 | `path` | string | required | Audio file: an impulse response (mode ir) or a recording. |
 | `mode` | one of `"ir"`, `"estimate"` | `"ir"` | 'ir': the file is a measured or synthesized room impulse response; returns RT60, EDT, C50, C80, D50 overall and per octave band. 'estimate': the file is any recording (speech, music) or an impulse response; estimates the equivalent room (volume, dimensions, absorption, direct-to-reverberant ratio) blindly, which is slow on long files. |
 | `n_octave_bands` | integer (≥ 1, ≤ 8) | `6` | Octave bands to report, starting at 125 Hz and doubling: 6 covers 125 Hz to 4 kHz, 8 reaches 16 kHz. Range 1 to 8. |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); an end_sec past the file length is clipped. Omit for the whole file. |
+| `range` | [TimeRange](#timerange) | optional | Analyze only this window ({start_sec, end_sec}, in seconds); an end_sec past the file length is clipped. Omit for the whole file. |
 
 ### TimeRange
 

@@ -6,7 +6,7 @@
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Tracks the fundamental frequency of a monophonic voice or instrument with pYIN or YIN, segments it into notes, estimates the tuning offset, and reports each note's deviation in cents from equal temperament, from a key's scale or from the notes of a MIDI file; note_pitch_detail splits each note into centre, drift and vibrato. Use it for intonation checks, singing accuracy, tuning (A=440?) and extracting a melody line. Do not use it for chords or polyphonic music (audio_analyze, audio_transcribe) or to correct pitch (audio_vocal). pYIN is limited to 15 minutes of audio; pass 'range' for longer files. Example: {"path": "vocal.wav", "reference": {"key": "A minor"}, "resolution": "medium"}.
+Tracks the fundamental frequency of a monophonic voice or instrument with pYIN or YIN, segments it into notes, estimates the tuning offset, and reports each note's deviation in cents from equal temperament, from a key's scale or from the notes of a MIDI file; note_pitch_detail splits each note into center, drift and vibrato. Use it for intonation checks, singing accuracy, tuning (A=440?) and extracting a melody line. Do not use it for chords or polyphonic music (audio_analyze, audio_transcribe) or to correct pitch (audio_vocal). pYIN is limited to 15 minutes of audio; pass 'range' for longer files. Example: {"path": "vocal.wav", "reference": {"key": "A minor"}, "resolution": "medium"}.
 
 ## Parameters
 
@@ -18,11 +18,11 @@ Tracks the fundamental frequency of a monophonic voice or instrument with pYIN o
 | `f0_min_hz` | number (≥ 20.0, ≤ 4000.0) | `65.0` | Lowest pitch to track, in Hz. |
 | `f0_max_hz` | number (≥ 40.0, ≤ 10000.0) | `2093.0` | Highest pitch to track, in Hz. |
 | `reference` | [PitchReference](#pitchreference) | optional | Report each note's deviation in cents against a key's scale ({key}) or against the notes of a MIDI file ({midi, track}). Omit to compare with equal temperament only. |
-| `note_pitch_detail` | boolean | `false` | Split each note's pitch into its centre, slow drift and vibrato: adds center_hz, drift_range_cents and vibrato_extent_cents to every note. |
+| `note_pitch_detail` | boolean | `false` | Split each note's pitch into its center, slow drift and vibrato: adds center_hz, drift_range_cents and vibrato_extent_cents to every note. |
 | `resolution` | one of `"none"`, `"coarse"`, `"medium"`, `"fine"` | `"none"` | Time-series density: none returns summary statistics only; coarse 0.5, medium 1 and fine 4 points per second return a list of points with time_sec and the measured value. Series are in Hz. |
 | `offset` | integer (≥ 0, ≤ 2147483647) | `0` | First note to return; past the end returns an empty list and its total. |
 | `limit` | integer (≥ 1, ≤ 1000) | `200` | Maximum notes to return, 1-1000. |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
+| `range` | [TimeRange](#timerange) | optional | Analyze only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
 
 ### PitchReference
 

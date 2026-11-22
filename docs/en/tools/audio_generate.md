@@ -43,9 +43,9 @@ Synthesizes audio from scratch: a sine tone, a frequency sweep (chirp), white or
 | `bins_per_octave` | integer (≥ 1, ≤ 96) | optional | fromFeatures cqt / vqt: bins per octave of the features (default 12). |
 | `gamma` | number (≥ 0) | optional | fromFeatures vqt: bandwidth offset of the transform (default: the library's). |
 | `n_iter` | integer (≥ 1, ≤ 500) | optional | fromFeatures: phase-reconstruction iterations; more is smoother and slower (default 32). |
-| `length_m` | number (≥ 1, ≤ 100) | optional | roomIr: room length in metres (default 7). |
-| `width_m` | number (≥ 1, ≤ 100) | optional | roomIr: room width in metres (default 5). |
-| `height_m` | number (≥ 1, ≤ 100) | optional | roomIr: room height in metres (default 3). |
+| `length_m` | number (≥ 1, ≤ 100) | optional | roomIr: room length in meters (default 7). |
+| `width_m` | number (≥ 1, ≤ 100) | optional | roomIr: room width in meters (default 5). |
+| `height_m` | number (≥ 1, ≤ 100) | optional | roomIr: room height in meters (default 3). |
 | `absorption` | number (> 0, < 1) | optional | roomIr: average wall absorption coefficient (default 0.2); lower is more reverberant. |
-| `source` | array of number (3 to 3 items) | optional | roomIr: [x, y, z] of the sound source in metres, inside the room (default: the same relative spot as in the default room). |
-| `listener` | array of number (3 to 3 items) | optional | roomIr: [x, y, z] of the listener in metres, inside the room (default: the same relative spot as in the default room). |
+| `source` | array of number (3 to 3 items) | optional | roomIr: [x, y, z] of the sound source in meters, inside the room (default: the same relative spot as in the default room). |
+| `listener` | array of number (3 to 3 items) | optional | roomIr: [x, y, z] of the listener in meters, inside the room (default: the same relative spot as in the default room). |

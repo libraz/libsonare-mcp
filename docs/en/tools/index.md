@@ -36,7 +36,7 @@ The 34 tools in the order the server lists them. Each page is generated from the
 | 28 | [`project_read`](project_read.md) | Read a project | no |
 | 29 | [`project_edit`](project_edit.md) | Edit a project | yes |
 | 30 | [`project_render`](project_render.md) | Render a project or MIDI file to audio | yes |
-| 31 | [`theory_analyze`](theory_analyze.md) | Analyse the harmony of music | no |
+| 31 | [`theory_analyze`](theory_analyze.md) | Analyze the harmony of music | no |
 | 32 | [`theory_lookup`](theory_lookup.md) | Call a libcantus theory function | no |
 | 33 | [`theory_check`](theory_check.md) | Check part writing, counterpoint and playability | no |
 | 34 | [`midi_compose`](midi_compose.md) | Generate chords, bass, drums or melody | yes |

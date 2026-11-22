@@ -955,11 +955,11 @@ def write_audio_outputs(
 
 
 RANGE_HELP = (
-    "Analyse only this window ({start_sec, end_sec}, in seconds); times in the result stay on "
+    "Analyze only this window ({start_sec, end_sec}, in seconds); times in the result stay on "
     "the file's own timeline. Omit for the whole file."
 )
 RANGE_HELP_CLIPPED = (
-    "Analyse only this window ({start_sec, end_sec}, in seconds); an end_sec past the file "
+    "Analyze only this window ({start_sec, end_sec}, in seconds); an end_sec past the file "
     "length is clipped. Omit for the whole file."
 )
 

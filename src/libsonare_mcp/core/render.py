@@ -474,7 +474,7 @@ def heatmap(
     _axis_check(y_axis)
     finite = np.isfinite(m)
     if not finite.any():
-        raise ToolError("matrix has no finite values. Pass analysed data for a non-silent range")
+        raise ToolError("matrix has no finite values. Pass analyzed data for a non-silent range")
     if value_range is None:
         vmax = float(m[finite].max())
         vmin = max(float(m[finite].min()), vmax - 80.0)

@@ -15,7 +15,7 @@ Creates a project file (.sonare.json): the workspace that carries one song betwe
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `inputs` | array of [CreateInput](#createinput) (1 to 16 items) | required | 1-16 audio or .mid files. |
 | `layout` | one of `"overlay"`, `"sequence"` | `"overlay"` | 'overlay' starts every input at the project start; 'sequence' plays them one after another, each on its own track. |
-| `crossfade_sec` | number (> 0) | optional | layout 'sequence' only: overlap of neighbouring inputs in seconds, shorter than the shorter of the two. |
+| `crossfade_sec` | number (> 0) | optional | layout 'sequence' only: overlap of neighboring inputs in seconds, shorter than the shorter of the two. |
 | `analyze` | array of one of `"tempo"`, `"meter"`, `"key"`, `"chords"`, `"sections"` | optional | What to derive from an audio input: tempo, meter, key, chords, sections. |
 | `analyze_input` | integer (≥ 0) | optional | 0-based index of the audio input to analyze. Default: the first audio input. |
 | `tempo_candidate` | integer (≥ 0, ≤ 2) | optional | With 'tempo' in analyze: 0 primary, 1 half, 2 double tempo (default 0). |

@@ -15,7 +15,7 @@ Finds problems in a recording: clipping (including flat-topped plateaus below fu
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `path` | string | required | Audio file to inspect (any channel count). |
 | `checks` | array of one of `"monoCompat"`, `"masteringProfile"` (≥ 1 items) | optional | Extra checks beyond the defect scan: monoCompat (stereo files: how the mix survives a fold to mono, overall and per band) and masteringProfile (loudness, spectral balance and dynamics as the mastering assistant reads them). Omit for the defect scan alone. |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); an end_sec past the file length is clipped. Omit for the whole file. |
+| `range` | [TimeRange](#timerange) | optional | Analyze only this window ({start_sec, end_sec}, in seconds); an end_sec past the file length is clipped. Omit for the whole file. |
 
 ### TimeRange
 

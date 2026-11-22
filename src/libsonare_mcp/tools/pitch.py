@@ -91,7 +91,7 @@ class PitchArgs(DetailArgs):
     note_pitch_detail: bool = Field(
         default=False,
         description=(
-            "Split each note's pitch into its centre, slow drift and vibrato: adds "
+            "Split each note's pitch into its center, slow drift and vibrato: adds "
             "center_hz, drift_range_cents and vibrato_extent_cents to every note."
         ),
     )
@@ -403,7 +403,7 @@ def tools() -> list[ToolDef]:
                 "Tracks the fundamental frequency of a monophonic voice or instrument with pYIN "
                 "or YIN, segments it into notes, estimates the tuning offset, and reports each "
                 "note's deviation in cents from equal temperament, from a key's scale or from "
-                "the notes of a MIDI file; note_pitch_detail splits each note into centre, "
+                "the notes of a MIDI file; note_pitch_detail splits each note into center, "
                 "drift and vibrato. Use it for intonation checks, singing accuracy, "
                 "tuning (A=440?) and extracting a melody line. Do not use it for chords or "
                 "polyphonic music (audio_analyze, audio_transcribe) or to correct pitch "

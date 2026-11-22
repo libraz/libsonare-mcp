@@ -19,7 +19,7 @@ Computes music-information-retrieval features at the file's own sample rate: spe
 | `aggregate` | one of `"stats"`, `"series"`, `"export"` | `"stats"` | stats: mean/std/p10/p50/p90 per feature (and per row for mfcc, chroma, ...); series: values over time at 'resolution'; export: write the full matrices to files. |
 | `resolution` | one of `"coarse"`, `"medium"`, `"fine"` | `"medium"` | Series density for aggregate series: coarse 0.5, medium 1, fine 4 points/s. |
 | `export_format` | one of `"npy"`, `"csv"` | `"npy"` | File type for aggregate export: npy (float32 array, rows x frames) or csv. |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
+| `range` | [TimeRange](#timerange) | optional | Analyze only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
 
 ### TimeRange
 

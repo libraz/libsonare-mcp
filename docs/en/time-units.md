@@ -22,7 +22,7 @@ A `range` is the half-open window `[start_sec, end_sec)`: `end_sec` must be afte
 
 What `range` does depends on the tool:
 
-- **Read-only tools** analyse only the window, and the times in the result stay on the file's own timeline. A chord found at 42 s in `range: {"start_sec": 30, "end_sec": 60}` is reported at 42, not 12.
+- **Read-only tools** analyze only the window, and the times in the result stay on the file's own timeline. A chord found at 42 s in `range: {"start_sec": 30, "end_sec": 60}` is reported at 42, not 12.
 - **Writing tools** that take `range` (`audio_process`, `audio_master`, `audio_repair`, `audio_vocal`, `audio_separate`, `audio_transcribe`) cut the window out first and write only the window.
 - **`audio_edit`** has no `range`. Its ops carry their own `_sec` arguments, and each op's times refer to the audio as it is when that op runs, after the ops before it.
 - **`audio_play`** plays only the window.

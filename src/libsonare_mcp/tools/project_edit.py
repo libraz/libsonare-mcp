@@ -441,7 +441,7 @@ class SurroundPan(StrictModel):
     """Surround position of a strip."""
 
     azimuth: float = Field(
-        default=0.0, ge=-180, le=180, description="Direction in degrees, 0 = front centre."
+        default=0.0, ge=-180, le=180, description="Direction in degrees, 0 = front center."
     )
     divergence: float = Field(default=0.0, ge=0, le=1, description="Spread to other speakers.")
     lfe: float = Field(default=0.0, ge=0, le=1, description="Level sent to the LFE channel.")
@@ -468,7 +468,7 @@ class SetStripOp(StrictModel):
     )
     pan_law: PanLaw | None = Field(
         default=None,
-        description="Centre attenuation: 'const3Db', 'const4p5Db' (4.5 dB), 'const6Db' or "
+        description="Center attenuation: 'const3Db', 'const4p5Db' (4.5 dB), 'const6Db' or "
         "'linear0Db'.",
     )
     dual_pan: DualPan | None = Field(default=None, description="Positions for panMode 'dualPan'.")

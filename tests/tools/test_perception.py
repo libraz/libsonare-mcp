@@ -256,7 +256,7 @@ async def test_long_audio_is_sampled_with_a_warning(fx, call_tool) -> None:
     assert not result.is_error, data
     _check_png(result)
     assert data["view"]["analysis"]["n_frames"] <= perception.SIMILARITY_FRAMES + 1
-    assert any("analysed" in w for w in data["warnings"])
+    assert any("analyzed" in w for w in data["warnings"])
 
 
 async def test_onsets_marks_the_detected_clicks(fx, call_tool) -> None:

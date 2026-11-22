@@ -18,7 +18,7 @@ Compares 2 to 8 audio files: loudness (LUFS, true peak), band balance, tempo and
 | `write_ab` | boolean | `false` | With mode reference: also write a loudness-matched blend of the two files, for listening to them against each other (path in 'files'). |
 | `ab_mix_ratio` | number (≥ 0.0, ≤ 1.0) | `0.5` | With write_ab: share of the reference in the blend; 0 is the first file alone and 1 the reference alone. |
 | `max_offset_sec` | number (> 0.0, ≤ 60.0) | `5.0` | Largest time offset between the files that the offset search looks for, in seconds (0 to 60). A larger offset than this is reported as 0. |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); an end_sec past the file length is clipped. Omit for the whole file. The same window is cut from every file. |
+| `range` | [TimeRange](#timerange) | optional | Analyze only this window ({start_sec, end_sec}, in seconds); an end_sec past the file length is clipped. Omit for the whole file. The same window is cut from every file. |
 
 ### TimeRange
 

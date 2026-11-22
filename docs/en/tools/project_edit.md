@@ -252,7 +252,7 @@ Add a mixer-scene strip or change one; omitted fields keep their value.
 | `vca_offset_db` | number (≥ -120.0, ≤ 24.0) | optional | Offset on top of the VCA group in dB, -120 to +24. |
 | `pan` | number (≥ -1, ≤ 1) | optional | Pan, -1 (left) to 1. |
 | `pan_mode` | one of `"balance"`, `"stereoPan"`, `"dualPan"` | optional | 'balance', 'stereoPan' or 'dualPan'. |
-| `pan_law` | one of `"const3Db"`, `"const4p5Db"`, `"const6Db"`, `"linear0Db"` | optional | Centre attenuation: 'const3Db', 'const4p5Db' (4.5 dB), 'const6Db' or 'linear0Db'. |
+| `pan_law` | one of `"const3Db"`, `"const4p5Db"`, `"const6Db"`, `"linear0Db"` | optional | Center attenuation: 'const3Db', 'const4p5Db' (4.5 dB), 'const6Db' or 'linear0Db'. |
 | `dual_pan` | [DualPan](#dualpan) | optional | Positions for panMode 'dualPan'. |
 | `width` | number (≥ 0, ≤ 2) | optional | Stereo width, 0 (mono) to 2; 1 keeps it. |
 | `surround_pan` | [SurroundPan](#surroundpan) | optional | Surround position. |
@@ -544,7 +544,7 @@ Surround position of a strip.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `azimuth` | number (≥ -180, ≤ 180) | `0.0` | Direction in degrees, 0 = front centre. |
+| `azimuth` | number (≥ -180, ≤ 180) | `0.0` | Direction in degrees, 0 = front center. |
 | `divergence` | number (≥ 0, ≤ 1) | `0.0` | Spread to other speakers. |
 | `lfe` | number (≥ 0, ≤ 1) | `0.0` | Level sent to the LFE channel. |
 

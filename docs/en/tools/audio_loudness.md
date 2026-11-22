@@ -16,7 +16,7 @@ Measures loudness the way delivery standards do: integrated, momentary and short
 | `path` | string | required | Audio file to measure (mono or stereo). |
 | `platforms` | array of one of `"spotify"`, `"appleMusic"`, `"youtube"`, `"amazonMusic"`, `"tidal"`, `"deezer"`, `"broadcastR128"`, `"podcast"` (≥ 1 items) | optional | Streaming/broadcast targets to preview: spotify, appleMusic, youtube, amazonMusic, tidal, deezer, broadcastR128, podcast. Omit for all eight. |
 | `resolution` | one of `"none"`, `"coarse"`, `"medium"`, `"fine"` | `"none"` | Time-series density: none returns summary statistics only; coarse 0.5, medium 1 and fine 4 points per second return a list of points with time_sec and the measured value. |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
+| `range` | [TimeRange](#timerange) | optional | Analyze only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
 
 ### TimeRange
 

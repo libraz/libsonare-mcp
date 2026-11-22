@@ -214,9 +214,7 @@ async def _capabilities(args: CapabilitiesInput, ctx: ToolContext) -> ToolResult
             f"libcantus is unavailable; theory_* and midi_compose will fail. {cantus['error']}"
         )
     if abandoned:
-        warnings.append(
-            f"{abandoned} cancelled worker thread(s) are still running and hold a slot."
-        )
+        warnings.append(f"{abandoned} canceled worker thread(s) are still running and hold a slot.")
     output_dir = paths.output_dir()
     data: dict[str, Any] = {
         "summary": (
@@ -326,7 +324,7 @@ def tools() -> list[ToolDef]:
                 "libsonare (its shared library path and ABI) and libcantus, which audio "
                 "formats can be read and written "
                 "(and whether ffmpeg is present), the output directory, the size and time "
-                "limits with the environment variables that change them, cancelled jobs "
+                "limits with the environment variables that change them, canceled jobs "
                 "still running, and a short guide to which tool family does what. Use it "
                 "first when a file will not open, an output format is refused, a result "
                 "looks cut off, or you need to know where files are written. Not for "

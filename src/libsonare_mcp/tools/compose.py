@@ -354,7 +354,7 @@ def _segments_from_rows(rows: list[dict[str, Any]], where: str) -> list[dict[str
         except libcantus.CantusError as exc:
             raise ToolError(
                 f"{TOOL}: chord {row.get('symbol', row)} from {where} at start_ppq "
-                f"{row['start_ppq']} is not recognised ({exc}). Use symbols such as 'C', "
+                f"{row['start_ppq']} is not recognized ({exc}). Use symbols such as 'C', "
                 "'Am7', 'F#m7b5' or 'G7/B'."
             ) from exc
         out.append({"startBeat": row["start_ppq"], "endBeat": row["end_ppq"], "chord": chord})
@@ -968,7 +968,7 @@ def tools() -> list[ToolDef]:
                 "file's tempo map equals the song's. Use it for 'make a chord progression', 'add "
                 "a bass line', 'drum pattern' or a quick accompaniment; "
                 + _PART_TABLE
-                + " Not for changing existing notes (use midi_edit), for analysing chords (use "
+                + " Not for changing existing notes (use midi_edit), for analyzing chords (use "
                 "theory_analyze) or for audio (put the .mid on a project track with "
                 "project_edit addMidiClip, then project_render). Example: "
                 '{"part": "bass", "context": "song.sonare.json", "seed": 7}.'

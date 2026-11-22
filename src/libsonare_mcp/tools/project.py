@@ -198,7 +198,7 @@ class CreateArgs(DetailArgs):
     crossfade_sec: float | None = Field(
         default=None,
         gt=0,
-        description="layout 'sequence' only: overlap of neighbouring inputs in seconds, "
+        description="layout 'sequence' only: overlap of neighboring inputs in seconds, "
         "shorter than the shorter of the two.",
     )
     analyze: list[Component] = Field(

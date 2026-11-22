@@ -126,7 +126,7 @@ _SONARE_HINTS: dict[libsonare.ErrorCode, tuple[str, str | Callable[[], str]]] = 
         INTERNAL_FIX,
     ),
     libsonare.ErrorCode.CANCELLED: (
-        "the operation was cancelled",
+        "the operation was canceled",
         "Call again if the result is still needed.",
     ),
     libsonare.ErrorCode.ENCODE_FAILED: (

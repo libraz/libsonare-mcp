@@ -158,7 +158,7 @@ PagedList = Literal["beats", "onsets", "chords", "tempoCurve", "hits"]
 
 
 class AnalyzeArgs(DetailArgs):
-    path: str = Field(description="Audio file to analyse (wav, mp3, flac, ogg, opus, aiff, m4a).")
+    path: str = Field(description="Audio file to analyze (wav, mp3, flac, ogg, opus, aiff, m4a).")
     aspects: list[Aspect] = Field(
         default_factory=lambda: list(DEFAULT_ASPECTS),
         min_length=1,
@@ -288,7 +288,7 @@ def _run_analysis(buffer: audio_io.AudioBuffer, args: AnalyzeArgs, ctx: ToolCont
     }
 
     def compute() -> Any:
-        ctx.progress_from_thread(0.2, "analysing")
+        ctx.progress_from_thread(0.2, "analyzing")
         return leadsheet.full_analysis(
             buffer.mono(),
             buffer.sample_rate,

@@ -633,7 +633,7 @@ def _vocal_blocking(
     """Returns the processed mono audio, the applied parameters and mode-specific facts."""
     sr = buffer.sample_rate
     data = buffer.mono()
-    ctx.progress_from_thread(0.1, "analyse")
+    ctx.progress_from_thread(0.1, "analyze")
     before = _pyin(data, sr)
     facts: dict[str, Any] = {}
     if args.mode == "autotune":

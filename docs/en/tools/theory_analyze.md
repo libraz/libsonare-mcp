@@ -2,7 +2,7 @@
 
 # `theory_analyze`
 
-**Analyse the harmony of music** · tool 31 of 34 · family `theory_*` · [all tools](index.md)
+**Analyze the harmony of music** · tool 31 of 34 · family `theory_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
@@ -14,9 +14,9 @@ Analyses a .mid file, a project file, an audio file, inline notes or chord label
 | --- | --- | --- | --- |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `source` | string or array of [InlineTrack](#inlinetrack) (1 to 64 items) | optional | An audio file, a .mid file, a project file (.sonare.json) or inline tracks [{name?, program?, channel?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. Drum notes are ignored. Audio gives chord-level aspects only. Give either source or chords. |
-| `chords` | array of [ChordLabel](#chordlabel) (1 to 4096 items) | optional | Chord labels [{symbol, start_ppq, end_ppq}] instead of a source, analysed as a progression; each chord lasts until the next one starts. Give either source or chords. |
-| `aspects` | array of one of `"key"`, `"modulations"`, `"chords"`, `"roman"`, `"cadences"`, `"phrases"`, `"reduction"`, `"rhythm"`, `"motifs"` (≥ 1 items) | optional | What to analyse: key, modulations, chords, roman, cadences, phrases, reduction, rhythm, motifs (omitted: key, chords, roman, cadences). modulations, rhythm and motifs need notes. |
-| `key` | string | optional | Key to analyse in, e.g. 'C major', 'A minor', 'D dorian'. Omit to detect it. |
+| `chords` | array of [ChordLabel](#chordlabel) (1 to 4096 items) | optional | Chord labels [{symbol, start_ppq, end_ppq}] instead of a source, analyzed as a progression; each chord lasts until the next one starts. Give either source or chords. |
+| `aspects` | array of one of `"key"`, `"modulations"`, `"chords"`, `"roman"`, `"cadences"`, `"phrases"`, `"reduction"`, `"rhythm"`, `"motifs"` (≥ 1 items) | optional | What to analyze: key, modulations, chords, roman, cadences, phrases, reduction, rhythm, motifs (omitted: key, chords, roman, cadences). modulations, rhythm and motifs need notes. |
+| `key` | string | optional | Key to analyze in, e.g. 'C major', 'A minor', 'D dorian'. Omit to detect it. |
 | `time_signature` | [TimeSignature](#timesignature) | optional | Time signature {numerator, denominator}. Omit to read it from the source (the first one of a .mid or project; libcantus assumes 4/4 for inline input). |
 | `alternatives` | boolean | `false` | Also return runner-up key readings and chord readings. |
 | `offset` | integer (≥ 0, ≤ 2147483647) | `0` | Index of the first row of the long lists (chords, roman, reduction). |

@@ -231,13 +231,13 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
         "slower (default 32).",
     )
     length_m: float | None = Field(
-        default=None, ge=1, le=100, description="roomIr: room length in metres (default 7)."
+        default=None, ge=1, le=100, description="roomIr: room length in meters (default 7)."
     )
     width_m: float | None = Field(
-        default=None, ge=1, le=100, description="roomIr: room width in metres (default 5)."
+        default=None, ge=1, le=100, description="roomIr: room width in meters (default 5)."
     )
     height_m: float | None = Field(
-        default=None, ge=1, le=100, description="roomIr: room height in metres (default 3)."
+        default=None, ge=1, le=100, description="roomIr: room height in meters (default 3)."
     )
     absorption: float | None = Field(
         default=None,
@@ -248,12 +248,12 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
     )
     source: Position | None = Field(
         default=None,
-        description="roomIr: [x, y, z] of the sound source in metres, inside the room "
+        description="roomIr: [x, y, z] of the sound source in meters, inside the room "
         "(default: the same relative spot as in the default room).",
     )
     listener: Position | None = Field(
         default=None,
-        description="roomIr: [x, y, z] of the listener in metres, inside the room "
+        description="roomIr: [x, y, z] of the listener in meters, inside the room "
         "(default: the same relative spot as in the default room).",
     )
 

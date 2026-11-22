@@ -290,20 +290,20 @@ class AnalyzeArgs(DetailArgs):
         default=None,
         min_length=1,
         max_length=MAX_CHORDS,
-        description="Chord labels [{symbol, start_ppq, end_ppq}] instead of a source, analysed "
+        description="Chord labels [{symbol, start_ppq, end_ppq}] instead of a source, analyzed "
         "as a progression; each chord lasts until the next one starts. Give either source or "
         "chords.",
     )
     aspects: list[Aspect] | None = Field(
         default=None,
         min_length=1,
-        description="What to analyse: key, modulations, chords, roman, cadences, phrases, "
+        description="What to analyze: key, modulations, chords, roman, cadences, phrases, "
         "reduction, rhythm, motifs (omitted: key, chords, roman, cadences). modulations, rhythm "
         "and motifs need notes.",
     )
     key: str | None = Field(
         default=None,
-        description="Key to analyse in, e.g. 'C major', 'A minor', 'D dorian'. Omit to detect it.",
+        description="Key to analyze in, e.g. 'C major', 'A minor', 'D dorian'. Omit to detect it.",
     )
     time_signature: TimeSignature | None = Field(
         default=None,
@@ -416,7 +416,7 @@ def _from_reference(
     if len(sheet.time_signatures) > 1:
         m.warnings.append(
             f"the source changes meter {len(sheet.time_signatures) - 1} time(s); it is "
-            f"analysed in its first meter {m.ts}. Pass time_signature to choose another"
+            f"analyzed in its first meter {m.ts}. Pass time_signature to choose another"
         )
 
 
@@ -641,7 +641,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
     if not m.notes and not m.spans and not m.audio_keys and args.key is None:
         return {
             **data,
-            "summary": "The source has no notes or chords, so there is nothing to analyse.",
+            "summary": "The source has no notes or chords, so there is nothing to analyze.",
             "undetermined": aspects,
             "warnings": warnings,
         }
@@ -1171,7 +1171,7 @@ def tools() -> list[ToolDef]:
     return [
         ToolDef(
             name=ANALYZE,
-            title="Analyse the harmony of music",
+            title="Analyze the harmony of music",
             description=(
                 "Analyses a .mid file, a project file, an audio file, inline notes or chord "
                 "labels: the key (with runner-up readings), key changes, the chord per segment, "

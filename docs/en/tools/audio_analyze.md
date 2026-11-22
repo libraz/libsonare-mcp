@@ -13,7 +13,7 @@ Analyses music: tempo (BPM) with alternatives, beats, onsets, meter (time signat
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
-| `path` | string | required | Audio file to analyse (wav, mp3, flac, ogg, opus, aiff, m4a). |
+| `path` | string | required | Audio file to analyze (wav, mp3, flac, ogg, opus, aiff, m4a). |
 | `aspects` | array of one of `"tempo"`, `"beats"`, `"onsets"`, `"meter"`, `"key"`, `"chords"`, `"sections"`, `"melody"`, `"tuning"`, `"timbre"`, `"dynamics"`, `"rhythm"`, `"hits"` (≥ 1 items) | optional | What to report: tempo, beats, onsets, meter, key, chords, sections, melody, tuning, timbre, dynamics, rhythm, hits (percussive events with strength). Defaults to tempo, meter, key, chords, sections. |
 | `n_key_candidates` | integer (≥ 1, ≤ 24) | `3` | How many ranked key candidates to return (1-24). |
 | `chords_seventh` | boolean | `false` | Name seventh/extended chords (Cmaj7, G9); false reduces chords to triads. |
@@ -28,7 +28,7 @@ Analyses music: tempo (BPM) with alternatives, beats, onsets, meter (time signat
 | `offset` | integer (≥ 0, ≤ 2147483647) | `0` | First item to return of the list chosen by 'list'; past the end returns an empty list and its total. |
 | `limit` | integer (≥ 1, ≤ 1000) | `200` | Maximum items per paged list (beats, onsets, chords, tempoCurve, hits), 1-1000. |
 | `resolution` | one of `"none"`, `"coarse"`, `"medium"`, `"fine"` | `"none"` | Time-series density: none returns summary statistics only; coarse 0.5, medium 1 and fine 4 points per second return a list of points with time_sec and the measured value. With the melody aspect it returns melody_contour. |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
+| `range` | [TimeRange](#timerange) | optional | Analyze only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
 
 ### TimeRange
 
