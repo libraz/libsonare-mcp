@@ -2,13 +2,13 @@
 
 ## Reporting a vulnerability
 
-Report privately by email to `libraz@libraz.net`, not through the public issue tracker.
+Report privately through GitHub's private vulnerability reporting: the **Report a vulnerability** button on the repository's [Security tab](https://github.com/libraz/libsonare-mcp/security). If you cannot use it, email `libraz@libraz.net`. Do not use the public issue tracker.
 
 Include the tool call (tool name and arguments) or the file that triggers it, what happened, the libsonare-mcp, libsonare and libcantus versions, your OS, and a minimal reproduction if you have one. Expect an acknowledgement within a few days.
 
 ## Supported versions
 
-Pre-1.0. Fixes land on the latest commit of `main` only; older versions are not patched.
+Alpha, on the 0.x line. Fixes land on the latest commit of `main` only; older versions are not patched.
 
 ## What is in scope
 

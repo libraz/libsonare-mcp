@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://github.com/libraz/libsonare-mcp/blob/main/docs/en/introduction.md
+    about: Getting started, the tool reference and the known limitations
+  - name: Wrong audio analysis or rendering
+    url: https://github.com/libraz/libsonare/issues
+    about: Analysis, DSP, decoding and rendering belong to the libsonare engine
+  - name: Wrong music-theory results
+    url: https://github.com/libraz/libcantus/issues
+    about: Theory analysis and generation belong to the libcantus engine
+  - name: Security vulnerabilities
+    url: https://github.com/libraz/libsonare-mcp/blob/main/SECURITY.md
+    about: Report privately as described in the security policy
