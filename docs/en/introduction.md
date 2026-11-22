@@ -7,6 +7,8 @@ libsonare-mcp is an [MCP](https://modelcontextprotocol.io/) server that gives an
 
 The 34 tools are cut by task rather than by library function. `audio_edit` converts and edits, `audio_master` masters, `midi_compose` writes a part, `project_render` turns an arrangement into audio; none of them is a thin wrapper over one call.
 
+The server is alpha software on the 0.x line: tool names, arguments and the project file format may change between 0.x releases.
+
 ## The model
 
 **Files in, new files out.** Tools take file paths and write new files. A path is the identifier that moves from one tool to the next, so a chain such as `audio_diagnose` → `audio_repair` → `audio_master` → `audio_loudness` passes paths along. Decoded audio and analysis results are cached by file identity, so a second tool on the same file does not decode it again. An existing file is never replaced unless the call says `overwrite: true`; the rules are in [Files and the output directory](files-and-output.md).

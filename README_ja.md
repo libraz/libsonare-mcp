@@ -8,7 +8,7 @@
 
 📖 **[ドキュメント](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/introduction.md)** &nbsp;·&nbsp; **[はじめに](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/getting-started.md)** &nbsp;·&nbsp; **[ツールの選び方](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/tools.md)**
 
-> まだ PyPI にはありません。ソースのチェックアウトからインストールし、libsonare 2.x と libcantus は PyPI から入ります。1.0 前のため、ツール名、引数、プロジェクトファイルの形式は今後変わることがあります。
+> まだ PyPI にはありません。ソースのチェックアウトからインストールし、libsonare 2.x と libcantus は PyPI から入ります。0.x 系のアルファ版で、ツール名、引数、プロジェクトファイルの形式は 0.x のリリースの間で変わることがあります。
 
 ## できること
 

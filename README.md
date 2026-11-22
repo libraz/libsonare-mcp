@@ -8,7 +8,7 @@
 
 📖 **[Documentation](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/introduction.md)** &nbsp;·&nbsp; **[Getting started](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/getting-started.md)** &nbsp;·&nbsp; **[Tool reference](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/tools/index.md)**
 
-> Not on PyPI yet: install it from a source checkout, which pulls libsonare 2.x and libcantus from PyPI. Pre-1.0: tool names, arguments and the project file format may still change.
+> Not on PyPI yet: install it from a source checkout, which pulls libsonare 2.x and libcantus from PyPI. It is alpha software on the 0.x line: tool names, arguments and the project file format may change between 0.x releases.
 
 ## What it does
 
