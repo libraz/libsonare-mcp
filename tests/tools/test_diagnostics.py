@@ -298,6 +298,9 @@ async def test_compare_reference_mode_runs_all_pair_analyses(fx, tmp_path, call_
     }
     assert ref["reference_loudness"]["gain_to_match_db"] == pytest.approx(6.02, abs=0.2)
     assert ref["delay"]["delay_sec"] == pytest.approx(0.1, abs=0.001)
+    sr = data["inputs"][0]["sample_rate"]
+    assert ref["delay"]["delay_samples"] == pytest.approx(0.1 * sr, abs=0.001 * sr)
+    assert ref["delay"]["delay_samples"] == data["differences"][0]["offset"]["delay_samples"]
     assert len(ref["tonal_balance"]) == 4
     assert len(ref["match_eq_curve"]) == compare.EQ_CURVE_POINTS
 

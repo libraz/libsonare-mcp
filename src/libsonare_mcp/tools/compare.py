@@ -333,8 +333,9 @@ def _pair_analyses(
         "tonal_balance": band_rows(balance),
         "tonal_balance_log_bands": band_rows(log_bands),
         "match_eq_curve": _eq_curve(eq),
+        # Positive: the first file's content comes later than the reference's.
         "delay": {
-            "delay_samples": int(delay.delay_samples),
+            "delay_samples": -int(delay.delay_samples),
             "delay_sec": num(-int(delay.delay_samples) / sr, 5),
         },
     }
@@ -384,7 +385,8 @@ async def _compare(args: CompareArgs, ctx: ToolContext) -> ToolResult:
                 rows[1],
                 rows[0],
                 args.max_offset_sec,
-                delay=pair["delay"]["delay_samples"],
+                # _pair_row takes the core's delay, the reported one negated.
+                delay=-pair["delay"]["delay_samples"],
             )
             return {"rows": rows, "pair": pair, "differences": [row]}
         diffs = [
