@@ -38,7 +38,7 @@ To work on the server itself, run `uv sync` in the checkout; it installs libsona
 .venv/bin/python -m libsonare_mcp init
 ```
 
-`init` registers the server under the name `libsonare-mcp` in every client it finds on the machine, and prints one line per client. Pass `--client` to choose; it can be repeated, and naming a client creates its configuration file if it does not exist yet.
+`init` checks that libsonare and libcantus both load, then registers the server under the name `libsonare-mcp` in every client it finds on the machine, and prints one line per client. Pass `--client` to choose; it can be repeated, and naming a client creates its configuration file if it does not exist yet.
 
 | Client | `--client` | File written |
 | --- | --- | --- |

@@ -110,13 +110,15 @@ def test_unloadable_libsonare_registers_nothing(
     assert not _desktop(home).exists()
 
 
-def test_missing_libcantus_is_reported_not_fatal(
+def test_unloadable_libcantus_registers_nothing(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken() -> str:
         raise OSError("no libcantus shared library")
 
     monkeypatch.setattr(libcantus, "version", broken)
-    lines = install.init(["claude-desktop"])
-    assert any("libcantus unavailable (no libcantus shared library)" in line for line in lines)
-    assert _desktop(home).exists()
+    with pytest.raises(
+        install.InstallError, match=r"libcantus cannot load.*no libcantus shared library"
+    ):
+        install.init(["claude-desktop"])
+    assert not _desktop(home).exists()

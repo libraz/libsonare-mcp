@@ -4,7 +4,7 @@ Each file keeps every other key; one backup generation ``<file>.libsonare-mcp.ba
 written before a change. The launch command is this interpreter's absolute path with
 ``-m libsonare_mcp``, so the server runs from the environment it was installed into.
 Registration first checks that this environment loads libsonare's shared library at the
-ABI its binding expects; libcantus is reported but optional, as the server runs without it.
+ABI its binding expects and loads libcantus; the server needs both.
 Codex's TOML is edited as text (the standard library only reads TOML) and re-parsed
 afterwards to prove the result is still valid.
 """
@@ -38,7 +38,7 @@ def launch_command() -> tuple[str, list[str]]:
 def environment() -> list[str]:
     """Check the libraries this environment loads; return one report line per library.
 
-    Raises ``InstallError`` when libsonare cannot load, since the server could not start.
+    Raises ``InstallError`` when libsonare or libcantus cannot load; the server needs both.
     """
     import libcantus
     import libsonare
@@ -58,10 +58,11 @@ def environment() -> list[str]:
     try:
         lines.append(f"libcantus {libcantus.version()} from {libcantus._ffi.find_library()}")
     except (OSError, libcantus.CantusError) as exc:
-        lines.append(
-            f"libcantus unavailable ({exc}); theory_* and midi_compose will fail until it is "
-            "reinstalled (pip install --force-reinstall libcantus)"
-        )
+        raise InstallError(
+            f"libcantus cannot load in {sys.executable} ({type(exc).__name__}: {exc}); "
+            "reinstall it (pip install --force-reinstall libcantus) or set CANTUS_LIB, "
+            "and run again."
+        ) from exc
     return lines
 
 
