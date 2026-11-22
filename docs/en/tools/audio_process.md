@@ -21,7 +21,7 @@ Applies a chain of audio processors in order: EQ, compressor, limiter, gate, de-
 | `dry_run` | boolean | `false` | Report the resolved output plan and paths without processing or writing. |
 | `output` | string | optional | Output file path. Default: an auto-named new file '&lt;input stem>.&lt;tool>.&lt;ext>' in the output directory. |
 | `path` | string | required | Input audio file (wav, flac, mp3, ogg, aiff, ...). |
-| `chain` | array of [ChainStep](#chainstep) (≤ 64 items) | optional | Processors applied in order, each {processor, params}. Ids and parameters come from music_catalog kind 'processors' / 'processor'. An empty chain copies the audio (useful with range to cut, or to re-encode). |
+| `chain` | array of [ChainStep](#chainstep) (≤ 64 items) | optional | Processors applied in order, each {processor, params}. Ids and parameters come from music_catalog kind 'processors' / 'processor'. The chain runs each processor's offline form, or its realtime form when 'automation' is given, and takes that form's parameters. An empty chain copies the audio (useful with range to cut, or to re-encode). |
 | `automation` | array of [AutomationLane](#automationlane) (1 to 64 items) | optional | Parameters of chain steps that move over time, e.g. a filter sweep or a fade of an effect's amount: [{processor_index, param, points: [{time_sec, value}]}]. Mono or stereo input only; processors without a realtime form cannot be automated. |
 | `report` | `"eqResponse"` | optional | With dry_run: instead of only planning, add the named measurement of the chain to the answer. 'eqResponse': the combined magnitude curve, in dB at third-octave frequencies, of the chain's eq.parametric steps. |
 | `playback_render` | [PlaybackRender](#playbackrender) | optional | After the chain, render for a playback target (binaural headphones, speaker layouts) with the playback renderer; the output may have another channel count than the input. Accepts 5.1 / 7.1 input only when the chain is empty. |
@@ -35,7 +35,7 @@ One processor in a chain.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `processor` | string | required | Processor id from music_catalog kind 'processors', e.g. 'eq.parametric'. |
-| `params` | object of boolean or integer or number or string | optional | Parameter values by name (music_catalog kind 'processor' with this id lists them). Enum parameters take a choice name or its number; omitted ones keep their defaults. |
+| `params` | object of boolean or integer or number or string | optional | Parameter values by name (music_catalog kind 'processor' with this id lists them by form). Enum parameters take a choice name or its number; omitted ones keep their defaults. |
 
 ### AutomationLane
 

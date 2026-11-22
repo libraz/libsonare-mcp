@@ -20,8 +20,12 @@ def chain(processor: str, **params: object) -> list[ChainStep]:
     return [ChainStep.model_validate({"processor": processor, "params": params})]
 
 
+def validate(tool: str, steps: Any, form: catalog.ProcessorForm = "offline", **kw: Any) -> Any:
+    return catalog.validate_chain(tool, steps, form=form, **kw)
+
+
 def test_validate_chain_normalizes_and_runs() -> None:
-    entries = catalog.validate_chain(
+    entries = validate(
         "audio_process",
         [
             {"processor": "dynamics.compressor", "params": {"detector": "rms", "ratio": 4}},
@@ -38,7 +42,7 @@ def test_validate_chain_normalizes_and_runs() -> None:
     }
     assert entries[1]["params"] == {"detector": 2, "autoMakeup": True}
     assert entries[2]["params"] == {}
-    assert catalog.validate_chain("audio_process", []) == []
+    assert validate("audio_process", []) == []
     x = (np.sin(np.arange(4800) / 48000 * 2 * np.pi * 440) * 0.3).astype(np.float32)
     for e in entries:
         libsonare.mastering_apply_processor(cast(Any, e["processor"]), x, 48000, e["params"])
@@ -49,60 +53,56 @@ def test_unknown_processor_and_param_get_suggestions() -> None:
         ToolError,
         match=r"chain\[0\]: unknown processor 'eq\.parametrc'; did you mean 'eq\.parametric'",
     ):
-        catalog.validate_chain("audio_process", chain("eq.parametrc"))
+        validate("audio_process", chain("eq.parametrc"))
     with pytest.raises(
         ToolError, match=r"unknown parameter of dynamics\.compressor 'ratoi'; did you mean 'ratio'"
     ):
-        catalog.validate_chain("audio_process", chain("dynamics.compressor", ratoi=2))
+        validate("audio_process", chain("dynamics.compressor", ratoi=2))
     with pytest.raises(ToolError, match=r"unknown detector choice 'rmss'; did you mean 'rms'"):
-        catalog.validate_chain("audio_process", chain("dynamics.compressor", detector="rmss"))
+        validate("audio_process", chain("dynamics.compressor", detector="rmss"))
 
 
 def test_ranges_use_min_max_only() -> None:
     # brickwallLimiter.ceilingDb: min null, max 0, uiMin -24 (not a bound).
-    catalog.validate_chain("t", chain("dynamics.brickwallLimiter", ceilingDb=0))
-    catalog.validate_chain("t", chain("dynamics.brickwallLimiter", ceilingDb=-200))
+    validate("t", chain("dynamics.brickwallLimiter", ceilingDb=0))
+    validate("t", chain("dynamics.brickwallLimiter", ceilingDb=-200))
     with pytest.raises(
         ToolError, match=r"'ceilingDb' = 0.001 is out of range \(allowed: \(-inf, 0\]\)"
     ):
-        catalog.validate_chain("t", chain("dynamics.brickwallLimiter", ceilingDb=0.001))
+        validate("t", chain("dynamics.brickwallLimiter", ceilingDb=0.001))
     # releaseMs: min 0 inclusive, max null.
-    catalog.validate_chain("t", chain("dynamics.brickwallLimiter", releaseMs=0))
-    catalog.validate_chain("t", chain("dynamics.brickwallLimiter", releaseMs=1e6))
+    validate("t", chain("dynamics.brickwallLimiter", releaseMs=0))
+    validate("t", chain("dynamics.brickwallLimiter", releaseMs=1e6))
     with pytest.raises(ToolError, match=r"\[0, \+inf\)"):
-        catalog.validate_chain("t", chain("dynamics.brickwallLimiter", releaseMs=-0.001))
+        validate("t", chain("dynamics.brickwallLimiter", releaseMs=-0.001))
 
 
 def test_exclusive_and_nyquist_bounds() -> None:
     # bandPassFrequencyHz: (0, min(max, nyquist)) exclusive at both ends.
     with pytest.raises(ToolError, match=r"allowed: \(0, 22050\)"):
-        catalog.validate_chain("t", chain("eq.bandPass", bandPassFrequencyHz=0), sample_rate=44100)
+        validate("t", chain("eq.bandPass", bandPassFrequencyHz=0), sample_rate=44100)
     with pytest.raises(ToolError, match="out of range"):
-        catalog.validate_chain(
-            "t", chain("eq.bandPass", bandPassFrequencyHz=22050), sample_rate=44100
-        )
-    catalog.validate_chain("t", chain("eq.bandPass", bandPassFrequencyHz=22049), sample_rate=44100)
+        validate("t", chain("eq.bandPass", bandPassFrequencyHz=22050), sample_rate=44100)
+    validate("t", chain("eq.bandPass", bandPassFrequencyHz=22049), sample_rate=44100)
     # Without a sample rate only the catalog maximum is checked.
-    catalog.validate_chain("t", chain("eq.bandPass", bandPassFrequencyHz=23000))
+    validate("t", chain("eq.bandPass", bandPassFrequencyHz=23000))
     with pytest.raises(ToolError, match=r"allowed: \(0, 24000\)"):
-        catalog.validate_chain("t", chain("eq.bandPass", bandPassFrequencyHz=30000))
+        validate("t", chain("eq.bandPass", bandPassFrequencyHz=30000))
 
 
 def test_param_types() -> None:
     with pytest.raises(ToolError, match="'autoMakeup' takes true or false"):
-        catalog.validate_chain("t", chain("dynamics.compressor", autoMakeup=1))
+        validate("t", chain("dynamics.compressor", autoMakeup=1))
     with pytest.raises(ToolError, match="'ratio' takes a number"):
-        catalog.validate_chain("t", chain("dynamics.compressor", ratio=True))
+        validate("t", chain("dynamics.compressor", ratio=True))
     with pytest.raises(ToolError, match="'ratio' takes a number"):
-        catalog.validate_chain("t", chain("dynamics.compressor", ratio="4"))
+        validate("t", chain("dynamics.compressor", ratio="4"))
     with pytest.raises(ValueError, match="finite number"):
-        catalog.validate_chain(
-            "t", [{"processor": "dynamics.compressor", "params": {"ratio": math.nan}}]
-        )
+        validate("t", [{"processor": "dynamics.compressor", "params": {"ratio": math.nan}}])
     with pytest.raises(ToolError, match="'detector' takes one of peak, rms, logRms"):
-        catalog.validate_chain("t", chain("dynamics.compressor", detector=7))
+        validate("t", chain("dynamics.compressor", detector=7))
     with pytest.raises(ToolError, match="'preset' \\(string\\) cannot be set"):
-        catalog.validate_chain("t", chain("saturation.ampSim", preset="x"))
+        validate("t", chain("saturation.ampSim", preset="x"), form="realtime")
 
 
 def test_pair_processors_point_to_audio_master() -> None:
@@ -110,7 +110,7 @@ def test_pair_processors_point_to_audio_master() -> None:
     assert pairs and all(p.startswith("match.") for p in pairs)
     for pid in pairs:
         with pytest.raises(ToolError, match="audio_master with 'reference'"):
-            catalog.validate_chain("audio_process", chain(pid))
+            validate("audio_process", chain(pid))
 
 
 def test_chain_step_model_is_strict_and_described() -> None:
@@ -244,15 +244,17 @@ def test_full_listing_returns_detailed_entries() -> None:
 def test_lookup_by_id() -> None:
     proc = catalog.catalog_list("music_catalog", "processor", ident="eq.midSide", limit=10)
     entry = proc["entry"]
-    assert entry["id"] == "eq.midSide" and len(entry["params"]) == 10
-    assert entry["matching_param_count"] > 100 and entry["usable_in_chain"] is True
+    assert entry["id"] == "eq.midSide" and entry["forms"] == ["realtime", "offline"]
+    assert [len(entry["params"][f]) for f in entry["forms"]] == [10, 10]
+    offline = next(m for m in entry["matching"] if m["form"] == "offline")
+    assert offline["param_count"] > 100 and entry["usable_in_chain"] is True
     filtered = catalog.catalog_list(
         "music_catalog", "processor", ident="eq.bandPass", query="frequency"
     )["entry"]
-    freq = next(p for p in filtered["params"] if p["name"] == "bandPassFrequencyHz")
+    freq = next(p for p in filtered["params"]["offline"] if p["name"] == "bandPassFrequencyHz")
     assert freq["max"].startswith("nyquist") and freq["min_exclusive"] is True
     limiter = catalog.lookup("t", "processors", "dynamics.brickwallLimiter")
-    ceiling = next(p for p in limiter["params"] if p["name"] == "ceilingDb")
+    ceiling = next(p for p in limiter["params"]["offline"] if p["name"] == "ceilingDb")
     assert "min" not in ceiling and ceiling["max"] == 0 and ceiling["typical"] == [-24, 0]
     pop = catalog.lookup("t", "masteringPresets", "pop")
     assert pop["target_lufs"] == -14 and "loudness.targetLufs" in pop["document"]

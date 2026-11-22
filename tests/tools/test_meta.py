@@ -111,8 +111,11 @@ async def test_processor_lookup_has_descriptors(call_tool) -> None:
     data, _ = await call_tool("music_catalog", {"kind": "processor", "id": "eq.parametric"})
     entry = data["entry"]
     assert entry["id"] == "eq.parametric" and entry["usable_in_chain"] is True
-    assert entry["matching_param_count"] >= len(entry["params"]) > 0
-    assert all("name" in p and "type" in p for p in entry["params"])
+    assert [m["form"] for m in entry["matching"]] == entry["forms"]
+    for matching in entry["matching"]:
+        form = matching["form"]
+        assert matching["param_count"] >= len(entry["params"][form]) > 0
+        assert all("name" in p and "type" in p for p in entry["params"][form])
 
 
 async def test_processors_lookup_by_id_matches_processor_kind(call_tool) -> None:
@@ -239,8 +242,9 @@ async def test_budget_probe_stays_inside_the_budget(call_tool, fx, tool: ToolDef
 async def test_catalog_probe_is_truncated_with_a_cursor(call_tool, fx) -> None:
     tool = next(t for t in meta.tools() if t.name == "music_catalog")
     data, _ = await call_tool("music_catalog", tool.budget_probe(fx))
-    cut = next(t for t in data["truncated"] if t["field"] == "entry.params")
-    assert cut["returned"] == len(data["entry"]["params"]) < cut["total"]
+    cut = next(t for t in data["truncated"] if t["field"].startswith("entry.params."))
+    form = cut["field"].rsplit(".", 1)[1]
+    assert cut["returned"] == len(data["entry"]["params"][form]) < cut["total"]
     assert cut["next_offset"] == cut["returned"]
 
 

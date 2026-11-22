@@ -166,7 +166,9 @@ def _validate_stages(stages: Sequence[RepairStage], sample_rate: int) -> list[An
         processor = REPAIR_PROCESSORS[stage.stage]
         step = ChainStep(processor=processor, params=stage.params)
         try:
-            entry = catalog.validate_chain(REPAIR, [step], sample_rate=sample_rate)[0]
+            entry = catalog.validate_chain(REPAIR, [step], form="offline", sample_rate=sample_rate)[
+                0
+            ]
         except ToolError as exc:
             raise ToolError(str(exc).replace("chain[0]", f"stages[{index}]", 1)) from exc
         names = processing.enum_names(processor)

@@ -248,8 +248,8 @@ class CatalogInput(DetailArgs):
     kind: catalog.CatalogKind = Field(
         description=(
             "What to list: processors (audio_process / audio_master chain steps, each with its "
-            "latency and tail in samples), processor (one processor's parameters; needs id), "
-            "masteringPresets, masteringPlatforms, ampPresets (amp-sim rigs for "
+            "latency and tail in samples), processor (one processor's parameters by form; "
+            "needs id), masteringPresets, masteringPlatforms, ampPresets (amp-sim rigs for "
             "saturation.ampSim), mixerPresets (mixer scenes with their strip ids, for "
             "project_edit setMixerScene and setTrackRoute), mixSourceClasses (what "
             "project_edit suggestMix can call a track), synthPresets, synthEngine, "
@@ -262,7 +262,8 @@ class CatalogInput(DetailArgs):
         default=None,
         description=(
             "Return the full entry with this id or name (for processor: every parameter "
-            "with range, unit, default and choices); an unknown id gets close suggestions."
+            "of each form it has, realtime and offline, with range, unit, default and "
+            "choices); an unknown id gets close suggestions."
         ),
     )
     query: str | None = Field(
@@ -296,15 +297,16 @@ async def _catalog(args: CatalogInput, ctx: ToolContext) -> ToolResult:
     if args.id is not None:
         entry = payload["entry"]
         what = f"{args.kind} '{args.id}'"
-        if "matching_param_count" in entry:
-            what += f" with {entry['matching_param_count']} matching parameter(s)"
+        if "matching" in entry:
+            counts = ", ".join(f"{m['param_count']} {m['form']}" for m in entry["matching"])
+            what += f" with matching parameter(s) by form: {counts}"
         summary = f"Entry for {what}."
     else:
         total, shown = payload["total"], len(payload["items"])
         summary = f"{shown} of {total} {args.kind} entries (offset {args.offset})."
         if args.offset + shown < total:
             summary += f" Call again with offset {args.offset + shown} for more."
-    paged = ("entry.params",) if args.id is not None else ("items",)
+    paged = catalog.PROCESSOR_PARAM_FIELDS if args.id is not None else ("items",)
     return ToolResult({"summary": summary, **payload}, paged=paged)
 
 
@@ -360,7 +362,7 @@ def tools() -> list[ToolDef]:
             input_model=CatalogInput,
             handler=_catalog,
             read_only=True,
-            truncatable=("items", "entry.params"),
+            truncatable=("items", *catalog.PROCESSOR_PARAM_FIELDS),
             budget_probe=_catalog_probe,
         ),
     ]

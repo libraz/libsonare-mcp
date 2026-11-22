@@ -165,8 +165,10 @@ class ProcessArgs(AudioWriteArgs, DetailArgs):
         max_length=MAX_CHAIN_STEPS,
         description=(
             "Processors applied in order, each {processor, params}. Ids and parameters come "
-            "from music_catalog kind 'processors' / 'processor'. An empty chain copies the "
-            "audio (useful with range to cut, or to re-encode)."
+            "from music_catalog kind 'processors' / 'processor'. The chain runs each "
+            "processor's offline form, or its realtime form when 'automation' is given, and "
+            "takes that form's parameters. An empty chain copies the audio (useful with "
+            "range to cut, or to re-encode)."
         ),
     )
     automation: list[AutomationLane] | None = Field(
@@ -385,7 +387,8 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
     )
     stem = audio_io.stem(buffer, args.path)
     ctx.stem = stem
-    entries = catalog.validate_chain(PROCESS, args.chain, sample_rate=buffer.sample_rate)
+    form: catalog.ProcessorForm = "offline" if args.automation is None else "realtime"
+    entries = catalog.validate_chain(PROCESS, args.chain, form=form, sample_rate=buffer.sample_rate)
     _check_mono_chain(PROCESS, entries, buffer.n_channels, "")
     if entries and buffer.n_channels > 2:
         raise ToolError(
@@ -425,6 +428,7 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
             {
                 "summary": f"Would apply {len(entries)} processor(s) and write {plan['path']}.",
                 "chain": resolved,
+                "form": form,
                 "window": audio_io.window_json(buffer),
                 **measured,
                 "output": plan,
@@ -469,6 +473,7 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
         {
             "summary": f"Applied {names}. {processing.loudness_sentence(out['report'])}",
             "chain": [_step_json(step, args.detail) for step in out["steps"]],
+            "form": form,
             **extra,
             "window": audio_io.window_json(buffer),
             **out["report"],

@@ -35,4 +35,4 @@ One processor in a chain.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `processor` | string | required | Processor id from music_catalog kind 'processors', e.g. 'eq.parametric'. |
-| `params` | object of boolean or integer or number or string | optional | Parameter values by name (music_catalog kind 'processor' with this id lists them). Enum parameters take a choice name or its number; omitted ones keep their defaults. |
+| `params` | object of boolean or integer or number or string | optional | Parameter values by name (music_catalog kind 'processor' with this id lists them by form). Enum parameters take a choice name or its number; omitted ones keep their defaults. |

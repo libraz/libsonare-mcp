@@ -179,8 +179,8 @@ class ChainStep(StrictModel):
         default_factory=dict,
         description=(
             "Parameter values by name (music_catalog kind 'processor' with this id lists "
-            "them). Enum parameters take a choice name or its number; omitted ones keep "
-            "their defaults."
+            "them by form). Enum parameters take a choice name or its number; omitted ones "
+            "keep their defaults."
         ),
     )
 
@@ -254,16 +254,65 @@ def _check_param(
     return value
 
 
+ProcessorForm = Literal["realtime", "offline"]
+# A processor entry's per-form parameter lists, the fields music_catalog pages and cuts.
+PROCESSOR_PARAM_FIELDS = tuple(f"entry.params.{form}" for form in get_args(ProcessorForm))
+# The way out of a chain refused for the form it runs, by that form.
+_FORM_FIX: dict[str, str] = {
+    "offline": "Drop {token}, or use project_edit inserts, which run the realtime form",
+    "realtime": "Drop {token}, or drop the automation so the chain runs the offline form",
+}
+
+
+def form_params(info: Mapping[str, Any], form: ProcessorForm) -> dict[str, dict[str, Any]]:
+    """Parameter descriptors of one processor form by name; no offline set means the shared one."""
+    descs = (
+        info["offline_params"] if form == "offline" and info["offline_params"] else info["params"]
+    )
+    return {d["name"]: d for d in descs}
+
+
+def _choice_names(desc: Mapping[str, Any], value: Any) -> set[str]:
+    choices = desc.get("choices") or []
+    return {
+        c["name"]
+        for c in choices
+        if value in (c["name"], c["value"]) and not isinstance(value, bool)
+    }
+
+
+def _other_form_token(
+    key: str,
+    value: Any,
+    descs: Mapping[str, Mapping[str, Any]],
+    others: Sequence[Mapping[str, Mapping[str, Any]]],
+) -> str | None:
+    """How a key or enum choice that only another form of the processor has is named, if so."""
+    for other in others:
+        if key not in other:
+            continue
+        if key not in descs:
+            return f"'{key}'"
+        if descs[key].get("type") == "enum" and not _choice_names(descs[key], value):
+            names = _choice_names(other[key], value)
+            if names:
+                return f"'{key}' choice '{next(iter(names))}'"
+    return None
+
+
 def validate_chain(
     tool: str,
     chain: Sequence[ChainStep | Mapping[str, Any]],
     *,
+    form: ProcessorForm,
     sample_rate: int | None = None,
 ) -> list[ChainEntry]:
     """Check processor names and parameters; return normalized entries in chain order.
 
-    Unknown processors and parameter names are rejected with close names; numbers are
-    checked against the catalog ``min`` / ``max`` (a ``nyquist``-relative maximum only when
+    Parameters are those of the processor ``form`` the call runs. A processor without that
+    form, or a key or enum choice only the other form has, is refused by name. Unknown
+    processors and parameter names are rejected with close names; numbers are checked
+    against the catalog ``min`` / ``max`` (a ``nyquist``-relative maximum only when
     ``sample_rate`` is given, the catalog ``max`` otherwise); enum names become their
     numbers. An empty chain is valid.
     """
@@ -283,9 +332,23 @@ def validate_chain(
                 f"{where}: '{step.processor}' compares against a reference recording and cannot "
                 "run in a chain. Use audio_master with 'reference' to match another track."
             )
-        descs = {d["name"]: d for d in info["params"]}
+        runs = f"this call runs the {form} form"
+        if form not in info["forms"]:
+            raise ToolError(
+                f"{where}: '{step.processor}' has no {form} form and {runs}. "
+                f"{_FORM_FIX[form].format(token='that processor')}."
+            )
+        descs = form_params(info, form)
+        others = [form_params(info, f) for f in info["forms"] if f != form]
         params: dict[str, float | int | bool] = {}
         for key, value in step.params.items():
+            token = _other_form_token(key, value, descs, others)
+            if token is not None:
+                other = "offline" if form == "realtime" else "realtime"
+                raise ToolError(
+                    f"{where} ({step.processor}): {token} is {other}-only and {runs}. "
+                    f"{_FORM_FIX[form].format(token='it')}."
+                )
             if key not in descs:
                 what = f"parameter of {step.processor}"
                 raise ToolError(
@@ -348,7 +411,10 @@ def _processor_detail(pid: str) -> dict[str, Any]:
         **_processor_summary(p),
         "channel_policy": p["channel_policy"],
         "usable_in_chain": p["kind"] != "pair",
-        "params": [_compact_param(d) for d in p["params"]],
+        "forms": list(p["forms"]),
+        "params": {
+            form: [_compact_param(d) for d in form_params(p, form).values()] for form in p["forms"]
+        },
     }
 
 
@@ -581,7 +647,8 @@ def catalog_list(
     """The ``music_catalog`` payload: a filtered, paged listing, or one entry by ``ident``.
 
     ``query`` is a case-insensitive substring over an entry's text fields. With ``ident``,
-    a processor's ``params`` are filtered by ``query`` and paged by ``offset`` / ``limit``.
+    each form's list in a processor's ``params`` is filtered by ``query`` and paged by
+    ``offset`` / ``limit``.
     ``full`` lists each paged item as its detailed entry.
     """
     needle = (query or "").strip().lower()
@@ -593,9 +660,15 @@ def catalog_list(
     if ident is not None:
         entry = lookup(tool, kind, ident)
         if kind in ("processor", "processors"):
-            params = [p for p in entry["params"] if not needle or _matches(p, needle)]
-            entry = {**entry, "params": params[offset : offset + limit]}
-            entry["matching_param_count"] = len(params)
+            matching = {
+                form: [p for p in params if not needle or _matches(p, needle)]
+                for form, params in entry["params"].items()
+            }
+            entry = {
+                **entry,
+                "params": {f: ps[offset : offset + limit] for f, ps in matching.items()},
+            }
+            entry["matching"] = [{"form": f, "param_count": len(ps)} for f, ps in matching.items()]
         return {"kind": kind, "id": ident, "entry": entry}
     items = [e for e in list_entries(kind) if not needle or _matches(e, needle)]
     page = items[offset : offset + limit]
