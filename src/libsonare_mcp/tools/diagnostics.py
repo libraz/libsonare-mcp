@@ -21,8 +21,10 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator
 
-from ..core import acoustics, audio_io, cache, jobs, leadsheet
+from ..core import acoustics, audio_io, jobs, leadsheet
 from ..core.errors import ToolError
+from ..core.metering import HIGH_BAND_HZ, LOW_BAND_HZ
+from ..core.response import num
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -38,8 +40,6 @@ ACOUSTICS = "audio_acoustics"
 
 MIN_COMPARE_FILES = 2
 MAX_COMPARE_FILES = 8
-LOW_BAND_HZ = 250.0
-HIGH_BAND_HZ = 4000.0
 # Shortest audio for which a tempo and key estimate is attempted.
 MIN_MUSIC_SECONDS = 1.0
 BANDWIDTH_DROP_DB = 60.0
@@ -79,16 +79,8 @@ NAMING_ALLOW: dict[str, str] = {
 }
 
 
-def _num(value: Any, digits: int = 3) -> float | None:
-    """Round a number; non-finite and missing values become ``None``."""
-    if value is None:
-        return None
-    number = float(value)
-    return round(number, digits) if math.isfinite(number) else None
-
-
 def _db(power: float) -> float | None:
-    return _num(10.0 * math.log10(power), 2) if power > 0 else None
+    return num(10.0 * math.log10(power), 2) if power > 0 else None
 
 
 def _plain(value: Any, digits: int = 4) -> Any:
@@ -104,33 +96,18 @@ def _plain(value: Any, digits: int = 4) -> Any:
     if isinstance(value, (int, np.integer)):
         return int(value)
     if isinstance(value, (float, np.floating)):
-        return _num(value, digits)
+        return num(value, digits)
     return value
 
 
 async def _load(
-    ctx: ToolContext,
-    path: str,
-    window: TimeRange | None,
-    warnings: list[str],
-    *,
-    multichannel: bool = False,
+    ctx: ToolContext, path: str, window: TimeRange | None, warnings: list[str]
 ) -> audio_io.AudioBuffer:
-    """Decode (and slice) an input and check its channel count.
+    """Decode (and slice) an input of any channel count.
 
     A window clipped to the file length is reported in ``warnings``.
     """
-    buffer = await jobs.run_blocking(audio_io.load_range, ctx.tool, path, window, warnings, ctx=ctx)
-    audio_io.require_channels(ctx.tool, buffer, allow_multichannel=multichannel)
-    return buffer
-
-
-def _cached(buffer: audio_io.AudioBuffer, function: str, args: dict[str, Any], compute: Callable):
-    return cache.analysis_cache().get_or_compute(buffer.key, function, args, buffer.window, compute)
-
-
-def _vector(samples: np.ndarray) -> Any:
-    return cast(Any, np.ascontiguousarray(samples, dtype=np.float32))
+    return await jobs.run_blocking(audio_io.load_range, ctx.tool, path, window, warnings, ctx=ctx)
 
 
 def _window_json(buffer: audio_io.AudioBuffer) -> dict[str, float] | None:
@@ -193,7 +170,7 @@ def bandwidth_limit(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
         **out,
         "limit_hz": round(limit, 1),
         "limited": limit < BANDWIDTH_LIMITED_SHARE * nyquist,
-        "peak_db": _num(peak, 1),
+        "peak_db": num(peak, 1),
     }
 
 
@@ -262,28 +239,24 @@ class CompareArgs(DetailArgs):
         return value
 
 
-def _interleaved(buffer: audio_io.AudioBuffer) -> Any:
-    return cast(Any, np.ascontiguousarray(buffer.channels.T).reshape(-1))
-
-
 def _meters(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     sr = buffer.sample_rate
-    channels = [libsonare.Audio.from_buffer(_vector(c), sr) for c in buffer.channels]
-    lufs = libsonare.lufs_interleaved(_interleaved(buffer), buffer.n_channels, sr)
+    channels = [libsonare.Audio.from_buffer(audio_io.as_f32(c), sr) for c in buffer.channels]
+    lufs = libsonare.lufs_interleaved(audio_io.interleave(buffer.channels), buffer.n_channels, sr)
     mono_audio = audio_io.to_sonare(buffer)
     out: dict[str, Any] = {
-        "integrated_lufs": _num(lufs.integrated_lufs, 2),
-        "loudness_range_lu": _num(lufs.loudness_range_lu, 2),
-        "true_peak_dbtp": _num(max(a.true_peak_dbtp() for a in channels), 2),
-        "sample_peak_db": _num(max(a.peak_db() for a in channels), 2),
-        "rms_db": _num(mono_audio.rms_db(), 2),
-        "crest_factor_db": _num(mono_audio.crest_factor_db(), 2),
+        "integrated_lufs": num(lufs.integrated_lufs, 2),
+        "loudness_range_lu": num(lufs.loudness_range_lu, 2),
+        "true_peak_dbtp": num(max(a.true_peak_dbtp() for a in channels), 2),
+        "sample_peak_db": num(max(a.peak_db() for a in channels), 2),
+        "rms_db": num(mono_audio.rms_db(), 2),
+        "crest_factor_db": num(mono_audio.crest_factor_db(), 2),
         "clipped_samples": sum(int(a.detect_clipping().clipped_samples) for a in channels),
         "stereo_correlation": None,
     }
     if buffer.n_channels == 2:
-        left, right = (_vector(c) for c in buffer.channels)
-        out["stereo_correlation"] = _num(libsonare.metering_stereo_correlation(left, right, sr))
+        left, right = (audio_io.as_f32(c) for c in buffer.channels)
+        out["stereo_correlation"] = num(libsonare.metering_stereo_correlation(left, right, sr))
     return out
 
 
@@ -300,23 +273,23 @@ def _music(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     mono, sr = buffer.mono(), buffer.sample_rate
     tempo = leadsheet.tempo_candidates(mono, sr)
     if tempo:
-        out["tempo_bpm"] = _num(tempo[0]["tempo_bpm"], 2)
-        out["tempo_confidence"] = _num(tempo[0]["confidence"], 2)
+        out["tempo_bpm"] = num(tempo[0]["tempo_bpm"], 2)
+        out["tempo_confidence"] = num(tempo[0]["confidence"], 2)
     keys = leadsheet.ranked_keys(mono, sr, leadsheet.full_analysis(mono, sr))
     out["key"] = f"{keys[0]['tonic']} {keys[0]['mode']}"
-    out["key_confidence"] = _num(keys[0]["confidence"], 2)
+    out["key_confidence"] = num(keys[0]["confidence"], 2)
     return out
 
 
 def _input_row(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
-    meters = _cached(buffer, "audio_compare.meters", {}, lambda: _meters(buffer))
-    music = _cached(buffer, "audio_compare.music", {}, lambda: _music(buffer))
-    balance = _cached(
+    meters = audio_io.cached(buffer, "audio_compare.meters", {}, lambda: _meters(buffer))
+    music = audio_io.cached(buffer, "audio_compare.music", {}, lambda: _music(buffer))
+    balance = audio_io.cached(
         buffer, "audio_compare.bands", {}, lambda: band_balance(buffer.mono(), buffer.sample_rate)
     )
     return {
         "path": str(buffer.info.path),
-        "duration_sec": _num(buffer.duration, 3),
+        "duration_sec": num(buffer.duration, 3),
         "sample_rate": buffer.sample_rate,
         "n_channels": buffer.n_channels,
         **meters,
@@ -325,11 +298,17 @@ def _input_row(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     }
 
 
-_CONCISE_DROP = ("loudness_range_lu", "sample_peak_db", "crest_factor_db", "clipped_samples")
+_CONCISE_DROP = (
+    "loudness_range_lu",
+    "sample_peak_db",
+    "crest_factor_db",
+    "clipped_samples",
+    "stereo_correlation",
+)
 
 
 def _diff(a: float | None, b: float | None, digits: int = 2) -> float | None:
-    return None if a is None or b is None else _num(a - b, digits)
+    return None if a is None or b is None else num(a - b, digits)
 
 
 def _delay_samples(
@@ -337,8 +316,8 @@ def _delay_samples(
 ) -> int:
     result = libsonare.mastering_analyze_pair(
         "match.estimateReferenceDelaySamples",
-        _vector(source),
-        _vector(reference),
+        audio_io.as_f32(source),
+        audio_io.as_f32(reference),
         sr,
         {"maxAbsDelay": max(1, round(max_offset_sec * sr))},
         reference_sample_rate=ref_sr,
@@ -351,7 +330,7 @@ def _null_residual(
 ) -> dict[str, Any]:
     """Difference RMS after matching loudness and compensating the delay."""
     match = libsonare.mastering_ab_match_loudness(
-        _vector(source), _vector(reference), sr, reference_sample_rate=ref_sr
+        audio_io.as_f32(source), audio_io.as_f32(reference), sr, reference_sample_rate=ref_sr
     )
     src = np.asarray(match.samples, dtype=np.float64)
     ref = np.asarray(audio_io.resample_channels(reference[np.newaxis], ref_sr, sr)[0], np.float64)
@@ -373,10 +352,10 @@ def _null_residual(
     residual_db = 20.0 * math.log10(max(residual, floor))
     ref_db = 20.0 * math.log10(max(ref_rms, floor))
     return {
-        "applied_gain_db": _num(match.applied_gain_db, 2),
-        "residual_rms_db": _num(residual_db, 2),
-        "residual_vs_reference_db": _num(residual_db - ref_db, 2),
-        "compared_sec": _num(n / sr, 3),
+        "applied_gain_db": num(match.applied_gain_db, 2),
+        "residual_rms_db": num(residual_db, 2),
+        "residual_vs_reference_db": num(residual_db - ref_db, 2),
+        "compared_sec": num(n / sr, 3),
     }
 
 
@@ -386,10 +365,13 @@ def _pair_row(
     base_row: dict[str, Any],
     row: dict[str, Any],
     max_offset_sec: float,
+    delay: int | None = None,
 ) -> dict[str, Any]:
+    """The differences of ``other`` against ``base``; ``delay`` skips the offset search."""
     sr, ref_sr = other.sample_rate, base.sample_rate
     source, reference = other.mono(), base.mono()
-    delay = _delay_samples(source, reference, sr, ref_sr, max_offset_sec)
+    if delay is None:
+        delay = _delay_samples(source, reference, sr, ref_sr, max_offset_sec)
     return {
         "path": row["path"],
         "vs": base_row["path"],
@@ -404,7 +386,7 @@ def _pair_row(
             None if row["key"] is None or base_row["key"] is None else row["key"] == base_row["key"]
         ),
         # Positive: this file's content comes later than the same content in the baseline.
-        "offset": {"delay_samples": -delay, "offset_sec": _num(-delay / sr, 5)},
+        "offset": {"delay_samples": -delay, "offset_sec": num(-delay / sr, 5)},
         "null": _null_residual(source, reference, sr, ref_sr, delay),
     }
 
@@ -418,7 +400,7 @@ def _eq_curve(result: Any) -> list[dict[str, float | None]]:
     grid = np.geomspace(freqs[0], freqs[-1], EQ_CURVE_POINTS)
     values = np.interp(grid, freqs, gains)
     return [
-        {"frequency_hz": round(float(f), 1), "gain_db": _num(g, 2)}
+        {"frequency_hz": round(float(f), 1), "gain_db": num(g, 2)}
         for f, g in zip(grid, values, strict=True)
     ]
 
@@ -428,12 +410,13 @@ def _pair_analyses(
 ) -> dict[str, Any]:
     """All five reference pair analyses of ``base`` (source) against ``other`` (reference)."""
     sr, ref_sr = base.sample_rate, other.sample_rate
+    source, reference = audio_io.as_f32(base.mono()), audio_io.as_f32(other.mono())
 
     def run(name: Any, params: dict[str, Any] | None = None) -> Any:
         return libsonare.mastering_analyze_pair(
             name,
-            _vector(base.mono()),
-            _vector(other.mono()),
+            source,
+            reference,
             sr,
             params,
             reference_sample_rate=ref_sr,
@@ -450,27 +433,27 @@ def _pair_analyses(
     def band_rows(result: Any) -> list[dict[str, Any]]:
         return [
             {
-                "low_hz": _num(b.low_hz, 1),
-                "high_hz": _num(b.high_hz, 1),
-                "source_db": _num(b.source_db, 2),
-                "reference_db": _num(b.reference_db, 2),
-                "deviation_db": _num(b.deviation_db, 2),
+                "low_hz": num(b.low_hz, 1),
+                "high_hz": num(b.high_hz, 1),
+                "source_db": num(b.source_db, 2),
+                "reference_db": num(b.reference_db, 2),
+                "deviation_db": num(b.deviation_db, 2),
             }
             for b in result.bands
         ]
 
     return {
         "reference_loudness": {
-            "source_lufs": _num(loudness.source_lufs, 2),
-            "reference_lufs": _num(loudness.reference_lufs, 2),
-            "gain_to_match_db": _num(loudness.gain_to_match_db, 2),
+            "source_lufs": num(loudness.source_lufs, 2),
+            "reference_lufs": num(loudness.reference_lufs, 2),
+            "gain_to_match_db": num(loudness.gain_to_match_db, 2),
         },
         "tonal_balance": band_rows(balance),
         "tonal_balance_log_bands": band_rows(log_bands),
         "match_eq_curve": _eq_curve(eq),
         "delay": {
             "delay_samples": int(delay.delay_samples),
-            "delay_sec": _num(-int(delay.delay_samples) / sr, 5),
+            "delay_sec": num(-int(delay.delay_samples) / sr, 5),
         },
     }
 
@@ -489,7 +472,7 @@ async def _compare(args: CompareArgs, ctx: ToolContext) -> ToolResult:
     warnings: list[str] = []
     buffers = []
     for i, path in enumerate(args.paths):
-        buffers.append(await _load(ctx, path, args.range, warnings, multichannel=True))
+        buffers.append(await _load(ctx, path, args.range, warnings))
         await ctx.progress(0.1 * (i + 1) / len(args.paths), "decode")
     if buffers[0].info.path is not None:
         ctx.stem = buffers[0].info.path.stem
@@ -509,7 +492,14 @@ async def _compare(args: CompareArgs, ctx: ToolContext) -> ToolResult:
         rows = [_input_row(b) for b in buffers]
         if args.mode == "reference":
             pair = _pair_analyses(buffers[0], buffers[1], args.max_offset_sec)
-            row = _pair_row(buffers[1], buffers[0], rows[1], rows[0], args.max_offset_sec)
+            row = _pair_row(
+                buffers[1],
+                buffers[0],
+                rows[1],
+                rows[0],
+                args.max_offset_sec,
+                delay=pair["delay"]["delay_samples"],
+            )
             return {"rows": rows, "pair": pair, "differences": [row]}
         diffs = [
             _pair_row(buffers[0], b, rows[0], r, args.max_offset_sec)
@@ -520,10 +510,7 @@ async def _compare(args: CompareArgs, ctx: ToolContext) -> ToolResult:
     out = await jobs.run_blocking(work, ctx=ctx)
     rows = out["rows"]
     if args.detail == "concise":
-        rows = [
-            {k: v for k, v in r.items() if k not in _CONCISE_DROP and k != "stereo_correlation"}
-            for r in rows
-        ]
+        rows = [{k: v for k, v in r.items() if k not in _CONCISE_DROP} for r in rows]
     data: dict[str, Any] = {
         "summary": _compare_summary(args, out, rows),
         "inputs": rows,
@@ -546,8 +533,8 @@ async def _compare(args: CompareArgs, ctx: ToolContext) -> ToolResult:
 
 def _stereo_pair(buffer: audio_io.AudioBuffer) -> tuple[Any, Any]:
     """Left and right planes; a mono file feeds both, further channels are left out."""
-    left = _vector(buffer.channels[0])
-    return left, _vector(buffer.channels[1 if buffer.n_channels > 1 else 0])
+    left = audio_io.as_f32(buffer.channels[0])
+    return left, audio_io.as_f32(buffer.channels[1 if buffer.n_channels > 1 else 0])
 
 
 async def _write_ab(
@@ -568,8 +555,8 @@ async def _write_ab(
         )
         blend = libsonare.mastering_apply_pair_processor_stereo(
             "match.abCrossfade",
-            _vector(matched.left),
-            _vector(matched.right),
+            audio_io.as_f32(matched.left),
+            audio_io.as_f32(matched.right),
             ref_l,
             ref_r,
             sr,
@@ -611,15 +598,15 @@ def _alignment(
         take_sample_rate=take.sample_rate,
     )
     anchors = [
-        {"reference_sec": _num(ref / sr, 3), "take_sec": _num(src / sr, 3)}
+        {"reference_sec": num(ref / sr, 3), "take_sec": num(src / sr, 3)}
         for ref, src in result.anchors
     ]
     offsets = [(src - ref) / sr for ref, src in result.anchors]
     fit = result.alignment
     return {
         "anchor_count": len(anchors),
-        "median_offset_sec": _num(float(np.median(offsets)), 3),
-        "mean_residual_frames": _num(fit.mean_residual_frames, 2),
+        "median_offset_sec": num(float(np.median(offsets)), 3),
+        "mean_residual_frames": num(fit.mean_residual_frames, 2),
         "reference_frames": fit.reference_frames,
         "take_frames": fit.take_frames,
         "anchors": anchors if full else _thin(anchors, CONCISE_ROWS),
@@ -645,16 +632,16 @@ def _similarity(
     where = matrix.argmax(axis=1)
     rows = [
         {
-            "time_sec": _num(i * step_x, 3),
-            "match_time_sec": _num(int(where[i]) * step_y, 3),
-            "similarity_ratio": _num(best[i], 3),
+            "time_sec": num(i * step_x, 3),
+            "match_time_sec": num(int(where[i]) * step_y, 3),
+            "similarity_ratio": num(best[i], 3),
         }
         for i in range(best.size)
     ]
     return {
-        "similarity_ratio": _num(best.mean(), 3),
-        "matched_ratio": _num((best >= SIMILARITY_MATCH_FLOOR).mean(), 3),
-        "frame_hop_sec": _num(step_x, 4),
+        "similarity_ratio": num(best.mean(), 3),
+        "matched_ratio": num((best >= SIMILARITY_MATCH_FLOOR).mean(), 3),
+        "frame_hop_sec": num(step_x, 4),
         "best_matches": rows if full else _thin(rows, CONCISE_ROWS),
     }
 
@@ -692,7 +679,7 @@ async def _compare_chroma(
         "inputs": [
             {
                 "path": str(b.info.path),
-                "duration_sec": _num(b.duration, 3),
+                "duration_sec": num(b.duration, 3),
                 "sample_rate": b.sample_rate,
                 "n_channels": b.n_channels,
             }
@@ -771,7 +758,7 @@ def _run_detectors(
 ) -> tuple[list[dict[str, Any]], Any]:
     """Per-channel detector results and the planar repair analysis."""
     sr = buffer.sample_rate
-    planes = [_vector(c) for c in buffer.channels]
+    planes = [audio_io.as_f32(c) for c in buffer.channels]
     per_channel: list[dict[str, Any]] = []
     total = len(planes) * len(_DETECTORS) + 1
     done = 0
@@ -799,18 +786,18 @@ def _clip_metrics(clip: Any, n: int, regions: Any) -> dict[str, Any]:
         "clipped_samples": clip.clipped_samples,
         "clipped_run_count": clip.run_count,
         "clipped_region_count": len(regions.regions),
-        "clipped_ratio": _num(regions.clipping_ratio, 6),
+        "clipped_ratio": num(regions.clipping_ratio, 6),
         "flat_top_run_count": clip.flat_run_count,
         "longest_flat_run_samples": clip.longest_flat_run_samples,
-        "flat_top_ratio": _num(clip.flat_sample_count / n, 4),
-        "flat_level_ratio": _num(clip.flat_level, 4),
+        "flat_top_ratio": num(clip.flat_sample_count / n, 4),
+        "flat_level_ratio": num(clip.flat_level, 4),
     }
 
 
 def _click_metrics(click: Any) -> dict[str, Any]:
     return {
         "click_count": click.count,
-        "clicks_per_sec": _num(click.per_second, 2),
+        "clicks_per_sec": num(click.per_second, 2),
         "longest_run_samples": click.longest_run_samples,
     }
 
@@ -818,27 +805,27 @@ def _click_metrics(click: Any) -> dict[str, Any]:
 def _crackle_metrics(crackle: Any) -> dict[str, Any]:
     return {
         "crackle_samples": crackle.sample_count,
-        "crackles_per_sec": _num(crackle.per_second, 2),
+        "crackles_per_sec": num(crackle.per_second, 2),
     }
 
 
 def _noise_metrics(noise: Any) -> dict[str, Any]:
-    return {"floor_dbfs": _num(noise.floor_dbfs, 1)}
+    return {"floor_dbfs": num(noise.floor_dbfs, 1)}
 
 
 def _hum_metrics(hum: Any) -> dict[str, Any]:
     return {
-        "fundamental_hz": _num(hum.fundamental_hz, 1),
-        "prominence_ratio": _num(hum.fundamental_prominence, 2),
+        "fundamental_hz": num(hum.fundamental_hz, 1),
+        "prominence_ratio": num(hum.fundamental_prominence, 2),
     }
 
 
 def _reverb_metrics(reverb: Any) -> dict[str, Any]:
-    return {"late_decay_ratio_db": _num(reverb.late_decay_ratio_db, 2)}
+    return {"late_decay_ratio_db": num(reverb.late_decay_ratio_db, 2)}
 
 
 def _silence_metrics(head: int, tail: int, sr: int) -> dict[str, Any]:
-    return {"head_sec": _num(head / sr, 3), "tail_sec": _num(tail / sr, 3)}
+    return {"head_sec": num(head / sr, 3), "tail_sec": num(tail / sr, 3)}
 
 
 def _suggested_stages(analysis: Any, warnings: list[str]) -> list[dict[str, Any]]:
@@ -869,7 +856,7 @@ def _phase(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     if buffer.n_channels != 2:
         return {"applicable": False, "reason": "needs a stereo file"}
     sr = buffer.sample_rate
-    left, right = (_vector(c) for c in buffer.channels)
+    left, right = (audio_io.as_f32(c) for c in buffer.channels)
     corr = libsonare.metering_stereo_correlation(left, right, sr)
     width = libsonare.metering_stereo_width(left, right, sr)
     p_left = float(np.mean(left.astype(np.float64) ** 2))
@@ -880,9 +867,9 @@ def _phase(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     ms = 20.0 * math.log10(width) if math.isfinite(width) and width > 0 else None
     return {
         "applicable": True,
-        "stereo_correlation": _num(corr),
-        "side_to_mid_db": _num(ms, 2),
-        "mono_fold_loss_db": _num(fold, 2),
+        "stereo_correlation": num(corr),
+        "side_to_mid_db": num(ms, 2),
+        "mono_fold_loss_db": num(fold, 2),
         "flagged": bool(corr < 0 or (fold is not None and fold < MONO_FOLD_LOSS_FLAG_DB)),
     }
 
@@ -903,9 +890,9 @@ def _head_tail(per_channel: list[dict[str, Any]], n: int, joint: Any | None) -> 
 def _crest_db(buffer: audio_io.AudioBuffer) -> float:
     sr = buffer.sample_rate
     if buffer.n_channels == 2:
-        left, right = (_vector(c) for c in buffer.channels)
+        left, right = (audio_io.as_f32(c) for c in buffer.channels)
         return libsonare.metering_crest_factor_db_stereo(left, right, sr)
-    return libsonare.metering_crest_factor_db(_vector(buffer.mono()), sr)
+    return libsonare.metering_crest_factor_db(audio_io.as_f32(buffer.mono()), sr)
 
 
 def _noise_bands(noise: Any, sr: int) -> list[dict[str, Any]]:
@@ -913,9 +900,9 @@ def _noise_bands(noise: Any, sr: int) -> list[dict[str, Any]]:
     bins = libsonare.mastering_repair_noise_band_bins(sr, NOISE_FFT)
     return [
         {
-            "low_hz": _num(bins[k] * sr / NOISE_FFT, 1),
-            "high_hz": _num(min(bins[k + 1] * sr / NOISE_FFT, sr / 2), 1),
-            "floor_dbfs": _num(level, 1),
+            "low_hz": num(bins[k] * sr / NOISE_FFT, 1),
+            "high_hz": num(min(bins[k + 1] * sr / NOISE_FFT, sr / 2), 1),
+            "floor_dbfs": num(level, 1),
         }
         for k, level in enumerate(noise.band_floor_dbfs)
         if bins[k] != bins[k + 1]
@@ -928,21 +915,21 @@ def _mono_compat(buffer: audio_io.AudioBuffer, warnings: list[str]) -> dict[str,
         warnings.append("monoCompat needs a stereo file and was skipped.")
         return {"applicable": False}
     sr = buffer.sample_rate
-    left, right = (_vector(c) for c in buffer.channels)
+    left, right = (audio_io.as_f32(c) for c in buffer.channels)
     whole = libsonare.mastering_analyze_stereo("stereo.monoCompatCheck", left, right, sr)
     bands = libsonare.mastering_analyze_stereo("stereo.monoCompatCheckLogBands", left, right, sr)
     return {
         "applicable": True,
         "likely_mono_compatible": bool(cast(Any, whole).likely_mono_compatible),
-        "stereo_correlation": _num(cast(Any, whole).correlation),
-        "side_to_mid_ratio": _num(cast(Any, whole).width),
+        "stereo_correlation": num(cast(Any, whole).correlation),
+        "side_to_mid_ratio": num(cast(Any, whole).width),
         "mono_peak_db": _db(cast(Any, whole).mono_peak ** 2),
         "side_rms_db": _db(cast(Any, whole).side_rms ** 2),
         "bands": [
             {
-                "low_hz": _num(b.low_hz, 1),
-                "high_hz": _num(b.high_hz, 1),
-                "stereo_correlation": _num(b.correlation),
+                "low_hz": num(b.low_hz, 1),
+                "high_hz": num(b.high_hz, 1),
+                "stereo_correlation": num(b.correlation),
                 "side_rms_db": _db(b.side_rms**2),
             }
             for b in cast(Any, bands).bands
@@ -954,35 +941,35 @@ def _mastering_profile(buffer: audio_io.AudioBuffer, warnings: list[str]) -> dic
     """The mastering assistant's reading of loudness, spectral balance and dynamics."""
     sr = buffer.sample_rate
     if buffer.n_channels == 2:
-        left, right = (_vector(c) for c in buffer.channels)
+        left, right = (audio_io.as_f32(c) for c in buffer.channels)
         profile = libsonare.mastering_audio_profile_stereo(left, right, sr)
     else:
         if buffer.n_channels > 2:
             warnings.append("masteringProfile read the mono downmix of the channels.")
-        profile = libsonare.mastering_audio_profile(_vector(buffer.mono()), sr)
+        profile = libsonare.mastering_audio_profile(audio_io.as_f32(buffer.mono()), sr)
     loud, spec, dyn = profile.loudness, profile.spectral, profile.dynamics
     return {
-        "tempo_bpm": _num(profile.bpm, 2),
-        "tempo_confidence": _num(profile.bpm_confidence, 2),
-        "integrated_lufs": _num(loud.integrated_lufs, 2),
-        "loudness_range_lu": _num(loud.loudness_range_lu, 2),
-        "true_peak_dbtp": _num(loud.true_peak_dbtp, 2),
-        "crest_factor_db": _num(loud.crest_factor_db, 2),
+        "tempo_bpm": num(profile.bpm, 2),
+        "tempo_confidence": num(profile.bpm_confidence, 2),
+        "integrated_lufs": num(loud.integrated_lufs, 2),
+        "loudness_range_lu": num(loud.loudness_range_lu, 2),
+        "true_peak_dbtp": num(loud.true_peak_dbtp, 2),
+        "crest_factor_db": num(loud.crest_factor_db, 2),
         "band_rms_db": {
-            "sub": _num(spec.sub_rms_db, 1),
-            "low": _num(spec.low_rms_db, 1),
-            "low_mid": _num(spec.low_mid_rms_db, 1),
-            "mid": _num(spec.mid_rms_db, 1),
-            "high_mid": _num(spec.high_mid_rms_db, 1),
-            "high": _num(spec.high_rms_db, 1),
-            "air": _num(spec.air_rms_db, 1),
+            "sub": num(spec.sub_rms_db, 1),
+            "low": num(spec.low_rms_db, 1),
+            "low_mid": num(spec.low_mid_rms_db, 1),
+            "mid": num(spec.mid_rms_db, 1),
+            "high_mid": num(spec.high_mid_rms_db, 1),
+            "high": num(spec.high_rms_db, 1),
+            "air": num(spec.air_rms_db, 1),
         },
-        "centroid_hz": _num(spec.centroid_hz, 1),
-        "rolloff_hz": _num(spec.rolloff_hz, 1),
-        "flatness_ratio": _num(spec.flatness, 6),
-        "short_term_loudness_spread_lu": _num(dyn.short_term_lufs_std, 2),
-        "attacks_per_sec": _num(dyn.attack_per_second, 2),
-        "sustain_ratio": _num(dyn.sustain_ratio, 3),
+        "centroid_hz": num(spec.centroid_hz, 1),
+        "rolloff_hz": num(spec.rolloff_hz, 1),
+        "flatness_ratio": num(spec.flatness, 6),
+        "short_term_loudness_spread_lu": num(dyn.short_term_lufs_std, 2),
+        "attacks_per_sec": num(dyn.attack_per_second, 2),
+        "sustain_ratio": num(dyn.sustain_ratio, 3),
     }
 
 
@@ -990,6 +977,24 @@ _CHECKS: dict[str, Callable[[audio_io.AudioBuffer, list[str]], dict[str, Any]]] 
     "monoCompat": _mono_compat,
     "masteringProfile": _mastering_profile,
 }
+
+
+def _issue_row(
+    issue: str,
+    flagged: bool,
+    channel: int | None,
+    metrics: dict[str, Any],
+    fix: str | None,
+    note: str | None,
+) -> dict[str, Any]:
+    return {
+        "issue": issue,
+        "flagged": flagged,
+        "channel": channel,
+        "metrics": metrics,
+        "fix": fix,
+        "note": note,
+    }
 
 
 def _issues(
@@ -1018,14 +1023,14 @@ def _issues(
     ) -> None:
         ch, found = _worst(per_channel, lambda d: severity(d[key]))
         rows.append(
-            {
-                "issue": issue,
-                "flagged": stage in suggested,
-                "channel": ch,
-                "metrics": metrics(found[key]),
-                "fix": f"audio_repair stage '{stage}'" if stage in suggested else None,
-                "note": _reason(analysis, stage) if stage not in suggested else None,
-            }
+            _issue_row(
+                issue,
+                stage in suggested,
+                ch,
+                metrics(found[key]),
+                f"audio_repair stage '{stage}'" if stage in suggested else None,
+                _reason(analysis, stage) if stage not in suggested else None,
+            )
         )
 
     ch, found = _worst(
@@ -1034,18 +1039,18 @@ def _issues(
     clip = found["clipping"]
     clip_metrics = {
         **_clip_metrics(clip, n, found["clip_regions"]),
-        "crest_factor_db": _num(crest_db, 2),
+        "crest_factor_db": num(crest_db, 2),
     }
     clipped = clip.clipped_samples > 0 or clip.flat_run_count >= FLAT_RUNS_FLAG
     rows.append(
-        {
-            "issue": "clipping",
-            "flagged": clipped,
-            "channel": ch,
-            "metrics": clip_metrics,
-            "fix": "audio_repair stage 'declip'" if "declip" in suggested else None,
-            "note": None if "declip" in suggested or not clipped else _reason(analysis, "declip"),
-        }
+        _issue_row(
+            "clipping",
+            clipped,
+            ch,
+            clip_metrics,
+            "audio_repair stage 'declip'" if "declip" in suggested else None,
+            None if "declip" in suggested or not clipped else _reason(analysis, "declip"),
+        )
     )
     stage_issue("clicks", "declick", "clicks", lambda c: c.count, _click_metrics)
     stage_issue("crackle", "decrackle", "crackle", lambda c: c.per_second, _crackle_metrics)
@@ -1053,65 +1058,62 @@ def _issues(
     stage_issue("hum", "dehum", "hum", lambda c: c.fundamental_prominence, _hum_metrics)
     worst_dc = max(range(len(dc)), key=lambda i: abs(dc[i]))
     rows.append(
-        {
-            "issue": "dc_offset",
-            "flagged": abs(dc[worst_dc]) > DC_OFFSET_FLAG,
-            "channel": worst_dc,
-            "metrics": {"dc_offset_ratio": _num(dc[worst_dc], 6)},
-            "fix": "audio_edit op 'dc_remove'" if abs(dc[worst_dc]) > DC_OFFSET_FLAG else None,
-            "note": None,
-        }
+        _issue_row(
+            "dc_offset",
+            abs(dc[worst_dc]) > DC_OFFSET_FLAG,
+            worst_dc,
+            {"dc_offset_ratio": num(dc[worst_dc], 6)},
+            "audio_edit op 'dc_remove'" if abs(dc[worst_dc]) > DC_OFFSET_FLAG else None,
+            None,
+        )
     )
     rows.append(
-        {
-            "issue": "phase",
-            "flagged": bool(phase.get("flagged")),
-            "channel": None,
-            "metrics": {k: v for k, v in phase.items() if k != "flagged"},
-            "fix": None,
-            "note": "Negative correlation or a large mono-fold loss means cancellation in mono."
+        _issue_row(
+            "phase",
+            bool(phase.get("flagged")),
+            None,
+            {k: v for k, v in phase.items() if k != "flagged"},
+            None,
+            "Negative correlation or a large mono-fold loss means cancellation in mono."
             if phase.get("flagged")
             else None,
-        }
+        )
     )
     rows.append(
-        {
-            "issue": "bandwidth",
-            "flagged": bool(bandwidth["limited"]),
-            "channel": None,
-            "metrics": bandwidth,
-            "fix": None,
-            "note": "Content above the limit is missing (low-pass or lossy source)."
+        _issue_row(
+            "bandwidth",
+            bool(bandwidth["limited"]),
+            None,
+            bandwidth,
+            None,
+            "Content above the limit is missing (low-pass or lossy source)."
             if bandwidth["limited"]
             else None,
-        }
+        )
     )
     ch, found = _worst(per_channel, lambda d: d["reverb"].late_decay_ratio_db)
     rows.append(
-        {
-            "issue": "reverb",
-            "flagged": "dereverb" in suggested,
-            "channel": ch,
-            "metrics": _reverb_metrics(found["reverb"]),
-            "fix": "audio_repair stage 'dereverb'" if "dereverb" in suggested else None,
-            "note": "Measurement only: a higher (less negative) ratio means more sustain; "
+        _issue_row(
+            "reverb",
+            "dereverb" in suggested,
+            ch,
+            _reverb_metrics(found["reverb"]),
+            "audio_repair stage 'dereverb'" if "dereverb" in suggested else None,
+            "Measurement only: a higher (less negative) ratio means more sustain; "
             "dereverb is never recommended automatically.",
-        }
+        )
     )
     head, tail = _head_tail(per_channel, n, joint_trim)
     long_silence = max(head, tail) / sr > SILENCE_FLAG_SECONDS
     rows.append(
-        {
-            "issue": "silence",
-            "flagged": long_silence,
-            "channel": None,
-            "metrics": {
-                **_silence_metrics(head, tail, sr),
-                "silent_frame_ratio": _num(silent_ratio, 4),
-            },
-            "fix": "audio_edit op 'trim_silence'" if long_silence else None,
-            "note": None,
-        }
+        _issue_row(
+            "silence",
+            long_silence,
+            None,
+            {**_silence_metrics(head, tail, sr), "silent_frame_ratio": num(silent_ratio, 4)},
+            "audio_edit op 'trim_silence'" if long_silence else None,
+            None,
+        )
     )
     return rows
 
@@ -1144,26 +1146,26 @@ def _diagnose_summary(rows: list[dict[str, Any]], stages: list[dict[str, Any]]) 
 
 async def _diagnose(args: DiagnoseArgs, ctx: ToolContext) -> ToolResult:
     warnings: list[str] = []
-    buffer = await _load(ctx, args.path, args.range, warnings, multichannel=True)
+    buffer = await _load(ctx, args.path, args.range, warnings)
     if buffer.info.path is not None:
         ctx.stem = buffer.info.path.stem
 
     def work() -> dict[str, Any]:
-        per_channel, analysis = _cached(
+        per_channel, analysis = audio_io.cached(
             buffer, "audio_diagnose.detect", {}, lambda: _run_detectors(buffer, ctx)
         )
         sr = buffer.sample_rate
-        dc = [float(libsonare.metering_dc_offset(_vector(c), sr)) for c in buffer.channels]
+        dc = [float(libsonare.metering_dc_offset(audio_io.as_f32(c), sr)) for c in buffer.channels]
         stages = _suggested_stages(analysis, warnings)
-        bandwidth = _cached(
+        bandwidth = audio_io.cached(
             buffer, "audio_diagnose.bandwidth", {}, lambda: bandwidth_limit(buffer.mono(), sr)
         )
         phase = _phase(buffer)
         joint = None
         if buffer.n_channels == 2:
-            left, right = (_vector(c) for c in buffer.channels)
+            left, right = (audio_io.as_f32(c) for c in buffer.channels)
             joint = libsonare.mastering_repair_detect_trim_range_stereo(left, right, sr)
-        silent_ratio = libsonare.metering_silence_ratio(_vector(buffer.mono()), sr)
+        silent_ratio = libsonare.metering_silence_ratio(audio_io.as_f32(buffer.mono()), sr)
         rows = _issues(
             buffer,
             per_channel,
@@ -1209,7 +1211,7 @@ async def _diagnose(args: DiagnoseArgs, ctx: ToolContext) -> ToolResult:
             {"channel": i, **_channel_detectors(found, buffer.frames, buffer.sample_rate)}
             for i, found in enumerate(out["per_channel"])
         ]
-        data["integrated_lufs"] = _num(out["lufs"], 2)
+        data["integrated_lufs"] = num(out["lufs"], 2)
         data["noise_floor_bands"] = out["noise_bands"]
     for check, key in (("monoCompat", "mono_compat"), ("masteringProfile", "mastering_profile")):
         if check in out:
@@ -1266,10 +1268,10 @@ def _band_rows(
             {
                 "band_index": i,
                 "center_hz": OCTAVE_BAND_FIRST_HZ * 2**i,
-                "rt60_sec": _num(value),
-                "edt_sec": _num(edt[i]) if edt is not None and i < len(edt) else None,
-                "c50_db": _num(c50[i], 2) if c50 is not None and i < len(c50) else None,
-                "c80_db": _num(c80[i], 2) if c80 is not None and i < len(c80) else None,
+                "rt60_sec": num(value),
+                "edt_sec": num(edt[i]) if edt is not None and i < len(edt) else None,
+                "c50_db": num(c50[i], 2) if c50 is not None and i < len(c50) else None,
+                "c80_db": num(c80[i], 2) if c80 is not None and i < len(c80) else None,
             }
         )
     return rows
@@ -1278,24 +1280,24 @@ def _band_rows(
 def _ir_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]:
     warnings: list[str] = []
     mono = buffer.mono()
-    crest = libsonare.metering_crest_factor_db(_vector(mono), buffer.sample_rate)
+    crest = libsonare.metering_crest_factor_db(audio_io.as_f32(mono), buffer.sample_rate)
     if crest < IR_MIN_CREST_DB:
         warnings.append(
             f"The input has a crest factor of {crest:.1f} dB, which is unlike an impulse "
             "response; the values may be meaningless. Use mode 'estimate' for recordings."
         )
-    result = libsonare.analyze_impulse_response(_vector(mono), buffer.sample_rate, bands)
+    result = libsonare.analyze_impulse_response(audio_io.as_f32(mono), buffer.sample_rate, bands)
     if not result.is_blind and result.confidence < 0.5:
         warnings.append(
             f"Low confidence ({result.confidence:.2f}): the decay could not be fitted well."
         )
     return {
-        "rt60_sec": _num(result.rt60),
-        "edt_sec": _num(result.edt),
-        "c50_db": _num(result.c50, 2),
-        "c80_db": _num(result.c80, 2),
-        "d50_ratio": _num(result.d50),
-        "confidence": _num(result.confidence, 2),
+        "rt60_sec": num(result.rt60),
+        "edt_sec": num(result.edt),
+        "c50_db": num(result.c50, 2),
+        "c80_db": num(result.c80, 2),
+        "d50_ratio": num(result.d50),
+        "confidence": num(result.confidence, 2),
         "blind": bool(result.is_blind),
         "bands": _band_rows(
             result.rt60_bands, result.edt_bands, result.c50_bands, result.c80_bands
@@ -1307,23 +1309,23 @@ def _ir_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]:
 def _estimate_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]:
     warnings: list[str] = []
     result = libsonare.estimate_room(
-        _vector(buffer.mono()), buffer.sample_rate, n_octave_bands=bands
+        audio_io.as_f32(buffer.mono()), buffer.sample_rate, n_octave_bands=bands
     )
     rows = _band_rows(result.rt60_bands, None, None, None)
     for row, absorption in zip(rows, result.band_absorption, strict=False):
-        row["absorption_ratio"] = _num(absorption)
+        row["absorption_ratio"] = num(absorption)
     unmeasured = acoustics.room_warning(result)
     if unmeasured is not None:
         warnings.append(unmeasured)
     return {
-        "volume_m3": _num(result.volume, 1),
+        "volume_m3": num(result.volume, 1),
         "dimensions": {
-            "length_m": _num(result.length_m, 2),
-            "width_m": _num(result.width_m, 2),
-            "height_m": _num(result.height_m, 2),
+            "length_m": num(result.length_m, 2),
+            "width_m": num(result.width_m, 2),
+            "height_m": num(result.height_m, 2),
         },
-        "drr_db": _num(result.drr_db, 2),
-        "confidence": _num(result.confidence, 2),
+        "drr_db": num(result.drr_db, 2),
+        "confidence": num(result.confidence, 2),
         "bands": rows,
         "warnings": warnings,
     }
@@ -1347,7 +1349,7 @@ def _acoustics_summary(mode: str, out: dict[str, Any]) -> str:
 
 async def _acoustics(args: AcousticsArgs, ctx: ToolContext) -> ToolResult:
     warnings: list[str] = []
-    buffer = await _load(ctx, args.path, args.range, warnings, multichannel=True)
+    buffer = await _load(ctx, args.path, args.range, warnings)
     if args.mode == "estimate":
         audio_io.check_heavy(ACOUSTICS, buffer)
     if buffer.info.path is not None:
@@ -1358,7 +1360,7 @@ async def _acoustics(args: AcousticsArgs, ctx: ToolContext) -> ToolResult:
     await ctx.progress(0.1, "analysing")
 
     def work() -> dict[str, Any]:
-        return _cached(
+        return audio_io.cached(
             buffer,
             f"audio_acoustics.{args.mode}",
             {"bands": args.n_octave_bands},

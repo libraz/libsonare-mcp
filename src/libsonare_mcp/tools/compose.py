@@ -25,9 +25,12 @@ from ..core import audio_io, jobs, paths
 from ..core.catalog import DRUM_STYLES, cantus, list_entries, require_name
 from ..core.errors import ToolError, not_supported
 from ..core.leadsheet import Component, Leadsheet, derive_leadsheet
+from ..core.pitch import PITCH_CLASS_NAMES
 from ..core.project import (
+    DEFAULT_TEMPO_BPM,
     PROJECT_SUFFIX,
     MidiPart,
+    default_tempo,
     load,
     notes,
     reference_kind,
@@ -74,11 +77,12 @@ BACKING_STYLES = {
     "idol": ("synthpop", "pop"),
     "rock": ("standard", "rootFifth"),
 }
-NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 DEFAULT_KEY = "C major"
-DEFAULT_TEMPO_BPM = 120.0
 DEFAULT_METER = {"numerator": 4, "denominator": 4}
+DEFAULT_BARS = 4
 DEFAULT_PROGRESSION_STYLE = "minimal"
+DEFAULT_VOICING_STYLE = "close"
+DEFAULT_CONTOUR = "arch"
 DEFAULT_DRUM_STYLE = "standard"
 DEFAULT_BASS_STYLE = "root"
 DRUM_SECTION = "verse"
@@ -175,9 +179,9 @@ class MidiComposeInput(DetailArgs):
         default=None,
         ge=1,
         le=MAX_BARS,
-        description="Length in bars (1-128). Default: the context's length, else 4. Ignored by "
-        "bass and voicing (the chords set the length), counterMelody and harmonize (the "
-        "melody does).",
+        description=f"Length in bars (1-128). Default: the context's length, else {DEFAULT_BARS}. "
+        "Ignored by bass and voicing (the chords set the length), counterMelody and harmonize "
+        "(the melody does).",
     )
     time_signature: TimeSignatureArg | None = Field(
         default=None,
@@ -255,13 +259,18 @@ def _key_text(row: dict[str, Any]) -> str | None:
     """A key name from a lead-sheet key row (a tonic name for audio, a pitch class for projects)."""
     tonic = row.get("tonic")
     if tonic is None and row.get("tonic_pc") is not None:
-        tonic = NOTE_NAMES[int(row["tonic_pc"])]
+        tonic = PITCH_CLASS_NAMES[int(row["tonic_pc"])]
     mode = row.get("mode")
     return None if tonic is None or mode in (None, "unknown") else f"{tonic} {mode}"
 
 
 def _bar_ppq(meter: dict[str, int]) -> float:
     return meter["numerator"] * 4.0 / meter["denominator"]
+
+
+def _bars_for(length_ppq: float, meter: dict[str, int]) -> int:
+    """Whole bars needed to hold ``length_ppq`` (at least one)."""
+    return max(1, math.ceil(length_ppq / _bar_ppq(meter) - 1e-9))
 
 
 def _resolve_key(text: str) -> dict[str, Any]:
@@ -273,6 +282,13 @@ def _resolve_key(text: str) -> dict[str, Any]:
             f"{TOOL}: key '{text}' is not a key name ({exc}). Write it like 'C major', "
             "'A minor', 'D dorian' or 'F# harmonicMinor'."
         ) from exc
+
+
+def _resolve_piece_key(piece: _Piece) -> dict[str, Any]:
+    """The piece's resolved key; the piece's key text becomes its canonical name."""
+    key = _resolve_key(piece.key)
+    piece.key = _key_name(key)
+    return key
 
 
 def _key_name(resolved: dict[str, Any]) -> str:
@@ -575,7 +591,7 @@ def _setup(args: MidiComposeInput, context: _Context | None) -> _Piece:
     elif sheet and sheet.tempo_segments:
         tempo = [dict(s) for s in sheet.tempo_segments]
     else:
-        tempo = [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
+        tempo = default_tempo()
         if sheet:
             warnings.append(f"the context has no tempo map; wrote {DEFAULT_TEMPO_BPM:g} BPM")
 
@@ -604,13 +620,13 @@ def _setup(args: MidiComposeInput, context: _Context | None) -> _Piece:
 
     bars = args.bars
     if bars is None and context and context.length_ppq:
-        bars = max(1, math.ceil(context.length_ppq / _bar_ppq(meter) - 1e-9))
+        bars = _bars_for(context.length_ppq, meter)
         if bars > MAX_BARS:
             warnings.append(f"the context is {bars} bars long; generated {MAX_BARS}")
             bars = MAX_BARS
     elif bars is None and context:
-        warnings.append("the context's length is not available; used 4 bars")
-    bars = bars or 4
+        warnings.append(f"the context's length is not available; used {DEFAULT_BARS} bars")
+    bars = bars or DEFAULT_BARS
 
     confidence = dict(sheet.confidence) if sheet else {}
     piece = _Piece(key, tempo, meter, bars, warnings=warnings, key_known=key_known)
@@ -708,23 +724,21 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
 
     if part in ("bass", "voicing"):
         segments = _given_chords(args, context)
-        key = _resolve_key(piece.key)
-        piece.key = _key_name(key)
+        key = _resolve_piece_key(piece)
         piece.chords = _chord_rows(segments)
         if part == "bass":
             style = _style_for(args, "bass style", lib.BASS_STYLES, DEFAULT_BASS_STYLE)
             events = _bass_events(args, piece, segments, key, style)
             piece.parts.append(_Part("bass", 1, BASS_PROGRAM, events))
         else:
-            style = _style_for(args, "voicing style", VOICING_STYLES, "close")
+            style = _style_for(args, "voicing style", VOICING_STYLES, DEFAULT_VOICING_STYLE)
             piece.parts.append(
                 _Part("chords", 0, LEAD_PROGRAM, _chord_events(segments, style, key))
             )
-        piece.n_bars = max(1, math.ceil(piece.length_ppq / _bar_ppq(ts) - 1e-9))
+        piece.n_bars = _bars_for(piece.length_ppq, ts)
 
     elif part in ("progression", "backing"):
-        key = _resolve_key(piece.key)
-        piece.key = _key_name(key)
+        key = _resolve_piece_key(piece)
         prog_style = _style_for(
             args, "progression style", _progression_styles(), DEFAULT_PROGRESSION_STYLE
         )
@@ -733,7 +747,7 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
         )
         segments = _spans_to_segments(spans, piece.n_bars * _bar_ppq(ts))
         piece.chords = _chord_rows(segments)
-        voicing = "smooth" if part == "progression" else "close"
+        voicing = "smooth" if part == "progression" else DEFAULT_VOICING_STYLE
         piece.parts.append(_Part("chords", 0, LEAD_PROGRAM, _chord_events(segments, voicing, key)))
         if part == "backing":
             report(0.5, "bass and drums")
@@ -752,21 +766,19 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
 
     elif part == "drums":
         style = _style_for(args, "drum style", DRUM_STYLES, DEFAULT_DRUM_STYLE)
-        piece.key = _key_name(_resolve_key(piece.key))
+        _resolve_piece_key(piece)
         piece.parts.append(_Part("drums", DRUM_CHANNEL, 0, _drum_events(args, piece, style)))
 
     elif part == "motif":
-        style = _style_for(args, "motif contour", CONTOURS, "arch")
-        key = _resolve_key(piece.key)
-        piece.key = _key_name(key)
+        style = _style_for(args, "motif contour", CONTOURS, DEFAULT_CONTOUR)
+        key = _resolve_piece_key(piece)
         cell = lib.generate_motif(
             {"key": key, "bars": piece.n_bars, "ts": ts, "contour": style, "ctx": gen}
         )
         piece.parts.append(_Part("motif", 0, LEAD_PROGRAM, list(lib.motif_to_note_events(cell))))
 
     elif part == "rhythm":
-        key = _resolve_key(piece.key)
-        piece.key = _key_name(key)
+        key = _resolve_piece_key(piece)
         pc = int(key["scale"]["rootPc"])
         pitch = 60 + pc if pc < 6 else 48 + pc
         rhythm = lib.generate_rhythm(ts, bars=piece.n_bars, ctx=gen)
@@ -775,8 +787,7 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
         )
 
     elif part == "melody":
-        key = _resolve_key(piece.key)
-        piece.key = _key_name(key)
+        key = _resolve_piece_key(piece)
         if args.melody is not None:
             reference_notes = _melody_events(args.melody)
             if isinstance(args.melody, str):
@@ -802,10 +813,9 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
         if isinstance(args.melody, str):
             piece.stem = Path(args.melody).stem
         total = max(n["startBeat"] + n["durationBeat"] for n in lead)
-        piece.n_bars = max(1, math.ceil(total / _bar_ppq(ts) - 1e-9))
+        piece.n_bars = _bars_for(total, ts)
         if part == "counterMelody":
-            key = _resolve_key(piece.key)
-            piece.key = _key_name(key)
+            key = _resolve_piece_key(piece)
             if args.chords is not None or (context and context.sheet.chord_segments):
                 segments = _given_chords(args, context)
             else:
@@ -850,7 +860,9 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
             moved = [{**n, "pitch": min(127, max(0, n["pitch"] + shift))} for n in lead]
             piece.parts.append(_Part("melody", 0, LEAD_PROGRAM, _full(moved)))
             piece.parts.append(
-                _Part("chords", 1, LEAD_PROGRAM, _chord_events(segments, "close", key))
+                _Part(
+                    "chords", 1, LEAD_PROGRAM, _chord_events(segments, DEFAULT_VOICING_STYLE, key)
+                )
             )
 
     report(0.9, "writing")

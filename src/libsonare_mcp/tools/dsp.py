@@ -29,7 +29,6 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
 from typing import Any, Literal, cast
 
 import libsonare
@@ -40,6 +39,7 @@ from ..core import acoustics, audio_io, catalog, jobs, paths
 from ..core.audio_io import AudioBuffer, AudioWriteArgs
 from ..core.catalog import ChainEntry, ChainStep
 from ..core.errors import ToolError, unknown_name_message
+from ..core.metering import HIGH_BAND_HZ, LOW_BAND_HZ
 from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange, TimeValue
 
@@ -52,13 +52,13 @@ NAMING_ALLOW: dict[str, str] = {
     "value": "a processor parameter's value, in the unit its catalog entry names",
 }
 
-LOW_BAND_HZ = 250.0
-HIGH_BAND_HZ = 4000.0
 BAND_FRAME = 8192
 # Base preset of the mastering assistant's suggestions (its own default).
 ASSISTANT_BASE_PRESET = "streaming"
 # Shortfall below the loudness target that triggers one re-targeted mastering pass.
 RETARGET_MIN_LU = 0.1
+# Shortfall below the loudness target that earns a warning on the result.
+TARGET_SHORTFALL_WARN_LU = 0.5
 MAX_CHAIN_STEPS = 64
 MAX_AUTOMATION_LANES = 64
 MAX_AUTOMATION_POINTS = 1024
@@ -105,9 +105,14 @@ RANGE_FIELD = Field(
 # --- shared helpers -------------------------------------------------------------------------
 
 
+def _writable(row: Sequence[float] | np.ndarray) -> np.ndarray:
+    """A writable contiguous float32 copy of one channel (libsonare wraps buffers in place)."""
+    return np.array(row, dtype=np.float32, copy=True)
+
+
 def _planes(data: np.ndarray) -> list[np.ndarray]:
-    """Writable contiguous float32 rows (libsonare wraps buffers without copying)."""
-    return [np.array(row, dtype=np.float32, copy=True) for row in np.atleast_2d(data)]
+    """Writable contiguous float32 rows."""
+    return [_writable(row) for row in np.atleast_2d(data)]
 
 
 def _stack(rows: Sequence[Sequence[float] | np.ndarray]) -> np.ndarray:
@@ -142,7 +147,7 @@ def _band_balance(mono: np.ndarray, sample_rate: int) -> dict[str, float | None]
 def _measure(data: np.ndarray, sample_rate: int) -> dict[str, Any]:
     """Integrated LUFS (BS.1770 channel sum), true peak, LRA and band balance."""
     data = np.atleast_2d(np.asarray(data, dtype=np.float32))
-    interleaved = np.ascontiguousarray(data.T).reshape(-1)
+    interleaved = audio_io.interleave(data)
     loud = libsonare.lufs_interleaved(interleaved, data.shape[0], sample_rate)
     peak = max(libsonare.metering_true_peak_dbtp(row, sample_rate) for row in _planes(data))
     return {
@@ -184,10 +189,6 @@ def _load(
     buffer = audio_io.load_range(tool, path, window, warnings)
     audio_io.require_channels(tool, buffer, allow_multichannel=multichannel)
     return buffer
-
-
-def _stem(buffer: AudioBuffer, fallback: str) -> str:
-    return buffer.info.path.stem if buffer.info.path is not None else Path(fallback).stem
 
 
 def _window_json(buffer: AudioBuffer) -> dict[str, Any] | None:
@@ -256,10 +257,10 @@ def _apply_chain(
             res = libsonare.mastering_apply_processor_stereo(
                 name, planes[0], planes[1], sample_rate, params
             )
-            planes = _planes(_stack([res.left, res.right]))
+            planes = [_writable(res.left), _writable(res.right)]
         else:
             res = libsonare.mastering_apply_processor(name, planes[0], sample_rate, params)
-            planes = _planes(_stack([res.samples]))
+            planes = [_writable(res.samples)]
         _substitution_warning(res.non_finite_substitution_count, warnings)
         steps.append(
             {"processor": name, "params": params, "applied_gain_db": _r(res.applied_gain_db)}
@@ -568,7 +569,7 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
     buffer = await jobs.run_blocking(
         _load, PROCESS, args.path, args.range, warnings, multichannel=render, ctx=ctx
     )
-    stem = _stem(buffer, args.path)
+    stem = audio_io.stem(buffer, args.path)
     ctx.stem = stem
     entries = catalog.validate_chain(PROCESS, args.chain, sample_rate=buffer.sample_rate)
     _check_mono_chain(PROCESS, entries, buffer.n_channels, "")
@@ -772,7 +773,7 @@ class MasterArgs(AudioWriteArgs, DetailArgs):
 
 def _integrated(data: np.ndarray, sample_rate: int) -> float:
     data = np.atleast_2d(data)
-    interleaved = np.ascontiguousarray(np.asarray(data, np.float32).T).reshape(-1)
+    interleaved = audio_io.interleave(np.asarray(data, np.float32))
     return float(
         libsonare.lufs_interleaved(interleaved, data.shape[0], sample_rate).integrated_lufs
     )
@@ -800,9 +801,6 @@ def _master_call(
     ctx: ToolContext,
     progress: Callable[[float, str | None], None],
 ) -> Any:
-    def on_progress(fraction: float, stage: str) -> None:
-        progress(fraction, stage)
-
     name: Any = preset
     if len(planes) == 2:
         return libsonare.master_audio_stereo(
@@ -811,7 +809,7 @@ def _master_call(
             sample_rate,
             preset=name,
             overrides=overrides,
-            on_progress=on_progress,
+            on_progress=progress,
             cancel=ctx.cancelled,
         )
     return libsonare.master_audio(
@@ -819,7 +817,7 @@ def _master_call(
         sample_rate,
         preset=name,
         overrides=overrides,
-        on_progress=on_progress,
+        on_progress=progress,
         cancel=ctx.cancelled,
     )
 
@@ -917,7 +915,7 @@ def _resolve_master(
 async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
     warnings: list[str] = []
     buffer = await jobs.run_blocking(_load, MASTER, args.path, args.range, warnings, ctx=ctx)
-    stem = _stem(buffer, args.path)
+    stem = audio_io.stem(buffer, args.path)
     ctx.stem = stem
     ref = None
     if args.reference is not None:
@@ -959,19 +957,15 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
                 args_target = ref_lufs
             if not args.dry_run:
                 planes = [
-                    _planes(
-                        _stack(
-                            [
-                                libsonare.mastering_apply_pair_processor(
-                                    "match.applyMatchEq",
-                                    p,
-                                    ref_mono,
-                                    sr,
-                                    reference_sample_rate=ref.sample_rate,
-                                ).samples
-                            ]
-                        )
-                    )[0]
+                    _writable(
+                        libsonare.mastering_apply_pair_processor(
+                            "match.applyMatchEq",
+                            p,
+                            ref_mono,
+                            sr,
+                            reference_sample_rate=ref.sample_rate,
+                        ).samples
+                    )
                     for p in planes
                 ]
         resolved = args.model_copy(update={"target_lufs": args_target})
@@ -1013,7 +1007,7 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
             out["loudness_passes"].append(_r(second.output_lufs))
             if abs(second.output_lufs - target) < abs(result.output_lufs - target):
                 result = second
-        if target is not None and result.output_lufs < target - 0.5:
+        if target is not None and result.output_lufs < target - TARGET_SHORTFALL_WARN_LU:
             warnings.append(
                 f"the output reached {result.output_lufs:.2f} LUFS, short of the {target:g} "
                 "LUFS target: the true-peak ceiling limits it. Raise ceiling_dbtp or lower "
@@ -1215,6 +1209,15 @@ def _validate_stages(stages: Sequence[RepairStage], sample_rate: int) -> list[An
     return out
 
 
+def _stage_settings(stage: Any) -> dict[str, Any]:
+    """A repair stage record's settings that are set, by field name."""
+    return {
+        item.name: getattr(stage, item.name)
+        for item in dataclasses.fields(stage)
+        if item.name != "stage" and getattr(stage, item.name) is not None
+    }
+
+
 def _room_dereverb(
     stages: Sequence[Any], buffer: AudioBuffer, warnings: list[str]
 ) -> tuple[list[Any], dict[str, Any] | None]:
@@ -1230,11 +1233,7 @@ def _room_dereverb(
     room: dict[str, Any] | None = None
     for stage in stages:
         if stage.stage == "dereverb":
-            kept = {
-                item.name: getattr(stage, item.name)
-                for item in dataclasses.fields(stage)
-                if item.name != "stage" and getattr(stage, item.name) is not None
-            }
+            kept = _stage_settings(stage)
             config = libsonare.mastering_repair_dereverb_config_for_room(
                 estimate, **cast(Any, kept)
             )
@@ -1252,11 +1251,7 @@ def _stage_json(stage: Any, detail: str) -> dict[str, Any]:
     """A stage record for a response: its settings only at detail 'full'."""
     out: dict[str, Any] = {"stage": stage.stage}
     if detail == "full":
-        settings = {
-            _camel(item.name): getattr(stage, item.name)
-            for item in dataclasses.fields(stage)
-            if item.name != "stage" and getattr(stage, item.name) is not None
-        }
+        settings = {_camel(name): value for name, value in _stage_settings(stage).items()}
         out["params"] = _named(settings)
     return out
 
@@ -1267,7 +1262,7 @@ async def _repair(args: RepairArgs, ctx: ToolContext) -> ToolResult:
     buffer = await jobs.run_blocking(
         _load, REPAIR, args.path, args.range, warnings, multichannel=multichannel, ctx=ctx
     )
-    stem = _stem(buffer, args.path)
+    stem = audio_io.stem(buffer, args.path)
     ctx.stem = stem
     sr = buffer.sample_rate
     explicit = _validate_stages(args.stages, sr) if args.stages else None
@@ -1313,7 +1308,7 @@ async def _repair(args: RepairArgs, ctx: ToolContext) -> ToolResult:
                 _planes(buffer.channels),
                 sr,
                 stages=stages,
-                on_progress=lambda f, s: progress(f, s),
+                on_progress=progress,
                 cancel=ctx.cancelled,
             )
             data = _stack(applied.channels)
