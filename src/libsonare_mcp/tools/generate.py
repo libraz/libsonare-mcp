@@ -517,7 +517,8 @@ def _from_features(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str,
     feature = cast(str, args.feature_kind)
     n_fft = args.n_fft
     hop = args.hop_length
-    effective_hop = hop or (512 if feature in ("cqt", "vqt") else (n_fft or 2048) // 4)
+    default_fft = (rows - 1) * 2 if feature == "stft" else 2048
+    effective_hop = hop or (512 if feature in ("cqt", "vqt") else (n_fft or default_fft) // 4)
     if frames * effective_hop / rate > MAX_GENERATE_SECONDS:
         raise ToolError(
             f"{GENERATE}: the features cover {frames * effective_hop / rate:.0f} s, over the "

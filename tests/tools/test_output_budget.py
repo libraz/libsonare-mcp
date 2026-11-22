@@ -135,3 +135,13 @@ async def test_separated_parts_are_sized_before_the_split(call_tool, server, tmp
     text, result = await call_tool("audio_separate", args, server=server)
     assert result.is_error, text
     assert "5 parts would make 480,000 samples (240,000 frames x 2 channels)" in text, text
+
+
+async def test_stft_features_are_sized_by_their_own_fft(call_tool, server, tmp_path, budget):
+    # 513 rows mean n_fft 1024 and a 256-sample hop: 100 frames are about 26,000 samples.
+    path = tmp_path / "stft.npy"
+    np.save(path, np.ones((513, 100), np.float32))
+    budget(30_000)
+    args = {"kind": "fromFeatures", "feature_kind": "stft", "features_path": str(path)}
+    text, result = await call_tool("audio_generate", args, server=server)
+    assert not result.is_error, text
