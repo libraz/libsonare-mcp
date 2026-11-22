@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sys
 import threading
 import time
 
@@ -10,7 +9,6 @@ import numpy as np
 import pytest
 
 from libsonare_mcp.core import jobs
-from libsonare_mcp.core.errors import ToolError
 from libsonare_mcp.core.schema import ToolContext
 
 pytestmark = pytest.mark.anyio
@@ -23,22 +21,22 @@ def fresh_limiter():
     jobs.reset()
 
 
-def _reverb(samples: np.ndarray) -> int:
-    return len(libsonare.mastering_process("effects.reverb.fdn", samples, 48000, None).samples)
+def _resample(samples: np.ndarray) -> int:
+    return len(libsonare.resample(samples, 48000, 44100))
 
 
 async def test_native_calls_overlap() -> None:
-    samples = (np.random.default_rng(0).standard_normal(48000 * 60) * 0.1).astype(np.float32)
+    samples = (np.random.default_rng(0).standard_normal(48000 * 240) * 0.1).astype(np.float32)
     ctx = ToolContext(tool="t")
-    await jobs.run_blocking(_reverb, samples, ctx=ctx)  # warm-up
+    await jobs.run_blocking(_resample, samples, ctx=ctx)  # warm-up
     start = time.perf_counter()
-    await jobs.run_blocking(_reverb, samples, ctx=ctx)
+    await jobs.run_blocking(_resample, samples, ctx=ctx)
     single = time.perf_counter() - start
 
     results: list[int] = []
 
     async def one() -> None:
-        results.append(await jobs.run_blocking(_reverb, samples, ctx=ctx))
+        results.append(await jobs.run_blocking(_resample, samples, ctx=ctx))
 
     start = time.perf_counter()
     async with anyio.create_task_group() as tg:
@@ -126,20 +124,3 @@ async def test_thread_progress_maps_into_span() -> None:
     await jobs.run_blocking(work, ctx=ctx)
     assert seen == [(0.5, "decode"), (0.75, None), (1.0, "done")]
     jobs.thread_progress(None)(0.5, None)  # no context: a no-op
-
-
-async def test_run_process_feeds_stdin_and_reports_exit() -> None:
-    echo = [sys.executable, "-c", "import sys; sys.stdout.write(sys.stdin.read().upper())"]
-    done = await jobs.run_process(echo, stdin_bytes=b"abc", timeout=30, ctx=None)
-    assert done.returncode == 0 and done.stdout == b"ABC"
-    fail = [sys.executable, "-c", "import sys; sys.stderr.write('x'); sys.exit(3)"]
-    done = await jobs.run_process(fail, timeout=30, ctx=None)
-    assert done.returncode == 3 and done.stderr == b"x"
-
-
-async def test_run_process_timeout_and_missing() -> None:
-    slow = [sys.executable, "-c", "import time; time.sleep(5)"]
-    with pytest.raises(ToolError, match=r"did not finish within 0\.3 s"):
-        await jobs.run_process(slow, timeout=0.3, ctx=ToolContext(tool="theory_call"))
-    with pytest.raises(ToolError, match="not found"):
-        await jobs.run_process(["/nonexistent/bin/x"], timeout=5, ctx=None)

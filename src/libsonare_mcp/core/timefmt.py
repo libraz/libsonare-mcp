@@ -1,80 +1,65 @@
-"""Audio time values: seconds as a number or as ``m:ss`` / ``m:ss.fff`` / ``h:mm:ss[.fff]``.
+"""Audio time values: numbers of seconds, and a window ``start_sec`` / ``end_sec`` on a file.
 
-Out-of-window times are rejected, never clamped: a clamped time is a silent wrong answer.
+A window that starts inside the audio but ends past it is clipped to the length and the
+clip is reported as a warning; one that starts at or past the end is rejected.
 """
 
 from __future__ import annotations
 
-import math
-import re
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, WithJsonSchema, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .errors import ToolError
 
-_CLOCK = re.compile(r"^(?:(\d+):)?(\d+):(\d{1,2}(?:\.\d+)?)$")
-
-TIME_HELP = "seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'"
-
-
-def parse_time(value: object) -> float:
-    """Parse a time value into non-negative finite seconds; raise ValueError otherwise."""
-    if isinstance(value, bool) or not isinstance(value, int | float | str):
-        raise ValueError(f"expected {TIME_HELP}")
-    if isinstance(value, int | float):
-        seconds = float(value)
-    else:
-        match = _CLOCK.match(value.strip())
-        if match is None:
-            raise ValueError(f"'{value}' is not a time; expected {TIME_HELP}")
-        hours, minutes, secs = match.groups()
-        if float(secs) >= 60 or (hours is not None and int(minutes) >= 60):
-            raise ValueError(f"'{value}' has a field out of range; expected {TIME_HELP}")
-        seconds = int(hours or 0) * 3600 + int(minutes) * 60 + float(secs)
-    if not math.isfinite(seconds):
-        raise ValueError(f"time must be finite; expected {TIME_HELP}")
-    if seconds < 0:
-        raise ValueError(f"time must not be negative (received {seconds})")
-    return seconds + 0.0  # normalizes -0.0 to 0.0
-
-
-TimeValue = Annotated[
-    float,
-    BeforeValidator(parse_time),
-    WithJsonSchema({"anyOf": [{"type": "number", "minimum": 0}, {"type": "string"}]}),
-]
+TimeValue = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
 class TimeRange(BaseModel):
-    """A half-open audio window ``[start, end)`` in seconds."""
+    """A half-open audio window ``[start_sec, end_sec)`` in seconds."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    start: TimeValue = Field(description=f"Window start, {TIME_HELP}.")
-    end: TimeValue = Field(description=f"Window end, {TIME_HELP}; must be after start.")
+    start_sec: TimeValue = Field(description="Window start in seconds from the file start.")
+    end_sec: TimeValue = Field(
+        description="Window end in seconds; must be after start_sec. Clipped to the file length."
+    )
 
     @model_validator(mode="after")
     def _ordered(self) -> TimeRange:
-        if self.end <= self.start:
+        if self.end_sec <= self.start_sec:
             raise ValueError(
-                f"range.end ({self.end}) must be greater than range.start ({self.start})"
+                f"end_sec ({self.end_sec}) must be greater than start_sec ({self.start_sec})"
             )
         return self
 
 
-def check_range(tool: str, window: TimeRange | None, duration: float) -> tuple[float, float]:
-    """Resolve ``window`` against a file's duration; reject it if it does not fit."""
+def check_range(
+    tool: str, window: TimeRange | None, duration: float
+) -> tuple[float, float, str | None]:
+    """Resolve ``window`` against a file's duration as ``(start, end, warning)``.
+
+    ``warning`` is set when ``end_sec`` was clipped to the duration. A window starting at
+    or past the end of the audio is rejected.
+    """
     if window is None:
-        return 0.0, duration
-    start, end = window.start, window.end
-    if end > duration + 1e-9:
+        return 0.0, duration, None
+    start, end = window.start_sec, window.end_sec
+    if start >= duration - 1e-9:
         raise ToolError(
-            f"{tool}: range end {format_time(end)} is past the end of the audio "
-            f"(length {format_time(duration)} = {duration:.3f} s). "
-            f"Pass a range inside 0..{duration:.3f}."
+            f"{tool}: start_sec {start:g} is not inside the audio (length {duration:.3f} s). "
+            f"Pass a start_sec below {duration:.3f}."
         )
-    return start, end
+    if end > duration + 1e-9:
+        return (
+            start,
+            duration,
+            (
+                f"end_sec {end:g} is past the end of the audio; clipped to the length "
+                f"{duration:.3f} s"
+            ),
+        )
+    return start, end, None
 
 
 def format_time(seconds: float) -> str:

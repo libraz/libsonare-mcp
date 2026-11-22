@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from libsonare import _ffi
 
 from libsonare_mcp.core import cache
 
@@ -96,13 +97,28 @@ def test_analysis_cache_bypass_and_errors() -> None:
     assert c.stats()["entries"] == 0
 
 
+def test_analysis_key_includes_library_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    key = cache.AnalysisCache.make_key(("/x.wav", 1, 2), "tempo", None, None)
+    assert cache.library_key() in key
+    mtime_ns, abi = cache.library_key()
+    assert mtime_ns > 0 and abi == _ffi.EXPECTED_ABI_VERSION
+
+    monkeypatch.setattr(cache, "library_key", lambda: (mtime_ns + 1, abi))
+    assert cache.AnalysisCache.make_key(("/x.wav", 1, 2), "tempo", None, None) != key
+
+
 def test_normalize_args_handles_numpy_and_models() -> None:
     from libsonare_mcp.core.timefmt import TimeRange
 
     text = cache.normalize_args(
-        {"z": np.float32(1.5), "a": np.arange(2), "r": TimeRange(start=0, end=1), "p": Path("/a")}
+        {
+            "z": np.float32(1.5),
+            "a": np.arange(2),
+            "r": TimeRange(start_sec=0, end_sec=1),
+            "p": Path("/a"),
+        }
     )
-    assert text == '{"a":[0,1],"p":"/a","r":{"end":1.0,"start":0.0},"z":1.5}'
+    assert text == '{"a":[0,1],"p":"/a","r":{"end_sec":1.0,"start_sec":0.0},"z":1.5}'
     with pytest.raises(TypeError):
         cache.normalize_args({"o": object()})
 

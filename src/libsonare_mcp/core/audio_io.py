@@ -234,14 +234,17 @@ def _cannot_read(tool: str, path: Path, why: str) -> ToolError:
     )
 
 
+_UNREADABLE_CODES = (libsonare.ErrorCode.INVALID_FORMAT, libsonare.ErrorCode.DECODE_FAILED)
+
+
 def _decode_libsonare(tool: str, path: Path) -> tuple[np.ndarray, int]:
     try:
-        data, sr = libsonare.decode_channels(path.read_bytes())
-    except Exception as exc:
-        if getattr(exc, "code_name", None) is None:
+        decoded = libsonare.decode_channels(path.read_bytes())
+    except libsonare.SonareError as exc:
+        if exc.code not in _UNREADABLE_CODES:
             raise
         raise _cannot_read(tool, path, str(exc)) from exc
-    return np.asarray(data, dtype=np.float32), int(sr)
+    return np.asarray(decoded.channels, dtype=np.float32), int(decoded.sample_rate)
 
 
 def _decode_soundfile(tool: str, path: Path) -> tuple[np.ndarray, int]:
@@ -364,19 +367,32 @@ def load_audio(tool: str, path_str: str) -> AudioBuffer:
     return buffer
 
 
-def slice_range(tool: str, buffer: AudioBuffer, window: TimeRange | None) -> AudioBuffer:
-    """The part of ``buffer`` inside ``window`` (whole buffer for ``None``); rejects overruns."""
+def slice_range(
+    tool: str,
+    buffer: AudioBuffer,
+    window: TimeRange | None,
+    warnings: list[str] | None = None,
+) -> AudioBuffer:
+    """The part of ``buffer`` inside ``window`` (whole buffer for ``None``).
+
+    An ``end_sec`` past the end is clipped and, when ``warnings`` is given, reported there;
+    a ``start_sec`` past the end is rejected.
+    """
     if window is None:
         return buffer
-    start, end = check_range(tool, window, buffer.duration)
+    start, end, warning = check_range(tool, window, buffer.duration)
+    if warning is not None and warnings is not None:
+        warnings.append(warning)
     first = round(start * buffer.sample_rate)
     last = max(first + 1, min(round(end * buffer.sample_rate), buffer.frames))
     return replace(buffer, channels=buffer.channels[:, first:last], window=(start, end))
 
 
-def load_range(tool: str, path_str: str, window: TimeRange | None) -> AudioBuffer:
+def load_range(
+    tool: str, path_str: str, window: TimeRange | None, warnings: list[str] | None = None
+) -> AudioBuffer:
     """:func:`load_audio` followed by :func:`slice_range`."""
-    return slice_range(tool, load_audio(tool, path_str), window)
+    return slice_range(tool, load_audio(tool, path_str), window, warnings)
 
 
 def check_heavy(tool: str, buffer: AudioBuffer) -> None:

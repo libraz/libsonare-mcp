@@ -1,14 +1,16 @@
 """Process-wide caches: decoded audio by file identity and analysis results by call.
 
 Keys start with ``(realpath, mtime_ns, size)``, so an edited file gets a new key and
-nothing needs invalidating. Both caches are LRU and lock-guarded, so worker threads may
-use them freely. A value is computed outside the lock: two concurrent misses on one key
-both compute and the later result wins. Cached values are shared; callers must not
-mutate them.
+nothing needs invalidating. Analysis keys also carry the identity of the loaded libsonare
+library, so results computed by a rebuilt library are never served.
+Both caches are LRU and lock-guarded, so worker threads may use them freely.
+A value is computed outside the lock: two concurrent misses on one key both compute and the
+later result wins. Cached values are shared; callers must not mutate them.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import threading
@@ -18,6 +20,7 @@ from pathlib import Path
 from typing import Any, Generic, TypeVar
 
 import numpy as np
+from libsonare import _ffi
 from pydantic import BaseModel
 
 CACHE_MB_ENV = "SONARE_MCP_CACHE_MB"
@@ -25,6 +28,7 @@ DEFAULT_CACHE_MB = 1024
 ANALYSIS_ENTRIES = 512
 
 FileKey = tuple[str, int, int]
+LibraryKey = tuple[int, int]
 V = TypeVar("V")
 R = TypeVar("R")
 
@@ -34,6 +38,12 @@ def file_key(path: Path) -> FileKey:
     real = os.path.realpath(path)
     st = os.stat(real)
     return (real, st.st_mtime_ns, st.st_size)
+
+
+@functools.cache
+def library_key() -> LibraryKey:
+    """The identity of the loaded libsonare: its library file's ``mtime_ns`` and ABI version."""
+    return (os.stat(_ffi.resolved_library_path()).st_mtime_ns, _ffi.EXPECTED_ABI_VERSION)
 
 
 class DecodeCache(Generic[V]):
@@ -106,11 +116,11 @@ def normalize_args(args: Mapping[str, Any] | BaseModel | None) -> str:
     )
 
 
-AnalysisKey = tuple[Hashable, str, str, tuple[float, float] | None]
+AnalysisKey = tuple[Hashable, LibraryKey, str, str, tuple[float, float] | None]
 
 
 class AnalysisCache:
-    """An LRU of analysis results keyed by (audio key, function, normalized args, range)."""
+    """An LRU of analysis results keyed by (audio key, library, function, args, range)."""
 
     def __init__(self, max_entries: int = ANALYSIS_ENTRIES) -> None:
         self.max_entries = max_entries
@@ -125,7 +135,7 @@ class AnalysisCache:
         window: tuple[float, float] | None = None,
     ) -> AnalysisKey:
         """Build the key for one analysis call."""
-        return (audio_key, function, normalize_args(args), window)
+        return (audio_key, library_key(), function, normalize_args(args), window)
 
     def get_or_compute(
         self,

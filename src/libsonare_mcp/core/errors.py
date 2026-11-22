@@ -1,18 +1,21 @@
 """Tool-level errors and the translation of every failure into a fix-it message.
 
 Every failure a tool call can hit ends up as one string of the form
-``<tool>: <what is wrong> (<values>). <how to fix it>`` and is returned as an
-``isError`` result, never as a JSON-RPC error. Library exceptions are matched by
-attribute rather than by import so a missing native library cannot break this module.
+``<tool>: <what is wrong>. <how to fix it>`` and is returned as an ``isError``
+result, never as a JSON-RPC error. Library exceptions are classified by type and error
+code only; the library's own message is carried through verbatim and never parsed.
 """
 
 from __future__ import annotations
 
 import difflib
 import json
-from collections.abc import Iterable, Mapping
+import shutil
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+import libcantus
+import libsonare
 from pydantic import ValidationError
 
 
@@ -86,47 +89,175 @@ def validation_message(tool: str, err: ValidationError, known: Iterable[str]) ->
     return f"{tool}: invalid arguments: {detail}. Fix the listed arguments and call again."
 
 
-_SONARE_HINTS = {
-    "FileNotFound": "the file does not exist; check the path",
-    "InvalidFormat": "the file is not in a readable audio format",
-    "DecodeFailed": "the file could not be decoded; it may be empty or corrupt",
-    "OutOfMemory": "the input is too large; pass a shorter 'range'",
-    "NotSupported": "this libsonare build does not include the feature",
-    "Cancelled": "the operation was cancelled",
-    "EncodeFailed": "encoding the output failed; try another output format",
-    "AbiMismatch": "libsonare's native library does not match its Python package; reinstall it",
+INTERNAL_FIX = "Retrying this call will not help; report the arguments and this message."
+_ARGUMENT_FIX = "Change the argument it names"
+_MAX_ARGUMENTS_CHARS = 400
+
+# What went wrong and how to fix it, for every libsonare error code.
+_SONARE_HINTS: dict[libsonare.ErrorCode, tuple[str, str | Callable[[], str]]] = {
+    libsonare.ErrorCode.OK: ("libsonare reported a failure without an error code", INTERNAL_FIX),
+    libsonare.ErrorCode.FILE_NOT_FOUND: (
+        "libsonare could not find the file",
+        "Check that the path exists and is readable.",
+    ),
+    libsonare.ErrorCode.INVALID_FORMAT: (
+        "libsonare does not read this file format",
+        lambda: _invalid_format_fix(),
+    ),
+    libsonare.ErrorCode.DECODE_FAILED: (
+        "libsonare could not decode the file",
+        "The file is corrupt or empty; re-export it from its source.",
+    ),
+    libsonare.ErrorCode.INVALID_PARAMETER: (
+        "libsonare refused a value",
+        f"{_ARGUMENT_FIX}; if it names none of this tool's arguments, it was computed "
+        "from the arguments received.",
+    ),
+    libsonare.ErrorCode.OUT_OF_MEMORY: (
+        "libsonare ran out of memory",
+        "Use a shorter range (start_sec / end_sec) or fewer tracks.",
+    ),
+    libsonare.ErrorCode.NOT_SUPPORTED: (
+        "this libsonare build does not provide the feature",
+        "Call music_capabilities to see what this build offers.",
+    ),
+    libsonare.ErrorCode.INVALID_STATE: (
+        "libsonare refused the call in its current state",
+        INTERNAL_FIX,
+    ),
+    libsonare.ErrorCode.CANCELLED: (
+        "the operation was cancelled",
+        "Call again if the result is still needed.",
+    ),
+    libsonare.ErrorCode.ENCODE_FAILED: (
+        "libsonare could not encode the output",
+        "Choose another output format, such as wav or flac.",
+    ),
+    libsonare.ErrorCode.ABI_MISMATCH: (
+        "libsonare's native library does not match its Python package",
+        "Reinstall libsonare so both come from the same release.",
+    ),
+    libsonare.ErrorCode.STALE_RESULT: (
+        "libsonare returned a result that is no longer valid",
+        INTERNAL_FIX,
+    ),
+    libsonare.ErrorCode.UNKNOWN: ("libsonare reported an unknown error", INTERNAL_FIX),
 }
 
-_CANTUS_HINTS = {
-    "INVALID_INPUT": "an input was rejected by libcantus",
-    "NO_SOLUTION": "the request is valid but has no solution",
-    "BUDGET_EXCEEDED": "the request exceeds the generation budget; shorten the input",
+# What went wrong and how to fix it, for every libcantus error code.
+_CANTUS_HINTS: dict[libcantus.ErrorCode, tuple[str, str]] = {
+    libcantus.ErrorCode.INVALID_INPUT: (
+        "libcantus rejected an input",
+        f"{_ARGUMENT_FIX}.",
+    ),
+    libcantus.ErrorCode.NO_SOLUTION: (
+        "the request is valid but libcantus found no solution",
+        "Relax the constraints or change the input, then call again.",
+    ),
+    libcantus.ErrorCode.BUDGET_EXCEEDED: (
+        "the request exceeds libcantus's generation budget",
+        "Shorten the input or ask for less.",
+    ),
+    libcantus.ErrorCode.HOST_TYPE_ERROR: (
+        "libcantus received an argument of the wrong type",
+        "Pass the types the operation's signature lists.",
+    ),
+    libcantus.ErrorCode.UNKNOWN_OP: (
+        "libcantus does not know the requested operation",
+        "Check the operation name against theory_lookup.",
+    ),
+    libcantus.ErrorCode.BAD_REQUEST: (
+        "libcantus could not read the request",
+        "Check the arguments against the operation's signature.",
+    ),
+    libcantus.ErrorCode.CALLBACK_FAILED: ("a callback passed to libcantus failed", INTERNAL_FIX),
+    libcantus.ErrorCode.RELEASED_HANDLE: ("libcantus was given a released handle", INTERNAL_FIX),
+    libcantus.ErrorCode.INTERNAL: ("libcantus failed internally", INTERNAL_FIX),
 }
 
 
-def library_message(tool: str, exc: BaseException, args: Mapping[str, Any] | None = None) -> str:
-    """Translate a libsonare or libcantus exception into the fix-it message format."""
-    received = f" Arguments received: {_short(dict(args))}." if args else ""
-    code_name = getattr(exc, "code_name", None)
-    if isinstance(code_name, str):
-        if code_name == "InvalidParameter":
-            return (
-                f"{tool}: libsonare rejected a parameter ({exc}).{received} "
-                "Check the values against music_catalog and the tool description."
-            )
-        hint = _SONARE_HINTS.get(code_name, "libsonare reported an error")
-        return f"{tool}: {hint} ({code_name}: {exc}).{received}"
-    code = getattr(exc, "code", None)
-    name = getattr(code, "name", None)
-    if isinstance(name, str) and type(exc).__module__.startswith("libcantus"):
-        hint = _CANTUS_HINTS.get(name, "libcantus reported an error")
+def _invalid_format_fix() -> str:
+    if shutil.which("ffmpeg") is None:
+        return "Install ffmpeg to read more formats, or convert the file to WAV or FLAC."
+    return "Re-export the file as WAV or FLAC; ffmpeg is available but did not read it either."
+
+
+def _compact(args: Mapping[str, Any] | None) -> str:
+    text = json.dumps(dict(args or {}), ensure_ascii=False, separators=(",", ":"), default=str)
+    return text if len(text) <= _MAX_ARGUMENTS_CHARS else text[: _MAX_ARGUMENTS_CHARS - 3] + "..."
+
+
+def _sentence(text: str) -> str:
+    return text.strip().rstrip(".")
+
+
+def _from_libsonare_frame(exc: BaseException) -> bool:
+    """Whether the innermost frame of ``exc``'s traceback is code of the libsonare package."""
+    tb = exc.__traceback__
+    if tb is None:
+        return False
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    module = tb.tb_frame.f_globals.get("__name__", "")
+    return isinstance(module, str) and (module == "libsonare" or module.startswith("libsonare."))
+
+
+def _refused_value(
+    tool: str,
+    exc: BaseException,
+    args: Mapping[str, Any] | None,
+    conversions: Mapping[str, str] | None,
+) -> str:
+    text = (
+        f"{tool}: libsonare refused a value: {_sentence(str(exc))}. "
+        f"{_ARGUMENT_FIX}; if it names none of this tool's arguments, it was computed from: "
+        f"{_compact(args)}."
+    )
+    if conversions:
+        pairs = ", ".join(f"{ours}\u2192{core}" for ours, core in conversions.items())
+        text += f"\nConverted arguments: {pairs}"
+    return text
+
+
+def library_message(
+    tool: str,
+    exc: BaseException,
+    args: Mapping[str, Any] | None = None,
+    conversions: Mapping[str, str] | None = None,
+) -> str:
+    """Translate a libsonare or libcantus exception into the fix-it message format.
+
+    ``conversions`` maps this tool's arguments to the core keyword they are converted
+    into (for example ``tempo_bpm`` to ``bpm``); it is listed on argument errors.
+    """
+    if isinstance(exc, libsonare.SonareValueError) or (
+        isinstance(exc, TypeError) and _from_libsonare_frame(exc)
+    ):
+        return _refused_value(tool, exc, args, conversions)
+    if isinstance(exc, libsonare.SonareError):
+        if exc.code is libsonare.ErrorCode.INVALID_PARAMETER:
+            return _refused_value(tool, exc, args, conversions)
+        what, fix = _SONARE_HINTS.get(exc.code, _SONARE_HINTS[libsonare.ErrorCode.UNKNOWN])
+        fix = fix() if callable(fix) else fix
+        return f"{tool}: {what}: {_sentence(str(exc))}. {fix}"
+    if isinstance(exc, libcantus.CantusError):
+        what, fix = _CANTUS_HINTS.get(exc.code, _CANTUS_HINTS[libcantus.ErrorCode.INTERNAL])
         at = getattr(exc, "at", None)
-        where = f" at index {at}" if at is not None else ""
-        return f"{tool}: {hint}{where}: {exc}.{received}"
-    return f"{tool}: internal error ({type(exc).__name__}: {exc}).{received}"
+        where = f" at index {at}" if isinstance(at, int) else ""
+        return f"{tool}: {what}{where}: {_sentence(str(exc))}. {fix}"
+    return f"{tool}: internal error ({type(exc).__name__}: {_sentence(str(exc))}). {INTERNAL_FIX}"
 
 
 def is_library_error(exc: BaseException) -> bool:
-    """Whether ``exc`` comes from libsonare or libcantus."""
-    module = type(exc).__module__
-    return module.startswith("libsonare") or module.startswith("libcantus")
+    """Whether ``exc`` is a libsonare or libcantus failure, decided by type alone."""
+    if isinstance(exc, libsonare.SonareError | libcantus.CantusError):
+        return True
+    return isinstance(exc, TypeError) and _from_libsonare_frame(exc)
+
+
+def not_supported(tool: str, what: str, entry: str) -> ToolError:
+    """The error for a feature whose libsonare entry point this libsonare does not have."""
+    return ToolError(
+        f"{tool}: {what} needs libsonare {entry}, which this libsonare does not provide. "
+        "Update libsonare."
+    )

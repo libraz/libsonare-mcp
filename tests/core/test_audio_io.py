@@ -249,11 +249,15 @@ def test_cache_reuses_decode_until_file_changes(tmp_path: Path) -> None:
 def test_slice_mono_and_sonare(tmp_path: Path) -> None:
     buf = audio_io.load_audio("t", str(write(tmp_path / "a.wav", stereo(2.0), subtype="FLOAT")))
     assert audio_io.slice_range("t", buf, None) is buf
-    part = audio_io.slice_range("t", buf, TimeRange.model_validate({"start": 0.5, "end": "0:01.5"}))
+    part = audio_io.slice_range("t", buf, TimeRange(start_sec=0.5, end_sec=1.5))
     assert part.frames == SR and part.window == (0.5, 1.5) and part.key == buf.key
     np.testing.assert_array_equal(part.channels, buf.channels[:, SR // 2 : SR * 3 // 2])
-    with pytest.raises(ToolError, match=r"past the end of the audio .*2\.000 s"):
-        audio_io.slice_range("t", buf, TimeRange(start=1, end=2.5))
+    warnings: list[str] = []
+    clipped = audio_io.slice_range("t", buf, TimeRange(start_sec=1, end_sec=2.5), warnings)
+    assert clipped.window == (1.0, 2.0) and clipped.frames == SR
+    assert len(warnings) == 1 and "clipped to the length 2.000 s" in warnings[0]
+    with pytest.raises(ToolError, match=r"start_sec 2 is not inside the audio .*2\.000 s"):
+        audio_io.slice_range("t", buf, TimeRange(start_sec=2, end_sec=3))
     mono = part.mono()
     assert mono.shape == (SR,) and mono.flags.c_contiguous
     np.testing.assert_allclose(mono, part.channels.mean(axis=0), atol=1e-6)

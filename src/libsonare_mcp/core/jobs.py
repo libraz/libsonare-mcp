@@ -1,6 +1,6 @@
 """Running blocking library work off the event loop, bounded and cancellable.
 
-Every libsonare / libcantus call and every subprocess runs under one process-wide
+Every libsonare / libcantus call runs under one process-wide
 ``CapacityLimiter`` (``SONARE_MCP_MAX_CONCURRENCY``, default 2). ctypes releases the GIL
 during a native call, so calls in worker threads really overlap. On cancellation the
 worker thread is abandoned: the call's ``cancel_event`` is set (libsonare APIs with a
@@ -13,14 +13,12 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable
 from typing import Any, TypeVar
 
 import anyio
 import anyio.to_thread
 
-from .errors import ToolError
 from .schema import ToolContext
 
 MAX_CONCURRENCY_ENV = "SONARE_MCP_MAX_CONCURRENCY"
@@ -39,7 +37,7 @@ def max_concurrency() -> int:
 
 
 def capacity() -> anyio.CapacityLimiter:
-    """The process-wide limiter shared by threads and subprocesses."""
+    """The process-wide limiter shared by worker threads."""
     global _limiter
     with _lock:
         if _limiter is None:
@@ -112,43 +110,3 @@ def thread_progress(
             return
 
     return report
-
-
-@dataclass(frozen=True)
-class ProcessResult:
-    """Exit status and captured output of a finished subprocess."""
-
-    returncode: int
-    stdout: bytes
-    stderr: bytes
-
-
-async def run_process(
-    cmd: Sequence[str],
-    *,
-    stdin_bytes: bytes | None = None,
-    timeout: float,
-    ctx: ToolContext | None,
-) -> ProcessResult:
-    """Run ``cmd`` under the shared limiter, feeding ``stdin_bytes``; kill it after ``timeout``.
-
-    A timeout raises ``ToolError``; a non-zero exit is returned, not raised. Cancellation
-    kills the process and sets ``ctx.cancel_event``.
-    """
-    tool = ctx.tool if ctx is not None else os.path.basename(cmd[0])
-    try:
-        async with capacity():
-            with anyio.fail_after(timeout):
-                done = await anyio.run_process(list(cmd), input=stdin_bytes, check=False)
-    except TimeoutError as exc:
-        raise ToolError(
-            f"{tool}: {os.path.basename(cmd[0])} did not finish within {timeout:g} s and was "
-            "stopped. Pass a smaller input."
-        ) from exc
-    except anyio.get_cancelled_exc_class():
-        if ctx is not None:
-            ctx.cancel_event.set()
-        raise
-    except FileNotFoundError as exc:
-        raise ToolError(f"{tool}: cannot run {cmd[0]}: not found.") from exc
-    return ProcessResult(done.returncode, done.stdout or b"", done.stderr or b"")
