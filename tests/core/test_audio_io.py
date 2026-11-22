@@ -215,8 +215,8 @@ def test_length_and_size_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(ToolError, match=r"1\.0 s long, over the 0\.5 s input limit"):
         audio_io.load_audio("t", str(path))
     monkeypatch.delenv(audio_io.MAX_SECONDS_ENV)
-    monkeypatch.setattr(audio_io, "MAX_FILE_BYTES", 1000)
-    with pytest.raises(ToolError, match="500 MiB input limit"):
+    monkeypatch.setattr(audio_io, "MAX_FILE_BYTES", 2**20 // 10)
+    with pytest.raises(ToolError, match=r"MiB, over the 0\.1 MiB input limit"):
         audio_io.load_audio("t", str(path))
 
 

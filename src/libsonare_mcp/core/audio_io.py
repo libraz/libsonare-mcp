@@ -366,7 +366,8 @@ def _decode(tool: str, path: Path) -> AudioBuffer:
         raise _cannot_read(tool, path, "the file is empty (0 bytes)")
     if size > MAX_FILE_BYTES:
         raise ToolError(
-            f"{tool}: {path.name} is {size / 2**20:.0f} MiB, over the 500 MiB input limit. "
+            f"{tool}: {path.name} is {size / 2**20:.3g} MiB, over the "
+            f"{MAX_FILE_BYTES / 2**20:.3g} MiB input limit. "
             "Split or compress the file first."
         )
     with path.open("rb") as handle:
