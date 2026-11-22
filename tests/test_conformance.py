@@ -112,6 +112,26 @@ def test_input_schema_has_no_root_title() -> None:
     assert all("title" not in input_schema(t) for t in TOOLS)
 
 
+def test_every_time_signature_field_reads_the_same() -> None:
+    seen: dict[str, set[str]] = {"numerator": set(), "denominator": set()}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            props = node.get("properties", {})
+            if {"numerator", "denominator"} <= set(props):
+                for key in seen:
+                    seen[key].add(repr(sorted(props[key].items())))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    for tool in TOOLS:
+        walk(input_schema(tool))
+    assert seen["numerator"] and all(len(shapes) == 1 for shapes in seen.values()), seen
+
+
 @pytest.mark.parametrize("name", TOOL_ORDER)
 async def test_response_budget(name: str, fx, call_tool, server) -> None:
     tool = BY_NAME[name]

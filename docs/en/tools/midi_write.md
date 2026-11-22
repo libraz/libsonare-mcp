@@ -48,9 +48,9 @@ One time-signature segment.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
+| `numerator` | integer (≥ 1, ≤ 32) | required | Beats per bar, 1-32. |
+| `denominator` | one of `1`, `2`, `4`, `8`, `16`, `32` | required | Beat unit: 1, 2, 4, 8, 16 or 32. |
 | `start_ppq` | number (≥ 0) | required | Start in quarter notes; the first must be 0. |
-| `numerator` | integer (≥ 1, ≤ 32) | required | Beats per bar (1-32). |
-| `denominator` | integer | required | Beat unit: 1, 2, 4, 8, 16 or 32. |
 
 ### InlineNote
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 import libcantus
 import libsonare
@@ -42,8 +42,8 @@ from ..core.schema import (
     Fixtures,
     InlineSource,
     InlineTrack,
-    OneOf,
     StrictModel,
+    TimeSignature,
     ToolContext,
     ToolDef,
     ToolResult,
@@ -143,15 +143,6 @@ class ChordArg(StrictModel):
         return self
 
 
-class TimeSignatureArg(StrictModel):
-    """A time signature."""
-
-    numerator: int = Field(ge=1, le=32, description="Beats per bar (1-32).")
-    denominator: Annotated[int, OneOf(1, 2, 4, 8, 16, 32)] = Field(
-        description="Beat unit: 1, 2, 4, 8, 16 or 32."
-    )
-
-
 class MidiComposeInput(DetailArgs):
     """Arguments of midi_compose."""
 
@@ -181,7 +172,7 @@ class MidiComposeInput(DetailArgs):
         "Ignored by bass and voicing (the chords set the length), counterMelody and harmonize "
         "(the melody does).",
     )
-    time_signature: TimeSignatureArg | None = Field(
+    time_signature: TimeSignature | None = Field(
         default=None,
         description="Time signature. Default: the context's first one, else 4/4. drums accepts "
         "only 4/4.",

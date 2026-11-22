@@ -564,9 +564,9 @@ One time-signature segment.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start_ppq` | number (≥ 0) | required | Segment start, in quarter notes (PPQ) from the project start. |
 | `numerator` | integer (≥ 1, ≤ 32) | required | Beats per bar, 1-32. |
 | `denominator` | one of `1`, `2`, `4`, `8`, `16`, `32` | required | Beat unit: 1, 2, 4, 8, 16 or 32. |
+| `start_ppq` | number (≥ 0) | required | Segment start, in quarter notes (PPQ) from the project start. |
 
 ### KeySegment
 

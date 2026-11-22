@@ -43,8 +43,8 @@ from ..core.project_instruments import (
 from ..core.schema import (
     DetailArgs,
     Fixtures,
-    OneOf,
     StrictModel,
+    TimeSignature,
     ToolContext,
     ToolDef,
     ToolResult,
@@ -600,14 +600,10 @@ class SetTempoSegmentsOp(StrictModel):
         return value
 
 
-class MeterSegment(StrictModel):
+class MeterSegment(TimeSignature):
     """One time-signature segment."""
 
     start_ppq: float = _ppq_field("Segment start", ge=0)
-    numerator: int = Field(ge=1, le=32, description="Beats per bar, 1-32.")
-    denominator: Annotated[int, OneOf(1, 2, 4, 8, 16, 32)] = Field(
-        description="Beat unit: 1, 2, 4, 8, 16 or 32."
-    )
 
 
 class SetTimeSignaturesOp(StrictModel):

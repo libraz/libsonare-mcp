@@ -41,6 +41,7 @@ from ..core.schema import (
     InlineTrack,
     OneOf,
     StrictModel,
+    TimeSignature,
     ToolContext,
     ToolDef,
     ToolResult,
@@ -133,15 +134,6 @@ class ChordLabel(StrictModel):
         if self.end_ppq <= self.start_ppq:
             raise ValueError("end_ppq must be after start_ppq")
         return self
-
-
-class TimeSignature(StrictModel):
-    """A time signature."""
-
-    numerator: int = Field(ge=1, le=32, description="Beats per bar, 1-32.")
-    denominator: Annotated[int, OneOf(1, 2, 4, 8, 16, 32)] = Field(
-        description="Beat unit: 1, 2, 4, 8, 16 or 32."
-    )
 
 
 def _ts_text(numerator: int, denominator: int) -> str:

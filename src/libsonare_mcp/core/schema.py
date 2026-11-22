@@ -59,6 +59,15 @@ class OneOf:
         return result
 
 
+class TimeSignature(StrictModel):
+    """A time signature."""
+
+    numerator: int = Field(ge=1, le=32, description="Beats per bar, 1-32.")
+    denominator: Annotated[int, OneOf(1, 2, 4, 8, 16, 32)] = Field(
+        description="Beat unit: 1, 2, 4, 8, 16 or 32."
+    )
+
+
 Detail = Literal["concise", "full"]
 DETAIL_FIELD: Any = Field(
     default="concise",

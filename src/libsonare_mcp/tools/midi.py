@@ -53,6 +53,7 @@ from ..core.schema import (
     Fixtures,
     PpqRange,
     StrictModel,
+    TimeSignature,
     ToolContext,
     ToolDef,
     ToolResult,
@@ -86,18 +87,10 @@ class TempoSegment(StrictModel):
     )
 
 
-class MeterSegment(StrictModel):
+class MeterSegment(TimeSignature):
     """One time-signature segment."""
 
     start_ppq: float = Field(ge=0, description="Start in quarter notes; the first must be 0.")
-    numerator: int = Field(ge=1, le=32, description="Beats per bar (1-32).")
-    denominator: int = Field(description="Beat unit: 1, 2, 4, 8, 16 or 32.")
-
-    @model_validator(mode="after")
-    def _unit(self) -> MeterSegment:
-        if self.denominator not in (1, 2, 4, 8, 16, 32):
-            raise ValueError(f"denominator {self.denominator} must be 1, 2, 4, 8, 16 or 32")
-        return self
 
 
 def _bar_beat(meter: Sequence[dict[str, float | int]], ppq: float) -> tuple[int, float]:

@@ -17,7 +17,7 @@ Generates music from a key, length and seed: a chord progression, voicings, a ba
 | `context` | string | optional | An audio file, a .mid file or a project file (.sonare.json) to take the tempo map, time signature, key, chords and length (bars) from. The written file carries the context's tempo map. Explicit key, chords, tempo_bpm, time_signature and bars win and are listed in derived_from.overridden. A .mid context carries no key or chords; chords from audio or a project need a libsonare that converts seconds to PPQ and reads annotations. |
 | `key` | string | optional | Key such as 'C major', 'A minor', 'D dorian'. Default: the context's key, else 'C major' (harmonize infers it from the melody instead). |
 | `bars` | integer (≥ 1, ≤ 128) | optional | Length in bars (1-128). Default: the context's length, else 4. Ignored by bass and voicing (the chords set the length), counterMelody and harmonize (the melody does). |
-| `time_signature` | [TimeSignatureArg](#timesignaturearg) | optional | Time signature. Default: the context's first one, else 4/4. drums accepts only 4/4. |
+| `time_signature` | [TimeSignature](#timesignature) | optional | Time signature. Default: the context's first one, else 4/4. drums accepts only 4/4. |
 | `tempo_bpm` | number (> 0, ≤ 1000) | optional | Constant tempo in quarter notes per minute, written into the file. Default: the context's tempo map, else 120. |
 | `style` | string | optional | Style per part: progression and backing take a progression style (minimal, dance, idol, rock); bass takes root, rootFifth, pop, walking or arpeggio; drums takes standard, funk, shuffle, bossa, trap, halftime, breakbeat, house or synthpop; voicing takes smooth, close, drop2, drop3, shell or rootless; motif takes arch, ascending, descending or wave; counterMelody takes strict or pop; harmonize takes diatonic, secondaryDominant or borrowed (reharmonization). melody and rhythm take none. Defaults: progression minimal, bass root, drums standard, voicing close, backing minimal. |
 | `seed` | integer (≥ 0, ≤ 4294967295) | `0` | Random seed 0-4294967295; the same arguments and seed give identical files (default 0). |
@@ -27,13 +27,13 @@ Generates music from a key, length and seed: a chord progression, voicings, a ba
 | `overwrite` | boolean | `false` | Replace an existing file at 'output' (default false). |
 | `dry_run` | boolean | `false` | Generate and report, with the planned path, without writing. |
 
-### TimeSignatureArg
+### TimeSignature
 
 A time signature.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `numerator` | integer (≥ 1, ≤ 32) | required | Beats per bar (1-32). |
+| `numerator` | integer (≥ 1, ≤ 32) | required | Beats per bar, 1-32. |
 | `denominator` | one of `1`, `2`, `4`, `8`, `16`, `32` | required | Beat unit: 1, 2, 4, 8, 16 or 32. |
 
 ### ChordArg
