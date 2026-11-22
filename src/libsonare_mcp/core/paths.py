@@ -155,7 +155,10 @@ def resolve_output(
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise ToolError(f"{tool}: cannot create {path.parent} ({exc.strerror}).") from exc
+        raise ToolError(
+            f"{tool}: cannot create {path.parent} ({exc.strerror}). Pass an output in a "
+            "writable directory."
+        ) from exc
     return OutputPath(path, reserved=False)
 
 

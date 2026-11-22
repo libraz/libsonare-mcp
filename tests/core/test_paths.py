@@ -77,6 +77,15 @@ def test_explicit_output_refuses_existing(tmp_path: Path, output_dir: Path) -> N
     assert nested.path.parent.is_dir()
 
 
+def test_output_under_a_file_says_what_to_do(tmp_path: Path, output_dir: Path) -> None:
+    blocker = tmp_path / "taken"
+    blocker.write_bytes(b"x")
+    with pytest.raises(ToolError, match=r"cannot create .*taken .*\. Pass an output in a writable"):
+        paths.resolve_output(
+            "t", str(blocker / "b.wav"), stem="s", tag="e", ext="wav", overwrite=False
+        )
+
+
 def test_atomic_write_replaces_and_cleans_up(output_dir: Path) -> None:
     target = paths.resolve_output("t", None, stem="s", tag="edit", ext="wav", overwrite=False)
     assert target.reserved and target.path.exists()

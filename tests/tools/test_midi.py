@@ -383,6 +383,14 @@ def test_pitched_ops_skip_drums_with_a_warning() -> None:
     assert {n["velocity"] for n in piece.parts[1].notes} == {50}
 
 
+def test_key_ops_on_drums_alone_say_what_to_do() -> None:
+    kit = {"name": "kit", "is_drum": True, "notes": _notes(36, 38)}
+    with pytest.raises(
+        midi_edit.ToolError, match=r"no pitched notes to detect a key from\. Select"
+    ):
+        _edit_parts([kit], [{"op": "transpose", "to_key": "D major"}])
+
+
 def test_quantize_moves_notes_to_the_grid() -> None:
     notes = [
         {"pitch": 60, "start_ppq": 0.07, "length_ppq": 0.9, "velocity": 90},

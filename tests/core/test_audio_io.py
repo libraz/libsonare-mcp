@@ -161,6 +161,28 @@ def test_ffmpeg_absent_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         audio_io.load_audio("audio_info", str(path))
 
 
+M4A_PLAN = audio_io.WritePlan("m4a", SR, 2, None, None, {})
+
+
+def test_m4a_write_without_ffmpeg_says_what_to_do(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(audio_io, "ffmpeg_path", lambda: None)
+    with pytest.raises(ToolError, match=r"not on PATH\. Install ffmpeg, or choose another format"):
+        audio_io.encode("audio_edit", tmp_path / "a.m4a", stereo(), M4A_PLAN)
+
+
+def test_m4a_write_timeout_names_the_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow(cmd: list[str], **kwargs: Any) -> None:
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(audio_io, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(audio_io.subprocess, "run", slow)
+    monkeypatch.setenv(audio_io.FFMPEG_TIMEOUT_ENV, "7")
+    with pytest.raises(ToolError, match=r"within 7 s\. Choose another format, or raise SONARE_MCP"):
+        audio_io.encode("audio_edit", tmp_path / "a.m4a", stereo(), M4A_PLAN)
+
+
 @pytest.mark.skipif(audio_io.ffmpeg_path() is None, reason="ffmpeg not installed")
 def test_m4a_round_trip_through_ffmpeg(tmp_path: Path) -> None:
     src = write(tmp_path / "in.wav", stereo(), subtype="PCM_24")

@@ -740,7 +740,10 @@ def tpdf_quantize(data: np.ndarray, bits: int, seed: int = 0) -> np.ndarray:
 def _encode_m4a(tool: str, path: Path, data: np.ndarray, sample_rate: int) -> None:
     exe = ffmpeg_path()
     if exe is None:
-        raise ToolError(f"{tool}: m4a output needs ffmpeg, which is not on PATH.")
+        raise ToolError(
+            f"{tool}: m4a output needs ffmpeg, which is not on PATH. Install ffmpeg, or choose "
+            "another format."
+        )
     with tempfile.TemporaryDirectory(prefix="sonare-mcp-") as tmp:
         wav = Path(tmp) / "in.wav"
         sf.write(wav, data.T, sample_rate, subtype="FLOAT")
@@ -749,7 +752,10 @@ def _encode_m4a(tool: str, path: Path, data: np.ndarray, sample_rate: int) -> No
         try:
             done = subprocess.run(cmd, capture_output=True, timeout=ffmpeg_timeout(), check=False)
         except subprocess.TimeoutExpired as exc:
-            raise ToolError(f"{tool}: ffmpeg did not finish encoding m4a in time.") from exc
+            raise ToolError(
+                f"{tool}: ffmpeg did not finish encoding m4a within {ffmpeg_timeout():g} s. Choose "
+                f"another format, or raise {FFMPEG_TIMEOUT_ENV}."
+            ) from exc
     if done.returncode != 0:
         raise ToolError(
             f"{tool}: ffmpeg failed to encode m4a ({_ffmpeg_reason(done)}). Choose another format."

@@ -591,7 +591,10 @@ class _State:
         """The key of the selected pitched notes, estimated by libcantus."""
         rows = [n for p in self.selected if not p.is_drum for n in p.notes]
         if not rows:
-            raise ToolError(f"{EDIT}: {where}: there are no pitched notes to detect a key from.")
+            raise ToolError(
+                f"{EDIT}: {where}: there are no pitched notes to detect a key from. Select a "
+                "pitched track, or transpose by shift_semitones."
+            )
         best = cantus().detect_key_from_notes(_events(_sorted(rows)))[0]["key"]
         minor = best["modeMask12"] == MINOR_MASK
         self.warnings.append(
