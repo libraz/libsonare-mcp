@@ -58,6 +58,8 @@ PROJECT_SUFFIX = ".sonare.json"
 MIDI_SUFFIXES = (".mid", ".midi")
 DEFAULT_TEMPO_BPM = 120.0
 MAX_TEMPO_BPM = 1000.0
+# The largest quarter-note position or length a libsonare Project entry accepts.
+MAX_PPQ = 1e12
 # The SoundFont player reports a release tail of tens of seconds; a render ends this long
 # after the last clip instead, until the core reports a tail that matches the audible release.
 SF2_TAIL_SEC = 3.0

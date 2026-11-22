@@ -1163,3 +1163,29 @@ async def test_render_rejects_an_unknown_controller_profile(call_tool, fx) -> No
         "project_render", {"source": str(fx.project_song), "instruments": [entry]}
     )
     assert "harp" in error_text(result)
+
+
+def _edit_models() -> list[type]:
+    return [
+        obj
+        for obj in vars(project_edit).values()
+        if inspect.isclass(obj)
+        and issubclass(obj, project_edit.StrictModel)
+        and obj.__module__ == project_edit.__name__
+    ]
+
+
+def test_every_edit_ppq_field_stops_at_the_project_range() -> None:
+    """Each PPQ field of project_edit is bounded by the one Project PPQ ceiling."""
+    unbounded = [
+        f"{model.__name__}.{name}"
+        for model in _edit_models()
+        for name, info in model.model_fields.items()
+        if name.endswith("_ppq")
+        and not any(getattr(m, "le", None) == project.MAX_PPQ for m in info.metadata)
+    ]
+    assert not unbounded, f"PPQ fields without the Project ceiling: {unbounded}"
+    with pytest.raises(ValueError, match="less than or equal to 1000000000000"):
+        project_edit.SetClipOp.model_validate(
+            {"op": "setClip", "clip": 0, "loop_length_ppq": 2 * project.MAX_PPQ}
+        )

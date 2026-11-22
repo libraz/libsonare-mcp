@@ -23,6 +23,7 @@ from pydantic import Field, field_validator, model_validator
 from ..core import audio_io, catalog, jobs, paths, project
 from ..core.errors import ToolError, library_message, not_supported
 from ..core.project import (
+    MAX_PPQ,
     MAX_TEMPO_BPM,
     check_output_name,
     concise_summary,
@@ -150,7 +151,15 @@ def _clip_field() -> Any:
 
 
 def _ppq_field(what: str, **kw: Any) -> Any:
-    return Field(description=f"{what}, in quarter notes (PPQ) from the project start.", **kw)
+    """A position in quarter notes from the project start, within the Project's PPQ range."""
+    return Field(
+        description=f"{what}, in quarter notes (PPQ) from the project start.", le=MAX_PPQ, **kw
+    )
+
+
+def _ppq_length_field(what: str, **kw: Any) -> Any:
+    """A length in quarter notes, within the Project's PPQ range."""
+    return Field(description=f"{what}, in quarter notes (PPQ).", le=MAX_PPQ, **kw)
 
 
 # --- project_edit ops -----------------------------------------------------------------------
@@ -186,13 +195,11 @@ class AddAudioClipOp(StrictModel):
     track: TrackRef = _track_field()
     path: str = Field(description="Audio file path; stored as an absolute path with its sha256.")
     start_ppq: float = _ppq_field("Where the clip starts", ge=0)
-    source_offset_ppq: float = Field(
-        default=0.0,
-        ge=0,
-        description="How far into the file playback starts, in PPQ (default 0).",
+    source_offset_ppq: float = _ppq_length_field(
+        "How far into the file playback starts (default 0)", default=0.0, ge=0
     )
-    length_ppq: float | None = Field(
-        default=None, gt=0, description="Clip length in PPQ. Default: the rest of the file."
+    length_ppq: float | None = _ppq_length_field(
+        "Clip length (default: the rest of the file)", default=None, gt=0
     )
     gain_db: float = gain_db_field("Clip gain (default 0)", default=0.0)
 
@@ -253,8 +260,8 @@ class TrimClipOp(StrictModel):
     op: Literal["trimClip"] = op_field("trimClip")
     clip: ItemRef = _clip_field()
     new_start_ppq: float | None = _ppq_field("New start (default: unchanged)", default=None, ge=0)
-    new_length_ppq: float | None = Field(
-        default=None, gt=0, description="New length in PPQ (default: unchanged)."
+    new_length_ppq: float | None = _ppq_length_field(
+        "New length (default: unchanged)", default=None, gt=0
     )
 
     @model_validator(mode="after")
@@ -322,14 +329,14 @@ class SetClipOp(StrictModel):
     op: Literal["setClip"] = op_field("setClip")
     clip: ItemRef = _clip_field()
     gain_db: float | None = gain_db_field("Clip gain", default=None)
-    fade_in_length_ppq: float | None = Field(default=None, ge=0, description="Fade-in length.")
-    fade_out_length_ppq: float | None = Field(default=None, ge=0, description="Fade-out length.")
+    fade_in_length_ppq: float | None = _ppq_length_field("Fade-in length", default=None, ge=0)
+    fade_out_length_ppq: float | None = _ppq_length_field("Fade-out length", default=None, ge=0)
     fade_in_curve: FadeCurve | None = Field(default=None, description="Fade-in curve.")
     fade_out_curve: FadeCurve | None = Field(default=None, description="Fade-out curve.")
     loop_mode: LoopMode | None = Field(default=None, description="'off' or 'loop'.")
-    loop_length_ppq: float | None = Field(default=None, gt=0, description="Loop length.")
-    loop_crossfade_ppq: float | None = Field(
-        default=None, ge=0, description="Crossfade at the loop point."
+    loop_length_ppq: float | None = _ppq_length_field("Loop length", default=None, gt=0)
+    loop_crossfade_ppq: float | None = _ppq_length_field(
+        "Crossfade at the loop point", default=None, ge=0
     )
     warp_mode: libsonare.ProjectWarpMode | None = Field(
         default=None,

@@ -57,9 +57,9 @@ Place an audio file on a track.
 | `op` | `"addAudioClip"` | required | Operation name: 'addAudioClip'. |
 | `track` | integer (≥ 1, ≤ 4294967295) or string or [OpRef](#opref) | required | The track: its id (integer >= 1), its name (a string, unique in the project; '3' is a name), or {"op": n} for the track op n of this batch created. Tracks imported from a .mid file may share names or have none; address them by id. |
 | `path` | string | required | Audio file path; stored as an absolute path with its sha256. |
-| `start_ppq` | number (≥ 0) | required | Where the clip starts, in quarter notes (PPQ) from the project start. |
-| `source_offset_ppq` | number (≥ 0) | `0.0` | How far into the file playback starts, in PPQ (default 0). |
-| `length_ppq` | number (> 0) | optional | Clip length in PPQ. Default: the rest of the file. |
+| `start_ppq` | number (≥ 0, ≤ 1000000000000.0) | required | Where the clip starts, in quarter notes (PPQ) from the project start. |
+| `source_offset_ppq` | number (≥ 0, ≤ 1000000000000.0) | `0.0` | How far into the file playback starts (default 0), in quarter notes (PPQ). |
+| `length_ppq` | number (> 0, ≤ 1000000000000.0) | optional | Clip length (default: the rest of the file), in quarter notes (PPQ). |
 | `gain_db` | number (≥ -120.0, ≤ 24.0) | `0.0` | Clip gain (default 0) in dB, -120 to +24. |
 
 ### AddMidiClipOp
@@ -71,7 +71,7 @@ Place a .mid file on a track as one MIDI clip.
 | `op` | `"addMidiClip"` | required | Operation name: 'addMidiClip'. |
 | `track` | integer (≥ 1, ≤ 4294967295) or string or [OpRef](#opref) | required | The track: its id (integer >= 1), its name (a string, unique in the project; '3' is a name), or {"op": n} for the track op n of this batch created. Tracks imported from a .mid file may share names or have none; address them by id. |
 | `path` | string | required | A .mid/.midi file path; write one with the midi\_ tools. |
-| `start_ppq` | number (≥ 0) | `0.0` | Where the clip starts (default 0), in quarter notes (PPQ) from the project start. |
+| `start_ppq` | number (≥ 0, ≤ 1000000000000.0) | `0.0` | Where the clip starts (default 0), in quarter notes (PPQ) from the project start. |
 | `smf_track` | integer (≥ 0) | optional | 0-based track of the .mid file to place. Default: all tracks merged. |
 
 ### SetClipSourceOp
@@ -102,7 +102,7 @@ Move a clip in time, to another track, or both.
 | --- | --- | --- | --- |
 | `op` | `"moveClip"` | required | Operation name: 'moveClip'. |
 | `clip` | integer (≥ 1, ≤ 4294967295) or [OpRef](#opref) | required | The clip: its id (integer >= 1) or {"op": n} for the clip op n of this batch created. |
-| `new_start_ppq` | number (≥ 0) | optional | New start (default: unchanged), in quarter notes (PPQ) from the project start. |
+| `new_start_ppq` | number (≥ 0, ≤ 1000000000000.0) | optional | New start (default: unchanged), in quarter notes (PPQ) from the project start. |
 | `new_track` | integer (≥ 1, ≤ 4294967295) or string or [OpRef](#opref) | optional | Track to move the clip to (default: unchanged). The track: its id (integer >= 1), its name (a string, unique in the project; '3' is a name), or {"op": n} for the track op n of this batch created. Tracks imported from a .mid file may share names or have none; address them by id. |
 
 ### TrimClipOp
@@ -113,8 +113,8 @@ Change where a clip starts or how long it is.
 | --- | --- | --- | --- |
 | `op` | `"trimClip"` | required | Operation name: 'trimClip'. |
 | `clip` | integer (≥ 1, ≤ 4294967295) or [OpRef](#opref) | required | The clip: its id (integer >= 1) or {"op": n} for the clip op n of this batch created. |
-| `new_start_ppq` | number (≥ 0) | optional | New start (default: unchanged), in quarter notes (PPQ) from the project start. |
-| `new_length_ppq` | number (> 0) | optional | New length in PPQ (default: unchanged). |
+| `new_start_ppq` | number (≥ 0, ≤ 1000000000000.0) | optional | New start (default: unchanged), in quarter notes (PPQ) from the project start. |
+| `new_length_ppq` | number (> 0, ≤ 1000000000000.0) | optional | New length (default: unchanged), in quarter notes (PPQ). |
 
 ### SplitClipOp
 
@@ -124,7 +124,7 @@ Split a clip in two; `created` names the right part.
 | --- | --- | --- | --- |
 | `op` | `"splitClip"` | required | Operation name: 'splitClip'. |
 | `clip` | integer (≥ 1, ≤ 4294967295) or [OpRef](#opref) | required | The clip: its id (integer >= 1) or {"op": n} for the clip op n of this batch created. |
-| `split_ppq` | number (> 0) | required | Where to split, inside the clip, in quarter notes (PPQ) from the project start. |
+| `split_ppq` | number (> 0, ≤ 1000000000000.0) | required | Where to split, inside the clip, in quarter notes (PPQ) from the project start. |
 
 ### DuplicateClipOp
 
@@ -134,7 +134,7 @@ Copy a clip to another position on its track.
 | --- | --- | --- | --- |
 | `op` | `"duplicateClip"` | required | Operation name: 'duplicateClip'. |
 | `clip` | integer (≥ 1, ≤ 4294967295) or [OpRef](#opref) | required | The clip: its id (integer >= 1) or {"op": n} for the clip op n of this batch created. |
-| `new_start_ppq` | number (≥ 0) | required | Where the copy starts, in quarter notes (PPQ) from the project start. |
+| `new_start_ppq` | number (≥ 0, ≤ 1000000000000.0) | required | Where the copy starts, in quarter notes (PPQ) from the project start. |
 
 ### RemoveClipOp
 
@@ -177,13 +177,13 @@ Set a clip's gain, fades, loop or warp mode; omitted fields keep their value.
 | `op` | `"setClip"` | required | Operation name: 'setClip'. |
 | `clip` | integer (≥ 1, ≤ 4294967295) or [OpRef](#opref) | required | The clip: its id (integer >= 1) or {"op": n} for the clip op n of this batch created. |
 | `gain_db` | number (≥ -120.0, ≤ 24.0) | optional | Clip gain in dB, -120 to +24. |
-| `fade_in_length_ppq` | number (≥ 0) | optional | Fade-in length. |
-| `fade_out_length_ppq` | number (≥ 0) | optional | Fade-out length. |
+| `fade_in_length_ppq` | number (≥ 0, ≤ 1000000000000.0) | optional | Fade-in length, in quarter notes (PPQ). |
+| `fade_out_length_ppq` | number (≥ 0, ≤ 1000000000000.0) | optional | Fade-out length, in quarter notes (PPQ). |
 | `fade_in_curve` | one of `"linear"`, `"equalPower"`, `"exponential"`, `"logarithmic"` | optional | Fade-in curve. |
 | `fade_out_curve` | one of `"linear"`, `"equalPower"`, `"exponential"`, `"logarithmic"` | optional | Fade-out curve. |
 | `loop_mode` | one of `"off"`, `"loop"` | optional | 'off' or 'loop'. |
-| `loop_length_ppq` | number (> 0) | optional | Loop length. |
-| `loop_crossfade_ppq` | number (≥ 0) | optional | Crossfade at the loop point. |
+| `loop_length_ppq` | number (> 0, ≤ 1000000000000.0) | optional | Loop length, in quarter notes (PPQ). |
+| `loop_crossfade_ppq` | number (≥ 0, ≤ 1000000000000.0) | optional | Crossfade at the loop point, in quarter notes (PPQ). |
 | `warp_mode` | one of `"off"`, `"repitch"`, `"tempoSync"`, `"timeStretch"` | optional | How an audio clip follows the tempo map: 'off', 'repitch', 'tempoSync' or 'timeStretch'. |
 
 ### SetInstrumentOp
@@ -399,7 +399,7 @@ Add a marker.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"setMarker"` | required | Operation name: 'setMarker'. |
-| `position_ppq` | number (≥ 0) | required | Marker position, in quarter notes (PPQ) from the project start. |
+| `position_ppq` | number (≥ 0, ≤ 1000000000000.0) | required | Marker position, in quarter notes (PPQ) from the project start. |
 | `name` | string | required | Marker name. |
 | `kind` | one of `"marker"`, `"text"`, `"cuePoint"` | `"marker"` | 'marker', 'text' or 'cuePoint'. |
 
@@ -554,7 +554,7 @@ One tempo segment.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start_ppq` | number (≥ 0) | required | Segment start, in quarter notes (PPQ) from the project start. |
+| `start_ppq` | number (≥ 0, ≤ 1000000000000.0) | required | Segment start, in quarter notes (PPQ) from the project start. |
 | `tempo_bpm` | number (> 0, ≤ 1000.0) | required | Tempo in quarter notes/minute. |
 | `end_tempo_bpm` | number (> 0, ≤ 1000.0) | optional | Tempo at the segment end for a ramp. Default: constant. |
 
@@ -566,7 +566,7 @@ One time-signature segment.
 | --- | --- | --- | --- |
 | `numerator` | integer (≥ 1, ≤ 32) | required | Beats per bar, 1-32. |
 | `denominator` | one of `1`, `2`, `4`, `8`, `16`, `32` | required | Beat unit: 1, 2, 4, 8, 16 or 32. |
-| `start_ppq` | number (≥ 0) | required | Segment start, in quarter notes (PPQ) from the project start. |
+| `start_ppq` | number (≥ 0, ≤ 1000000000000.0) | required | Segment start, in quarter notes (PPQ) from the project start. |
 
 ### KeySegment
 
@@ -574,8 +574,8 @@ One key annotation.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start_ppq` | number (≥ 0) | required | Start, in quarter notes (PPQ) from the project start. |
-| `end_ppq` | number (> 0) | required | End, after start_ppq, in quarter notes (PPQ) from the project start. |
+| `start_ppq` | number (≥ 0, ≤ 1000000000000.0) | required | Start, in quarter notes (PPQ) from the project start. |
+| `end_ppq` | number (> 0, ≤ 1000000000000.0) | required | End, after start_ppq, in quarter notes (PPQ) from the project start. |
 | `tonic` | string | required | Tonic note name: C, C#, Db ... B. |
 | `mode` | one of `"major"`, `"minor"`, `"dorian"`, `"phrygian"`, `"lydian"`, `"mixolydian"`, `"locrian"` | required | Mode: major, minor or a church mode. |
 
@@ -585,8 +585,8 @@ One chord annotation.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start_ppq` | number (≥ 0) | required | Start, in quarter notes (PPQ) from the project start. |
-| `end_ppq` | number (> 0) | required | End, after start_ppq, in quarter notes (PPQ) from the project start. |
+| `start_ppq` | number (≥ 0, ≤ 1000000000000.0) | required | Start, in quarter notes (PPQ) from the project start. |
+| `end_ppq` | number (> 0, ≤ 1000000000000.0) | required | End, after start_ppq, in quarter notes (PPQ) from the project start. |
 | `symbol` | string | required | Chord symbol such as Am, G7, Cmaj7, D/F#. |
 
 ### SectionSegment
@@ -595,8 +595,8 @@ One section annotation.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start_ppq` | number (≥ 0) | required | Start, in quarter notes (PPQ) from the project start. |
-| `end_ppq` | number (> 0) | required | End, after start_ppq, in quarter notes (PPQ) from the project start. |
+| `start_ppq` | number (≥ 0, ≤ 1000000000000.0) | required | Start, in quarter notes (PPQ) from the project start. |
+| `end_ppq` | number (> 0, ≤ 1000000000000.0) | required | End, after start_ppq, in quarter notes (PPQ) from the project start. |
 | `label` | string | required | Section label such as verse or chorus. |
 
 ### AutomationPoint
@@ -605,7 +605,7 @@ One breakpoint of an automation lane.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `position_ppq` | number (≥ 0) | required | Breakpoint position, in quarter notes (PPQ) from the project start. |
+| `position_ppq` | number (≥ 0, ≤ 1000000000000.0) | required | Breakpoint position, in quarter notes (PPQ) from the project start. |
 | `value` | number (≥ -120.0, ≤ 24.0) | required | dB for a trackFaderDb or sendDb lane, -1 to 1 for a trackPan lane, 0-2 for a width lane, the parameter's own unit for insertParam. |
 | `curve_to_next` | one of `"linear"`, `"exponential"`, `"hold"`, `"sCurve"` | `"linear"` | Curve to the next point: linear, exponential, hold, sCurve. |
 
