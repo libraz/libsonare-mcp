@@ -206,7 +206,7 @@ def as_f32(samples: Any) -> Any:
 
 def db_to_gain(db: float) -> float:
     """A level change in dB as a linear amplitude factor."""
-    return float(10.0 ** (db / 20.0))
+    return float(libsonare.db_to_amplitude([db])[0])
 
 
 def stem(buffer: AudioBuffer, fallback: str) -> str:

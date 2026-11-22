@@ -2832,7 +2832,7 @@
   "value": "align"
  },
  "amplitude_to_db": {
-  "alias_of": "metering_peak_db"
+  "component_of": "stft"
  },
  "analyze": {
   "param": "aspects",
@@ -2957,10 +2957,10 @@
   "value": "cyclicTempogram"
  },
  "db_to_amplitude": {
-  "alias_of": "metering_peak_db"
+  "used_by": "libsonare_mcp.core.audio_io"
  },
  "db_to_power": {
-  "alias_of": "metering_peak_db"
+  "component_of": "mel_spectrogram"
  },
  "decode_channels": {
   "used_by": "libsonare_mcp.core.audio_io"
@@ -3594,7 +3594,7 @@
   "value": "poly"
  },
  "power_to_db": {
-  "alias_of": "metering_peak_db"
+  "component_of": "mel_spectrogram"
  },
  "preemphasis": {
   "alias_of": "mastering_apply_processor"
