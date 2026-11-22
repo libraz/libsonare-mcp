@@ -14,7 +14,7 @@
 
 それぞれの有効な値は `music_capabilities` が返します。
 
-サーバではなくライブラリ側の変数が 2 つあります。`CANTUS_LIB` は、隣のチェックアウトの `build-shared/` にあるものの代わりに、libcantus が読む共有ライブラリのファイルを指定します。`PATH` は `ffmpeg` が見つかるかどうかと、Linux で `audio_play` が使うプレーヤーを決めます。
+サーバではなくライブラリ側の変数が 2 つあります。`CANTUS_LIB` は、wheel に入っているものの代わりに、libcantus が読む共有ライブラリのファイルを指定します。`PATH` は `ffmpeg` が見つかるかどうかと、Linux で `audio_play` が使うプレーヤーを決めます。
 
 Claude Code で変数を指定する例です。
 

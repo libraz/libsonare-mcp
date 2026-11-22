@@ -43,7 +43,7 @@ A result's JSON has the same top-level shape for every tool:
 
 - **No learned stem separation.** `audio_separate` splits into harmonic and percussive parts (HPSS) or NMF components; it cannot isolate a vocal, drums or bass from a mix. No model weights ship with either library.
 - **No speech or singing synthesis.**
-- **No open-ended real-time sessions.** `audio_device` records, captures MIDI and processes live input for a stated number of seconds and returns; there is no start and stop, and no streaming engine that outlives a call.
+- **No open-ended real-time sessions.** `audio_device` is shaped to record, capture MIDI and process live input for a stated number of seconds and return, with no start and stop and no streaming engine that outlives a call; until libsonare has a device backend it refuses every operation with an explanation.
 - **No live DAW session.** A [project file](project-files.md) holds the tracks, clips and automation, but nothing is held in memory between calls; each call reads files and writes files.
 - **No notation.** MusicXML, ABC and LilyPond are neither read nor written, and scores are not engraved. Symbolic music is exchanged as Standard MIDI Files and [project files](project-files.md), and drawn as a piano roll.
 - **No MP3 ID3 tags, cover art or ReplayGain.** Text tags of WAV, FLAC, Ogg, Opus and AIFF are read and carried over on conversion.

@@ -1,6 +1,6 @@
 # Getting started
 
-The server is a Python package. It depends on libsonare 2.x for audio and on libcantus for music theory, and pip installs both from PyPI.
+The server is a Python package. It is not on PyPI yet, so it installs from a checkout of its repository. It depends on libsonare 2.x for audio and on libcantus for music theory, and pip installs both from PyPI.
 
 ## Requirements
 
@@ -13,8 +13,9 @@ Both libraries ship as wheels with their native code, so nothing is compiled.
 ## Install
 
 ```sh
+git clone https://github.com/libraz/libsonare-mcp && cd libsonare-mcp
 python -m venv .venv
-.venv/bin/pip install libsonare-mcp
+.venv/bin/pip install .
 ```
 
 Check the install:
@@ -27,9 +28,9 @@ The engines load on first use. Once the server is registered, `music_capabilitie
 
 ## Run the server
 
-The server speaks MCP over stdio, so a client starts it; there is nothing to leave running. The launch command is the absolute path of `.venv/bin/python` with `-m libsonare_mcp`, and the registration below writes exactly that. `uvx libsonare-mcp` starts the same server without an install, for a client entry that runs `uvx` with the argument `libsonare-mcp`.
+The server speaks MCP over stdio, so a client starts it; there is nothing to leave running. The launch command is the absolute path of `.venv/bin/python` with `-m libsonare_mcp`, and the registration below writes exactly that. `uvx --from git+https://github.com/libraz/libsonare-mcp libsonare-mcp` starts the same server without a checkout, for a client entry that runs `uvx` with those arguments.
 
-To work on the server itself, clone it next to libsonare and libcantus, build libcantus's shared library with `make build-shared` there, and run `rye sync` in this repository.
+To work on the server itself, run `rye sync` in the checkout; it installs libsonare and libcantus from PyPI.
 
 ## Register the server with a client
 

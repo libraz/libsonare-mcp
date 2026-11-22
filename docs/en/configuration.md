@@ -14,7 +14,7 @@ The server has no configuration file. Its behaviour is set by environment variab
 
 `music_capabilities` reports the value in effect for each of them.
 
-Two variables belong to the libraries rather than the server. `CANTUS_LIB` points libcantus at a specific shared library file instead of the one in the sibling checkout's `build-shared/`. `PATH` decides whether `ffmpeg` is found, and on Linux which audio player `audio_play` uses.
+Two variables belong to the libraries rather than the server. `CANTUS_LIB` points libcantus at a specific shared library file instead of the one in its wheel. `PATH` decides whether `ffmpeg` is found, and on Linux which audio player `audio_play` uses.
 
 An entry with variables, for Claude Code:
 

@@ -1,6 +1,6 @@
 # はじめに
 
-サーバは Python パッケージです。音声は libsonare 2.x、音楽理論は libcantus に依存し、どちらも pip が PyPI から入れます。
+サーバは Python パッケージです。まだ PyPI に無いので、リポジトリのチェックアウトからインストールします。音声は libsonare 2.x、音楽理論は libcantus に依存し、どちらも pip が PyPI から入れます。
 
 ## 必要なもの
 
@@ -13,8 +13,9 @@
 ## インストール
 
 ```sh
+git clone https://github.com/libraz/libsonare-mcp && cd libsonare-mcp
 python -m venv .venv
-.venv/bin/pip install libsonare-mcp
+.venv/bin/pip install .
 ```
 
 インストールを確かめます。
@@ -27,9 +28,9 @@ python -m venv .venv
 
 ## サーバの起動
 
-サーバは stdio の MCP で話すので、起動するのはクライアントで、常駐させておくものはありません。起動コマンドは `.venv/bin/python` の絶対パスと `-m libsonare_mcp` で、次の登録がそのとおりに書き込みます。インストールせずに同じサーバを起動するには `uvx libsonare-mcp` があり、クライアントのエントリには、`uvx` を引数 `libsonare-mcp` で実行する形で書きます。
+サーバは stdio の MCP で話すので、起動するのはクライアントで、常駐させておくものはありません。起動コマンドは `.venv/bin/python` の絶対パスと `-m libsonare_mcp` で、次の登録がそのとおりに書き込みます。チェックアウトせずに同じサーバを起動するには `uvx --from git+https://github.com/libraz/libsonare-mcp libsonare-mcp` があり、クライアントのエントリには、`uvx` をこの引数で実行する形で書きます。
 
-サーバ自体を開発するときは、libsonare と libcantus の隣にチェックアウトし、そちらの libcantus で `make build-shared` を実行して共有ライブラリを作ってから、このリポジトリで `rye sync` を実行します。
+サーバ自体を開発するときは、チェックアウトで `rye sync` を実行します。libsonare と libcantus は PyPI から入ります。
 
 ## クライアントへの登録
 
