@@ -15,6 +15,7 @@ from libsonare_mcp.tools import analysis
 
 pytestmark = pytest.mark.anyio
 
+MODULES = ("libsonare_mcp.tools.analysis",)
 ROOTS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 
@@ -42,6 +43,16 @@ def _stereo_sine(directory: Path, amplitude: float = 0.1) -> Path:
     return path
 
 
+@pytest.fixture
+def call_tool(call_tool, module_server):
+    """``call_tool`` against a server that lists only the analysis tools."""
+
+    async def call(name: str, arguments: dict[str, Any] | None = None):
+        return await call_tool(name, arguments, server=module_server)
+
+    return call
+
+
 # --- tool table ---------------------------------------------------------------------------
 
 
@@ -66,8 +77,8 @@ async def test_info_single_file(fx, call_tool) -> None:
     (entry,) = data["audio"]
     assert entry["container"] == "wav"
     assert entry["sample_rate"] == 48000
-    assert entry["channels"] == 1
-    assert entry["duration"] == pytest.approx(3.0, abs=0.001)
+    assert entry["n_channels"] == 1
+    assert entry["duration_sec"] == pytest.approx(3.0, abs=0.001)
     # A 0.5-amplitude sine: peak -6.02 dB, RMS -9.03 dB.
     assert entry["peak_db"] == pytest.approx(-6.02, abs=0.1)
     assert entry["rms_db"] == pytest.approx(-9.03, abs=0.1)
@@ -80,7 +91,7 @@ async def test_info_stereo_loudness_sums_channels(fx, call_tool, tmp_path) -> No
     path = _stereo_sine(tmp_path)
     data, _ = await call_tool("audio_info", {"path": str(path)})
     (entry,) = data["audio"]
-    assert entry["lufs_integrated"] == pytest.approx(-20.0, abs=0.5)
+    assert entry["integrated_lufs"] == pytest.approx(-20.0, abs=0.5)
     assert entry["stereo_correlation"] == pytest.approx(1.0, abs=0.001)
 
 
@@ -89,10 +100,10 @@ async def test_info_detects_clipping(call_tool, tmp_path) -> None:
     wave = np.clip(2.0 * np.sin(2 * np.pi * 100 * t), -1.0, 1.0).astype(np.float32)
     path = tmp_path / "clipped.wav"
     sf.write(path, wave, 48000, subtype="FLOAT")
-    data, _ = await call_tool("audio_info", {"path": str(path)})
+    data, _ = await call_tool("audio_info", {"path": str(path), "detail": "full"})
     entry = data["audio"][0]
     assert entry["clipped_samples"] > 1000
-    assert entry["clipped_regions"] >= 190
+    assert entry["clipped_region_count"] >= 190
 
 
 async def test_info_glob_and_paths(fx, call_tool) -> None:
@@ -115,11 +126,11 @@ async def test_info_bad_file_in_a_list_is_reported_per_entry(fx, call_tool, tmp_
 
 async def test_info_with_range(fx, call_tool) -> None:
     data, _ = await call_tool(
-        "audio_info", {"path": str(fx.sine_440), "range": {"start": 1.0, "end": 2.0}}
+        "audio_info", {"path": str(fx.sine_440), "range": {"start_sec": 1.0, "end_sec": 2.0}}
     )
     entry = data["audio"][0]
-    assert entry["duration"] == pytest.approx(1.0, abs=0.001)
-    assert entry["range"] == {"start": 1.0, "end": 2.0}
+    assert entry["duration_sec"] == pytest.approx(1.0, abs=0.001)
+    assert entry["range"] == {"start_sec": 1.0, "end_sec": 2.0}
 
 
 @pytest.mark.parametrize(
@@ -138,12 +149,21 @@ async def test_info_rejections(call_tool, arguments, fragment) -> None:
     assert fragment in text
 
 
-async def test_info_range_past_end(fx, call_tool) -> None:
+async def test_info_range_end_is_clipped_with_a_warning(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_info", {"path": str(fx.sine_440), "range": {"start_sec": 1, "end_sec": 99}}
+    )
+    assert not result.is_error
+    assert data["audio"][0]["duration_sec"] == pytest.approx(2.0, abs=0.001)
+    assert any("end_sec" in w for w in data["warnings"])
+
+
+async def test_info_range_start_past_end(fx, call_tool) -> None:
     text, result = await call_tool(
-        "audio_info", {"path": str(fx.sine_440), "range": {"start": 1, "end": 99}}
+        "audio_info", {"path": str(fx.sine_440), "range": {"start_sec": 50, "end_sec": 99}}
     )
     assert result.is_error
-    assert "past the end" in text
+    assert "start_sec" in text
 
 
 async def test_info_glob_without_match(call_tool, tmp_path) -> None:
@@ -160,13 +180,13 @@ async def test_analyze_tempo_of_clicks(fx, call_tool) -> None:
         "audio_analyze", {"path": str(fx.clicks_120), "aspects": ["tempo", "meter"]}
     )
     assert not result.is_error
-    assert data["tempo"]["bpm"] == pytest.approx(120.0, abs=1.0)
+    assert data["tempo"]["tempo_bpm"] == pytest.approx(120.0, abs=1.0)
     assert set(data["meter"]) >= {"numerator", "denominator", "confidence"}
 
 
 async def test_analyze_key_candidates_of_progression(fx, call_tool) -> None:
     data, _ = await call_tool(
-        "audio_analyze", {"path": str(fx.progression_c), "aspects": ["key"], "key_candidates": 2}
+        "audio_analyze", {"path": str(fx.progression_c), "aspects": ["key"], "n_key_candidates": 2}
     )
     names = [c["key"] for c in data["key_candidates"]]
     assert len(names) == 2
@@ -183,7 +203,7 @@ async def test_analyze_chords_of_progression(fx, call_tool) -> None:
 
     def detected(t: float) -> tuple[int, str] | None:
         for c in chords:
-            if c["start"] <= t < c["end"]:
+            if c["start_sec"] <= t < c["end_sec"]:
                 return _parse_symbol(c["symbol"])
         return None
 
@@ -208,7 +228,14 @@ async def test_analyze_attaches_bar_and_beat(fx, call_tool) -> None:
         assert isinstance(row["beat"], int) and row["beat"] >= 1
     first = data["chords"][0]
     assert (first["bar"], first["beat"]) == (1, 1)
-    assert set(data["chords"][0]) >= {"start", "end", "bar", "beat", "symbol", "confidence"}
+    assert set(data["chords"][0]) >= {
+        "start_sec",
+        "end_sec",
+        "bar",
+        "beat",
+        "symbol",
+        "confidence",
+    }
 
 
 async def test_analyze_default_aspects(fx, call_tool) -> None:
@@ -230,12 +257,74 @@ async def test_analyze_pages_chords(fx, call_tool) -> None:
     assert cursor["total"] == data["chord_count"]
 
 
+async def test_analyze_offset_applies_to_the_chosen_list(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_analyze",
+        {
+            "path": str(fx.progression_c),
+            "aspects": ["beats", "chords"],
+            "list": "chords",
+            "offset": 1,
+            "limit": 2,
+        },
+    )
+    assert not result.is_error
+    all_chords, _ = await call_tool(
+        "audio_analyze", {"path": str(fx.progression_c), "aspects": ["chords"]}
+    )
+    assert data["chords"] == all_chords["chords"][1:3]
+    assert data["beats"][0]["time_sec"] < 1.0
+    assert {c["field"] for c in data["truncated"]} >= {"beats", "chords"}
+
+
+async def test_analyze_offset_past_the_end_returns_total(fx, call_tool) -> None:
+    data, _ = await call_tool(
+        "audio_analyze", {"path": str(fx.progression_c), "aspects": ["chords"], "offset": 500}
+    )
+    assert data["chords"] == []
+    (cursor,) = data["truncated"]
+    assert cursor["returned"] == 0
+    assert cursor["total"] == data["chord_count"] > 0
+
+
+async def test_analyze_melody_contour_needs_a_resolution(fx, call_tool) -> None:
+    quiet, _ = await call_tool(
+        "audio_analyze", {"path": str(fx.sine_440), "aspects": ["melody"], "detail": "full"}
+    )
+    assert "melody_contour" not in quiet
+    data, _ = await call_tool(
+        "audio_analyze",
+        {"path": str(fx.sine_440), "aspects": ["melody"], "resolution": "medium"},
+    )
+    point = data["melody_contour"][0]
+    assert set(point) == {"time_sec", "frequency_hz"}
+
+
+async def test_analyze_tempo_curve_and_tuning(fx, call_tool) -> None:
+    data, _ = await call_tool(
+        "audio_analyze",
+        {
+            "path": str(fx.clicks_120),
+            "aspects": ["tempo", "tuning"],
+            "compute_tempo_curve": True,
+        },
+    )
+    assert data["tempo_curve"]
+    assert set(data["tempo_curve"][0]) == {"time_sec", "tempo_bpm"}
+    assert data["tempo_curve"][0]["tempo_bpm"] == pytest.approx(120.0, abs=5.0)
+    assert set(data["tuning"]) == {"tuning_cents", "reference_hz"}
+
+
 async def test_analyze_range_keeps_file_timeline(fx, call_tool) -> None:
     data, _ = await call_tool(
         "audio_analyze",
-        {"path": str(fx.progression_c), "aspects": ["chords"], "range": {"start": 8, "end": 16}},
+        {
+            "path": str(fx.progression_c),
+            "aspects": ["chords"],
+            "range": {"start_sec": 8, "end_sec": 16},
+        },
     )
-    assert data["chords"][0]["start"] >= 8.0
+    assert data["chords"][0]["start_sec"] >= 8.0
     assert any("timeline" in w for w in data["warnings"])
 
 
@@ -244,6 +333,7 @@ async def test_analyze_full_detail_adds_fields(fx, call_tool) -> None:
         "audio_analyze", {"path": str(fx.progression_c), "aspects": ["chords"], "detail": "full"}
     )
     assert {"root", "quality", "roman"} <= set(data["chords"][0])
+    assert data["summary"] == next(iter(data.values()))
 
 
 @pytest.mark.parametrize(
@@ -252,10 +342,15 @@ async def test_analyze_full_detail_adds_fields(fx, call_tool) -> None:
         ({"aspects": ["tempo", "nope"]}, "aspects"),
         ({"aspects": []}, "aspects"),
         ({"aspects": ["tempo", "tempo"]}, "repeat"),
-        ({"key_candidates": 0}, "key_candidates"),
+        ({"n_key_candidates": 0}, "n_key_candidates"),
+        ({"list": "chords", "aspects": ["tempo"]}, "not part of this request"),
+        ({"offset": 1, "aspects": ["beats", "chords"]}, "needs 'list'"),
+        ({"list": "melody"}, "list"),
         ({"limit": 1001}, "limit"),
         ({"offset": 2**31}, "offset"),
         ({"chords_seventh": 1}, "chords_seventh"),
+        ({"key_candidates": 3}, "key_candidates"),
+        ({"resolution": "huge"}, "resolution"),
         ({"bogus": 1}, "bogus"),
     ],
 )
@@ -281,7 +376,7 @@ async def test_loudness_meters(fx, call_tool, tmp_path) -> None:
     data, result = await call_tool("audio_loudness", {"path": str(_stereo_sine(tmp_path))})
     assert not result.is_error
     assert data["loudness"]["integrated_lufs"] == pytest.approx(-20.0, abs=0.5)
-    assert data["loudness"]["true_peak_db"] == pytest.approx(-20.0, abs=0.3)
+    assert data["loudness"]["true_peak_dbtp"] == pytest.approx(-20.0, abs=0.3)
     assert set(data["band_balance"]) >= {"low_db", "mid_db", "high_db"}
     assert "momentary_series" not in data
 
@@ -289,6 +384,16 @@ async def test_loudness_meters(fx, call_tool, tmp_path) -> None:
 async def test_loudness_previews_all_eight_platforms(fx, call_tool) -> None:
     data, _ = await call_tool("audio_loudness", {"path": str(fx.progression_c)})
     assert len(data["platforms"]) == 8
+    assert {p["platform"] for p in data["platforms"]} == {
+        "spotify",
+        "appleMusic",
+        "youtube",
+        "amazonMusic",
+        "tidal",
+        "deezer",
+        "broadcastR128",
+        "podcast",
+    }
     assert {"platform", "normalization_gain_db", "ceiling_risk"} <= set(data["platforms"][0])
 
 
@@ -316,8 +421,8 @@ async def test_loudness_series_resolution(fx, call_tool, resolution, per_second)
         "audio_loudness", {"path": str(fx.progression_c), "resolution": resolution}
     )
     series = data["momentary_series"]
-    assert set(series[0]) == {"t", "value"}
-    span = series[-1]["t"] - series[0]["t"]
+    assert set(series[0]) == {"time_sec", "loudness_lufs"}
+    span = series[-1]["time_sec"] - series[0]["time_sec"]
     assert len(series) == pytest.approx(span * per_second, abs=2)
     assert data["short_term_series"]
 
@@ -331,7 +436,7 @@ async def test_loudness_rejections(fx, call_tool) -> None:
     assert result.is_error and "resolution" in text
     text, result = await call_tool(
         "audio_loudness",
-        {"path": str(fx.sine_440), "range": {"start": 0, "end": 0.1}},
+        {"path": str(fx.sine_440), "range": {"start_sec": 0, "end_sec": 0.1}},
     )
     assert result.is_error and "at least" in text
 
@@ -347,6 +452,7 @@ async def test_pitch_of_sine(fx, call_tool) -> None:
     assert data["f0"]["median_note"] == "A4"
     assert data["notes"]
     assert data["notes"][0]["note"] == "A4"
+    assert set(data["notes"][0]) >= {"start_sec", "end_sec", "f0_hz", "note_offset_cents"}
 
 
 async def test_pitch_yin_and_series(fx, call_tool) -> None:
@@ -355,14 +461,14 @@ async def test_pitch_yin_and_series(fx, call_tool) -> None:
     )
     cents = 1200 * math.log2(data["f0"]["median_hz"] / 440.0)
     assert abs(cents) <= 10
-    assert set(data["f0_series"][0]) == {"t", "value"}
+    assert set(data["f0_series"][0]) == {"time_sec", "f0_hz"}
 
 
 async def test_pitch_deviation_against_key(fx, call_tool) -> None:
     data, _ = await call_tool(
         "audio_pitch", {"path": str(fx.sine_440), "reference": {"key": "A minor"}}
     )
-    assert data["deviation"]["matched_notes"] >= 1
+    assert data["deviation"]["n_matched"] >= 1
     assert abs(data["deviation"]["mean_cents"]) < 5
     assert data["notes"][0]["target"] == "A4"
     data, _ = await call_tool(
@@ -381,6 +487,18 @@ async def test_pitch_deviation_against_midi(fx, call_tool) -> None:
     assert "deviation" in data
 
 
+async def test_pitch_pages_notes(fx, call_tool) -> None:
+    data, _ = await call_tool("audio_pitch", {"path": str(fx.song_3min), "limit": 3})
+    assert len(data["notes"]) == 3
+    (cursor,) = data["truncated"]
+    assert cursor["field"] == "notes" and cursor["next_offset"] == 3
+    rest, _ = await call_tool("audio_pitch", {"path": str(fx.song_3min), "offset": 3})
+    assert rest["notes"][0]["start_sec"] >= data["notes"][2]["start_sec"]
+    past, _ = await call_tool("audio_pitch", {"path": str(fx.song_3min), "offset": 100000})
+    assert past["notes"] == []
+    assert past["truncated"][0]["total"] == cursor["total"]
+
+
 async def test_pitch_unvoiced_audio(fx, call_tool, tmp_path) -> None:
     silent = tmp_path / "silence.wav"
     sf.write(silent, np.zeros(48000, dtype=np.float32), 48000, subtype="FLOAT")
@@ -394,12 +512,14 @@ async def test_pitch_unvoiced_audio(fx, call_tool, tmp_path) -> None:
     "arguments, fragment",
     [
         ({"method": "bogus"}, "method"),
-        ({"fmin": 500, "fmax": 400}, "fmax"),
-        ({"fmin": 5}, "fmin"),
+        ({"f0_min_hz": 500, "f0_max_hz": 400}, "f0_max_hz"),
+        ({"f0_min_hz": 5}, "f0_min_hz"),
+        ({"fmin": 100}, "fmin"),
         ({"reference": {}}, "exactly one of"),
         ({"reference": {"key": "C major", "midi": "x.mid"}}, "exactly one of"),
         ({"reference": {"key": "not a key"}}, "unknown key"),
-        ({"fmax": 30000}, "fmax"),
+        ({"f0_max_hz": 30000}, "f0_max_hz"),
+        ({"limit": 0}, "limit"),
     ],
 )
 async def test_pitch_rejections(fx, call_tool, arguments, fragment) -> None:
@@ -408,10 +528,10 @@ async def test_pitch_rejections(fx, call_tool, arguments, fragment) -> None:
     assert fragment in text
 
 
-async def test_pitch_fmax_above_nyquist(call_tool, tmp_path) -> None:
+async def test_pitch_f0_max_above_nyquist(call_tool, tmp_path) -> None:
     path = tmp_path / "low_rate.wav"
     sf.write(path, np.sin(np.arange(16000) * 0.1).astype(np.float32), 8000, subtype="FLOAT")
-    text, result = await call_tool("audio_pitch", {"path": str(path), "fmax": 5000})
+    text, result = await call_tool("audio_pitch", {"path": str(path), "f0_max_hz": 5000})
     assert result.is_error and "Nyquist" in text
 
 
@@ -452,7 +572,7 @@ async def test_features_series_resolution(fx, call_tool) -> None:
         },
     )
     rms = data["series"]["rms"]
-    assert set(rms[0]) == {"t", "value"}
+    assert set(rms[0]) == {"time_sec", "value"}
     assert len(rms) == pytest.approx(3, abs=1)
     assert len(data["series"]["chroma"][0]["values"]) == 12
 
@@ -477,7 +597,17 @@ async def test_features_export(fx, call_tool, output_dir, fmt) -> None:
         assert np.load(files["mfcc"]["path"]).shape == tuple(files["mfcc"]["shape"])
     else:
         header = Path(files["mfcc"]["path"]).read_text().splitlines()[0]
-        assert header.startswith("t,mfcc_0")
+        assert header.startswith("time_sec,mfcc_0")
+
+
+async def test_features_onset_strength_series_key_is_snake_case(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_features",
+        {"path": str(fx.clicks_120), "features": ["onsetStrength"], "aggregate": "series"},
+    )
+    assert not result.is_error
+    assert set(data["series"]) == {"onset_strength"}
+    assert data["stats"][0]["feature"] == "onsetStrength"
 
 
 async def test_features_tempogram_summary_is_bpm(fx, call_tool) -> None:

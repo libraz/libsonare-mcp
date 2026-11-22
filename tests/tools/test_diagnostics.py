@@ -14,6 +14,18 @@ from libsonare_mcp.tools import diagnostics
 
 pytestmark = pytest.mark.anyio
 
+MODULES = ("libsonare_mcp.tools.diagnostics",)
+
+
+@pytest.fixture
+def call_tool(call_tool, module_server):
+    """``call_tool`` against a server that lists only the diagnostics tools."""
+
+    async def call(name: str, arguments: dict[str, Any] | None = None):
+        return await call_tool(name, arguments, server=module_server)
+
+    return call
+
 
 def _issue(data: dict[str, Any], name: str) -> dict[str, Any]:
     return next(i for i in data["issues"] if i["issue"] == name)
@@ -46,24 +58,22 @@ async def test_diagnose_damaged_finds_clipping_and_clicks(fx, call_tool) -> None
     clipping = _issue(data, "clipping")
     # The file is clipped at +/-0.5, not full scale: only the flat-top measure sees it.
     assert clipping["flagged"] is True
-    assert clipping["metrics"]["flat_level"] == pytest.approx(0.5, abs=0.01)
-    assert clipping["metrics"]["samples_at_threshold"] == 0
+    assert clipping["metrics"]["flat_level_ratio"] == pytest.approx(0.5, abs=0.01)
+    assert clipping["metrics"]["clipped_samples"] == 0
     clicks = _issue(data, "clicks")
     assert clicks["flagged"] is True
-    assert clicks["metrics"]["count"] == 5
+    assert clicks["metrics"]["click_count"] == 5
     assert [s["stage"] for s in data["suggested_stages"]] == ["declick", "decrackle"]
 
 
-async def test_diagnose_suggested_stages_feed_audio_repair(fx, call_tool) -> None:
+async def test_diagnose_suggested_stages_are_valid_repair_stages(fx, call_tool) -> None:
     data, _ = await call_tool("audio_diagnose", {"path": str(fx.damaged)})
-    repaired, result = await call_tool(
-        "audio_repair",
-        {"path": str(fx.damaged), "stages": data["suggested_stages"], "dry_run": True},
-    )
-    assert not result.is_error, repaired
-    assert [s["stage"] for s in repaired["stages"]] == [
-        s["stage"] for s in data["suggested_stages"]
-    ]
+    records = {"declick": libsonare.DeclickStage, "decrackle": libsonare.DecrackleStage}
+    stages = [records[s["stage"]](**s["params"]) for s in data["suggested_stages"]]
+    assert [s.stage for s in stages] == ["declick", "decrackle"]
+    x, sr = sf.read(fx.damaged, dtype="float32")
+    repaired = libsonare.mastering_repair_apply([x], sr, stages=stages)
+    assert [r.stage for r in repaired.reports] == ["declick", "decrackle"]
 
 
 async def test_diagnose_lowpassed_reports_the_band_limit(fx, call_tool) -> None:
@@ -91,7 +101,7 @@ async def test_diagnose_flags_dc_offset(tmp_path, call_tool) -> None:
     data, _ = await call_tool("audio_diagnose", {"path": str(path)})
     dc = _issue(data, "dc_offset")
     assert dc["flagged"] is True
-    assert dc["metrics"]["dc_offset"] == pytest.approx(0.05, abs=0.001)
+    assert dc["metrics"]["dc_offset_ratio"] == pytest.approx(0.05, abs=0.001)
 
 
 async def test_diagnose_flags_out_of_phase_stereo(tmp_path, call_tool) -> None:
@@ -101,23 +111,33 @@ async def test_diagnose_flags_out_of_phase_stereo(tmp_path, call_tool) -> None:
     data, _ = await call_tool("audio_diagnose", {"path": str(path)})
     phase = _issue(data, "phase")
     assert phase["flagged"] is True
-    assert phase["metrics"]["correlation"] == pytest.approx(-1.0, abs=0.01)
+    assert phase["metrics"]["stereo_correlation"] == pytest.approx(-1.0, abs=0.01)
     assert phase["metrics"]["mono_fold_loss_db"] < -30
 
 
 async def test_diagnose_full_adds_per_channel_detectors(fx, call_tool) -> None:
     data, _ = await call_tool("audio_diagnose", {"path": str(fx.damaged), "detail": "full"})
     (channel,) = data["detectors"]
-    assert channel["clicks"]["count"] == 5
-    assert len(channel["noise"]["band_floor_dbfs"]) == 32
+    assert channel["clicks"]["click_count"] == 5
+    assert channel["clipping"]["flat_level_ratio"] == pytest.approx(0.5, abs=0.01)
+    assert set(channel) >= {"channel", "noise", "hum", "reverb", "silence"}
 
 
 async def test_diagnose_range_is_validated(fx, call_tool) -> None:
     data, result = await call_tool(
-        "audio_diagnose", {"path": str(fx.damaged), "range": {"start": 1, "end": 99}}
+        "audio_diagnose", {"path": str(fx.damaged), "range": {"start_sec": 99, "end_sec": 120}}
     )
     assert result.is_error is True
-    assert "past the end" in data
+    assert "start_sec" in data
+
+
+async def test_diagnose_range_end_is_clipped_with_a_warning(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_diagnose", {"path": str(fx.damaged), "range": {"start_sec": 1, "end_sec": 99}}
+    )
+    assert not result.is_error, data
+    assert data["window"]["start_sec"] == 1
+    assert any("end_sec" in w for w in data["warnings"])
 
 
 async def test_diagnose_missing_file(call_tool) -> None:
@@ -145,12 +165,12 @@ async def test_compare_summary_measures_gain_offset_and_null(fx, tmp_path, call_
     (diff,) = data["differences"]
     assert diff["loudness_diff_lu"] == pytest.approx(-6.02, abs=0.2)
     # The second file's content is 0.25 s later than the first's.
-    assert diff["offset"]["seconds"] == pytest.approx(0.25, abs=0.001)
+    assert diff["offset"]["offset_sec"] == pytest.approx(0.25, abs=0.001)
     # Same audio after gain matching and delay compensation: a deep null. The padded copy's
     # integrated loudness reads ~0.1 dB off, which bounds the depth near -39 dB.
     assert diff["null"]["residual_vs_reference_db"] < -30
     assert diff["null"]["applied_gain_db"] == pytest.approx(6.02, abs=0.2)
-    assert diff["band_diff_db"]["high"] is not None
+    assert diff["band_diff_db"]["high_db"] is not None
 
 
 async def test_compare_distinct_files_leave_a_residual(fx, call_tool) -> None:
@@ -178,7 +198,7 @@ async def test_compare_reference_mode_runs_all_pair_analyses(fx, tmp_path, call_
         "delay",
     }
     assert ref["reference_loudness"]["gain_to_match_db"] == pytest.approx(6.02, abs=0.2)
-    assert ref["delay"]["seconds"] == pytest.approx(0.1, abs=0.001)
+    assert ref["delay"]["delay_sec"] == pytest.approx(0.1, abs=0.001)
     assert len(ref["tonal_balance"]) == 4
     assert len(ref["match_eq_curve"]) == diagnostics.EQ_CURVE_POINTS
 
@@ -212,6 +232,14 @@ async def test_compare_reference_needs_exactly_two(fx, call_tool) -> None:
     assert "exactly 2" in data
 
 
+async def test_compare_rejects_the_old_offset_name(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_compare", {"paths": [str(fx.sine_440)] * 2, "max_offset_seconds": 1.0}
+    )
+    assert result.is_error is True
+    assert "max_offset_sec" in data
+
+
 async def test_compare_rejects_unknown_mode(fx, call_tool) -> None:
     _, result = await call_tool("audio_compare", {"paths": [str(fx.sine_440)] * 2, "mode": "diff"})
     assert result.is_error is True
@@ -227,7 +255,7 @@ async def test_acoustics_ir_matches_the_designed_reverberation(tmp_path, call_to
     )
     assert not result.is_error, data
     # Eyring: 0.161 * 90 m3 / (126 m2 * -ln(1 - 0.2)) = 0.52 s.
-    assert data["rt60_s"] == pytest.approx(0.52, abs=0.08)
+    assert data["rt60_sec"] == pytest.approx(0.52, abs=0.08)
     assert len(data["bands"]) == 6
     assert [b["center_hz"] for b in data["bands"]] == [125, 250, 500, 1000, 2000, 4000]
     assert data["bands"][0]["c50_db"] is not None
@@ -252,7 +280,7 @@ async def test_acoustics_estimate_returns_a_room(tmp_path, call_tool) -> None:
     data, result = await call_tool("audio_acoustics", {"path": str(path), "mode": "estimate"})
     assert not result.is_error, data
     assert data["volume_m3"] > 0
-    assert set(data["dimensions_m"]) == {"length", "width", "height"}
+    assert set(data["dimensions"]) == {"length_m", "width_m", "height_m"}
     assert data["confidence"] > 0.5
     assert len(data["bands"]) == 6
 

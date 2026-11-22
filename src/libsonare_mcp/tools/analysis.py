@@ -16,8 +16,8 @@ from __future__ import annotations
 import bisect
 import csv
 import glob
-import json
 import math
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,8 +30,7 @@ from pydantic import Field, field_validator, model_validator
 from ..core import audio_io, cache, catalog, jobs, paths
 from ..core.errors import ToolError, is_library_error
 from ..core.schema import (
-    DETAIL_FIELD,
-    Detail,
+    DetailArgs,
     Fixtures,
     StrictModel,
     ToolContext,
@@ -47,14 +46,45 @@ SeriesResolution = Literal["coarse", "medium", "fine"]
 POINTS_PER_SECOND: dict[str, float] = {"coarse": 0.5, "medium": 1.0, "fine": 4.0}
 HOP = 512
 MAX_PATHS = 50
+DEFAULT_LIMIT = 200
+NAMING_ALLOW: dict[str, str] = {
+    "bar": "1-based bar number, a position index",
+    "beat": "1-based beat number inside the bar, a position index",
+    "confidence": "estimator score in [0, 1]",
+    "correlation": "correlation coefficient in [-1, 1]",
+    "strength": "raw onset-envelope value, scale depends on the material",
+    "energy_level": "relative section energy in [0, 1]",
+    "pitch_range_octaves": "span of the melody in octaves; the unit list has no octave unit",
+    "pitch_stability": "score in [0, 1]",
+    "brightness": "timbre score in [0, 1]",
+    "warmth": "timbre score in [0, 1]",
+    "density": "timbre score in [0, 1]",
+    "roughness": "timbre score in [0, 1]",
+    "complexity": "timbre score in [0, 1]",
+    "crest_factor": "peak-to-RMS amplitude ratio",
+    "syncopation": "score in [0, 1]",
+    "pattern_regularity": "score in [0, 1]",
+    "tempo_stability": "score in [0, 1]",
+    "stereo_correlation": "correlation coefficient in [-1, 1]",
+    "stereo_width": "side-to-mid amplitude ratio",
+    "stability": "f0 stability of a note in [0, 1]",
+    "bit_depth": "bits per sample, a count of bits",
+    "size_bytes": "file size; the unit list has no byte unit",
+    "mean": "statistic in the feature's own unit",
+    "std": "statistic in the feature's own unit",
+    "p10": "statistic in the feature's own unit",
+    "p50": "statistic in the feature's own unit",
+    "p90": "statistic in the feature's own unit",
+    "value": "feature value in the feature's own unit, which varies by feature",
+}
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 RANGE_HELP = (
-    "Analyse only this window ({start, end}, seconds or 'm:ss'); times in the result stay on "
+    "Analyse only this window ({start_sec, end_sec}, in seconds); times in the result stay on "
     "the file's own timeline. Omit for the whole file."
 )
 RESOLUTION_HELP = (
     "Time-series density: none returns summary statistics only; coarse 0.5, medium 1 and "
-    "fine 4 points per second return [{t, value}] lists."
+    "fine 4 points per second return a list of points with time_sec and the measured value."
 )
 LOW_CONFIDENCE = 0.5
 
@@ -102,15 +132,21 @@ def _series_grid(times: np.ndarray, resolution: str) -> np.ndarray:
 
 
 def _series(
-    times: np.ndarray, values: np.ndarray, resolution: str, offset: float, digits: int = 3
+    times: np.ndarray,
+    values: np.ndarray,
+    resolution: str,
+    offset: float,
+    value_key: str,
+    digits: int = 3,
 ) -> list[dict[str, Any]]:
-    """``[{t, value}]`` resampled to the resolution; ``offset`` moves t onto the file timeline."""
+    """``[{time_sec, <value_key>}]`` resampled to the resolution; ``offset`` moves the time
+    onto the file timeline."""
     times = np.asarray(times, dtype=float)
     values = np.asarray(values, dtype=float)
     if times.size == 0:
         return []
     return [
-        {"t": round(float(times[i] + offset), 3), "value": _num(values[i], digits)}
+        {"time_sec": round(float(times[i] + offset), 3), value_key: _num(values[i], digits)}
         for i in _series_grid(times, resolution)
     ]
 
@@ -122,30 +158,42 @@ def _window_offset(buffer: audio_io.AudioBuffer) -> float:
 def _page(
     items: list[Any], offset: int, limit: int, field: str, truncated: list[dict[str, Any]]
 ) -> list[Any]:
-    """The ``offset``/``limit`` slice of ``items``; records a cursor when more remain."""
+    """The ``offset``/``limit`` slice of ``items``.
+
+    Records a cursor when more remain, and the total when ``offset`` is past the end.
+    """
     page = items[offset : offset + limit]
+    record: dict[str, Any] = {"field": field, "returned": len(page), "total": len(items)}
     if offset + len(page) < len(items):
-        truncated.append(
-            {
-                "field": field,
-                "returned": len(page),
-                "total": len(items),
-                "next_offset": offset + len(page),
-            }
-        )
+        truncated.append({**record, "next_offset": offset + len(page)})
+    elif offset > 0 and not page:
+        truncated.append(record)
     return page
+
+
+def _summary_first(data: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
+    """``data`` with ``summary`` first and ``warnings`` (the caller's, then its own) last."""
+    merged = [*warnings, *data.pop("warnings", [])]
+    out = {"summary": data.pop("summary"), **data}
+    if merged:
+        out["warnings"] = merged
+    return out
 
 
 async def _load(
     ctx: ToolContext,
     path: str,
     window: TimeRange | None,
+    warnings: list[str],
     *,
     multichannel: bool = False,
     heavy: bool = False,
 ) -> audio_io.AudioBuffer:
-    """Decode (and slice) an input, name the response spill after it, check its limits."""
-    buffer = await jobs.run_blocking(audio_io.load_range, ctx.tool, path, window, ctx=ctx)
+    """Decode (and slice) an input, name the response spill after it, check its limits.
+
+    A window clipped to the file length is reported in ``warnings``.
+    """
+    buffer = await jobs.run_blocking(audio_io.load_range, ctx.tool, path, window, warnings, ctx=ctx)
     audio_io.require_channels(ctx.tool, buffer, allow_multichannel=multichannel)
     if heavy:
         audio_io.check_heavy(ctx.tool, buffer)
@@ -233,7 +281,7 @@ class BeatGrid:
 # --- #3 audio_info ----------------------------------------------------------------------
 
 
-class InfoArgs(StrictModel):
+class InfoArgs(DetailArgs):
     path: str | None = Field(
         default=None, description="Audio file to inspect; give either 'path' or 'paths'."
     )
@@ -281,6 +329,9 @@ def _expand_inputs(tool: str, args: InfoArgs) -> list[str]:
     return unique
 
 
+INFO_FULL_ONLY = ("tags", "size_bytes", "dc_offset_ratio", "silence_ratio", "clipped_region_count")
+
+
 def _measure_levels(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     sr = buffer.sample_rate
     auds = _channel_audio(buffer)
@@ -293,26 +344,28 @@ def _measure_levels(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     out: dict[str, Any] = {
         "peak_db": _num(max(a.peak_db() for a in auds), 2),
         "rms_db": _num(_mean_power_db([a.rms_db() for a in auds]), 2),
-        "true_peak_db": _num(max(a.true_peak_db() for a in auds), 2),
-        "dc_offset": _num(max(abs(a.dc_offset()) for a in auds), 6),
+        "true_peak_dbtp": _num(max(a.true_peak_dbtp() for a in auds), 2),
+        "dc_offset_ratio": _num(max(abs(a.dc_offset()) for a in auds), 6),
         "clipped_samples": clip_total,
-        "clipped_regions": clip_regions,
+        "clipped_region_count": clip_regions,
         "silence_ratio": _num(audio_io.to_sonare(buffer).silence_ratio(), 4),
         "stereo_correlation": None,
     }
     if buffer.duration >= 0.4:
         lufs = libsonare.lufs_interleaved(_interleaved(buffer), buffer.n_channels, sr)
-        out["lufs_integrated"] = _num(lufs.integrated_lufs, 2)
+        out["integrated_lufs"] = _num(lufs.integrated_lufs, 2)
     else:
-        out["lufs_integrated"] = None
+        out["integrated_lufs"] = None
     if buffer.n_channels == 2:
         left, right = (cast(Any, np.ascontiguousarray(c)) for c in buffer.channels)
         out["stereo_correlation"] = _num(libsonare.metering_stereo_correlation(left, right, sr), 3)
     return out
 
 
-def _file_report(tool: str, path: str, window: TimeRange | None) -> dict[str, Any]:
-    buffer = audio_io.load_range(tool, path, window)
+def _file_report(
+    tool: str, path: str, window: TimeRange | None, full: bool, notes: list[str]
+) -> dict[str, Any]:
+    buffer = audio_io.load_range(tool, path, window, notes)
     levels = _cached(buffer, "audio_info.levels", {}, lambda: _measure_levels(buffer))
     info = buffer.info
     size = info.path.stat().st_size if info.path else None
@@ -321,17 +374,20 @@ def _file_report(tool: str, path: str, window: TimeRange | None) -> dict[str, An
         "container": info.format,
         "codec": info.subtype or info.format,
         "bit_depth": info.bit_depth,
-        "duration": _num(buffer.duration, 3),
+        "duration_sec": _num(buffer.duration, 3),
         "sample_rate": buffer.sample_rate,
-        "channels": buffer.n_channels,
+        "n_channels": buffer.n_channels,
         "size_bytes": size,
         "tags": dict(info.tags),
         **levels,
     }
+    if not full:
+        for name in INFO_FULL_ONLY:
+            del entry[name]
     if buffer.window:
-        entry["range"] = {"start": buffer.window[0], "end": buffer.window[1]}
+        entry["range"] = {"start_sec": buffer.window[0], "end_sec": buffer.window[1]}
     if buffer.duration < 0.4:
-        entry["warning"] = "shorter than 0.4 s: integrated loudness is not measurable"
+        notes.append("shorter than 0.4 s: integrated loudness is not measurable")
     return entry
 
 
@@ -343,14 +399,15 @@ def _info_summary(entries: list[dict[str, Any]]) -> str:
             f" ({bad} could not be read)." if bad else "."
         )
     e = ok[0]
-    layout = {1: "mono", 2: "stereo"}.get(e["channels"], f"{e['channels']} ch")
+    layout = {1: "mono", 2: "stereo"}.get(e["n_channels"], f"{e['n_channels']} ch")
     parts = [
-        f"{Path(e['path']).name}: {e['codec']} in {e['container']}, {format_time(e['duration'])}",
+        f"{Path(e['path']).name}: {e['codec']} in {e['container']}, "
+        f"{format_time(e['duration_sec'])}",
         f"{e['sample_rate']} Hz {layout}.",
     ]
-    if e["lufs_integrated"] is not None:
-        parts.append(f"Integrated {e['lufs_integrated']} LUFS,")
-    parts.append(f"true peak {e['true_peak_db']} dBTP, sample peak {e['peak_db']} dBFS.")
+    if e["integrated_lufs"] is not None:
+        parts.append(f"Integrated {e['integrated_lufs']} LUFS,")
+    parts.append(f"true peak {e['true_peak_dbtp']} dBTP, sample peak {e['peak_db']} dBFS.")
     if e["clipped_samples"]:
         parts.append(f"{e['clipped_samples']} clipped samples.")
     return " ".join(parts)
@@ -361,22 +418,24 @@ async def _info_handler(args: InfoArgs, ctx: ToolContext) -> ToolResult:
     ctx.stem = Path(files[0]).stem
     entries: list[dict[str, Any]] = []
     warnings: list[str] = []
+    full = args.detail == "full"
     for i, name in enumerate(files):
         await ctx.progress(i / len(files), f"measuring {Path(name).name}")
+        notes: list[str] = []
         try:
             entries.append(
-                await jobs.run_blocking(_file_report, ctx.tool, name, args.range, ctx=ctx)
+                await jobs.run_blocking(
+                    _file_report, ctx.tool, name, args.range, full, notes, ctx=ctx
+                )
             )
         except ToolError as exc:
             if len(files) == 1:
                 raise
             entries.append({"path": name, "error": str(exc)})
             warnings.append(str(exc))
+        warnings.extend(f"{Path(name).name}: {note}" for note in notes)
     if all("error" in e for e in entries):
         raise ToolError(entries[0]["error"])
-    for entry in entries:
-        if "warning" in entry:
-            warnings.append(f"{Path(entry['path']).name}: {entry.pop('warning')}")
     data: dict[str, Any] = {"summary": _info_summary(entries), "audio": entries}
     if warnings:
         data["warnings"] = warnings
@@ -406,47 +465,61 @@ Aspect = Literal[
 ]
 ASPECTS: tuple[str, ...] = tuple(Aspect.__args__)  # type: ignore[attr-defined]
 DEFAULT_ASPECTS: list[Aspect] = ["tempo", "meter", "key", "chords", "sections"]
+PagedList = Literal["beats", "onsets", "chords", "tempoCurve"]
 MAX_OFFSET = 2**31 - 1
 
 
-class AnalyzeArgs(StrictModel):
+class AnalyzeArgs(DetailArgs):
     path: str = Field(description="Audio file to analyse (wav, mp3, flac, ogg, opus, aiff, m4a).")
     aspects: list[Aspect] = Field(
         default_factory=lambda: list(DEFAULT_ASPECTS),
         min_length=1,
         description=(
             "What to report: tempo, beats, onsets, meter, key, chords, sections, melody, "
-            "tuning, timbre, dynamics, rhythm. Default: tempo, meter, key, chords, sections."
+            "tuning, timbre, dynamics, rhythm. Defaults to tempo, meter, key, chords, sections."
         ),
     )
-    key_candidates: int = Field(
+    n_key_candidates: int = Field(
         default=3, ge=1, le=24, description="How many ranked key candidates to return (1-24)."
     )
     chords_seventh: bool = Field(
         default=False,
         description="Name seventh/extended chords (Cmaj7, G9); false reduces chords to triads.",
     )
-    chords_inversions: bool = Field(
+    detect_chord_inversions: bool = Field(
         default=False, description="Detect inversions and write slash chords (C/E)."
     )
-    tempo_curve: bool = Field(
+    compute_tempo_curve: bool = Field(
         default=False,
         description="Also return the local tempo at every beat, for material whose tempo moves.",
+    )
+    paged_list: PagedList | None = Field(
+        default=None,
+        alias="list",
+        description=(
+            "Which list 'offset' pages through: beats, onsets, chords or tempoCurve. Omit it "
+            "when only one of these lists is requested; the other lists start at their first "
+            "item and obey 'limit'."
+        ),
     )
     offset: int = Field(
         default=0,
         ge=0,
         le=MAX_OFFSET,
-        description="First item to return of the paged lists beats, onsets and chords.",
+        description="First item to return of the list chosen by 'list'; past the end returns "
+        "an empty list and its total.",
     )
     limit: int = Field(
-        default=200,
+        default=DEFAULT_LIMIT,
         ge=1,
         le=1000,
-        description="Maximum items per paged list (beats, onsets, chords), 1-1000.",
+        description="Maximum items per paged list (beats, onsets, chords, tempoCurve), 1-1000.",
+    )
+    resolution: Resolution = Field(
+        default="none",
+        description=RESOLUTION_HELP + " With the melody aspect it returns melody_contour.",
     )
     range: TimeRange | None = Field(default=None, description=RANGE_HELP)
-    detail: Detail = DETAIL_FIELD
 
     @field_validator("aspects")
     @classmethod
@@ -456,11 +529,35 @@ class AnalyzeArgs(StrictModel):
         return value
 
 
+def _paged_names(args: AnalyzeArgs) -> list[str]:
+    """The lists this request returns that ``offset`` and ``limit`` page."""
+    names = [n for n in ("beats", "onsets", "chords") if n in args.aspects]
+    if "tempo" in args.aspects and args.compute_tempo_curve:
+        names.append("tempoCurve")
+    return names
+
+
+def _check_paging(args: AnalyzeArgs) -> None:
+    names = _paged_names(args)
+    if args.paged_list is not None and args.paged_list not in names:
+        raise ToolError(
+            f"audio_analyze: list {args.paged_list!r} is not part of this request "
+            f"(returned lists: {', '.join(names) or 'none'}). Request its aspect or name "
+            "another list."
+        )
+    if args.paged_list is None and args.offset > 0 and len(names) != 1:
+        raise ToolError(
+            f"audio_analyze: offset {args.offset} needs 'list' when "
+            f"{'no' if not names else 'several'} paged lists are returned "
+            f"({', '.join(names) or 'none'}). Name the list to page through."
+        )
+
+
 def _run_analysis(buffer: audio_io.AudioBuffer, args: AnalyzeArgs, ctx: ToolContext) -> Any:
     key = {
         "seventh": args.chords_seventh,
-        "inversions": args.chords_inversions,
-        "curve": args.tempo_curve,
+        "inversions": args.detect_chord_inversions,
+        "curve": args.compute_tempo_curve,
     }
 
     def compute() -> Any:
@@ -468,18 +565,20 @@ def _run_analysis(buffer: audio_io.AudioBuffer, args: AnalyzeArgs, ctx: ToolCont
         return libsonare.analyze(
             cast(Any, buffer.mono()),
             buffer.sample_rate,
-            use_chord_hmm=True,
             use_triads_only=not args.chords_seventh,
-            detect_chord_inversions=args.chords_inversions,
-            compute_tempo_curve=args.tempo_curve,
-            adaptive_tempo=args.tempo_curve,
+            detect_chord_inversions=args.detect_chord_inversions,
+            compute_tempo_curve=args.compute_tempo_curve,
         )
 
     return _cached(buffer, "analyze", key, compute)
 
 
-def _chord_symbol(chord: Any) -> str:
-    return chord.canonical_name or f"{chord.root_name}:{chord.quality}"
+def _downbeat_indices(result: Any) -> list[int]:
+    """Indices into ``result.beats`` of the beats that open a bar."""
+    if not result.beats or not result.downbeats:
+        return []
+    times = np.array([b.time_sec for b in result.beats])
+    return [int(np.argmin(np.abs(times - d.time_sec))) for d in result.downbeats]
 
 
 def _analyze_blocking(
@@ -488,11 +587,11 @@ def _analyze_blocking(
     result = _run_analysis(buffer, args, ctx)
     aspects = set(args.aspects)
     full = args.detail == "full"
-    sr = buffer.sample_rate
     offset = _window_offset(buffer)
+    beat_times = [b.time_sec for b in result.beats]
     grid = BeatGrid(
-        result.beat_times,
-        result.downbeat_indices,
+        beat_times,
+        _downbeat_indices(result),
         result.time_signature.numerator,
         buffer.duration,
     )
@@ -500,8 +599,12 @@ def _analyze_blocking(
     warnings: list[str] = []
     truncated: list[dict[str, Any]] = []
 
+    def page(rows: list[Any], token: str, key: str | None = None) -> list[Any]:
+        start = args.offset if args.paged_list in (None, token) else 0
+        return _page(rows, start, args.limit, key or token, truncated)
+
     def at(t: float) -> dict[str, Any]:
-        return {"time": round(t + offset, 3), **grid.tag(t)}
+        return {"time_sec": round(t + offset, 3), **grid.tag(t)}
 
     if not grid.valid:
         warnings.append("no beat grid was found, so bar and beat are null")
@@ -512,11 +615,11 @@ def _analyze_blocking(
 
     if "tempo" in aspects:
         candidates = [
-            {"bpm": _num(c.value, 2), "confidence": _num(c.confidence), "relation": c.relation}
+            {"tempo_bpm": _num(c.bpm, 2), "confidence": _num(c.confidence), "relation": c.relation}
             for c in result.bpm_candidates
         ]
         tempo: dict[str, Any] = {
-            "bpm": _num(result.bpm, 2),
+            "tempo_bpm": _num(result.bpm, 2),
             "confidence": _num(result.bpm_confidence),
             "alternatives": candidates if full else candidates[:3],
         }
@@ -526,12 +629,12 @@ def _analyze_blocking(
                 f"tempo confidence is {result.bpm_confidence:.2f}; check half and double time "
                 f"({result.bpm / 2:.1f} / {result.bpm * 2:.1f} BPM)"
             )
-        if args.tempo_curve:
+        if args.compute_tempo_curve:
             curve = [
-                {"time": round(t + offset, 3), "bpm": _num(b, 2)}
-                for t, b in zip(result.beat_times, result.beat_local_bpm, strict=False)
+                {"time_sec": round(t + offset, 3), "tempo_bpm": _num(b, 2)}
+                for t, b in zip(beat_times, result.beat_local_bpm, strict=False)
             ]
-            data["tempo_curve"] = _page(curve, args.offset, args.limit, "tempo_curve", truncated)
+            data["tempo_curve"] = page(curve, "tempoCurve", "tempo_curve")
     if "meter" in aspects:
         ts = result.time_signature
         meter: dict[str, Any] = {
@@ -556,16 +659,15 @@ def _analyze_blocking(
             )
     if "beats" in aspects:
         rows = []
-        for i, t in enumerate(result.beat_times):
-            row = at(t)
-            if full and i < len(result.beat_strengths):
-                row["strength"] = _num(result.beat_strengths[i])
+        for b in result.beats:
+            row = at(b.time_sec)
+            if full:
+                row["strength"] = _num(b.strength)
             rows.append(row)
-        data["beats"] = _page(rows, args.offset, args.limit, "beats", truncated)
+        data["beats"] = page(rows, "beats")
     if "onsets" in aspects:
         onsets = _cached(buffer, "onsets", {}, lambda: audio_io.to_sonare(buffer).detect_onsets())
-        rows = [at(t) for t in onsets]
-        data["onsets"] = _page(rows, args.offset, args.limit, "onsets", truncated)
+        data["onsets"] = page([at(float(t)) for t in onsets], "onsets")
     if "key" in aspects:
         found = _cached(
             buffer, "key_candidates", {}, lambda: audio_io.to_sonare(buffer).detect_key_candidates()
@@ -580,7 +682,7 @@ def _analyze_blocking(
                 "confidence": _num(c.key.confidence),
                 "correlation": _num(c.correlation),
             }
-            for c in found[: args.key_candidates]
+            for c in found[: args.n_key_candidates]
         ]
         if result.key.confidence < LOW_CONFIDENCE:
             warnings.append(
@@ -591,65 +693,58 @@ def _analyze_blocking(
         rows = []
         for c in result.chords:
             row = {
-                "start": round(c.start + offset, 3),
-                "end": round(c.end + offset, 3),
-                **grid.tag(c.start),
-                "symbol": _chord_symbol(c),
+                "start_sec": round(c.start_sec + offset, 3),
+                "end_sec": round(c.end_sec + offset, 3),
+                **grid.tag(c.start_sec),
+                "symbol": c.name or f"{c.root_name}:{c.quality}",
                 "confidence": _num(c.confidence),
             }
             if full:
                 row.update(root=c.root_name, quality=c.quality, bass=c.bass_name)
                 row["roman"] = c.roman_numeral or None
             rows.append(row)
-        data["chords"] = _page(rows, args.offset, args.limit, "chords", truncated)
+        data["chords"] = page(rows, "chords")
         data["chord_count"] = len(result.chords)
     if "sections" in aspects:
         rows = []
         for s in result.sections:
             row = {
-                "type": s.canonical_name or s.type.name.lower(),
-                "start": round(s.start + offset, 3),
-                "end": round(s.end + offset, 3),
-                **grid.tag(s.start),
+                "type": s.type,
+                "start_sec": round(s.start_sec + offset, 3),
+                "end_sec": round(s.end_sec + offset, 3),
+                **grid.tag(s.start_sec),
             }
             if full:
-                row.update(energy=_num(s.energy_level), confidence=_num(s.confidence))
+                row.update(energy_level=_num(s.energy_level), confidence=_num(s.confidence))
             rows.append(row)
         data["sections"] = rows
         data["form"] = result.form
-    if "melody" in aspects and result.melody is not None:
+    if "melody" in aspects:
         m = result.melody
         data["melody"] = {
             "pitch_range_octaves": _num(m.pitch_range_octaves),
             "pitch_stability": _num(m.pitch_stability),
-            "mean_frequency_hz": _num(m.mean_frequency, 2),
-            "vibrato_rate_hz": _num(m.vibrato_rate, 2),
+            "mean_frequency_hz": _num(m.mean_frequency_hz, 2),
+            "vibrato_rate_hz": _num(m.vibrato_rate_hz, 2),
         }
-        if full and m.pitches:
-            times = np.array([p.time for p in m.pitches])
-            freqs = np.array([p.frequency if p.confidence > 0 else np.nan for p in m.pitches])
-            data["melody_contour"] = _series(times, freqs, "fine", offset, 2)
-    if "tuning" in aspects:
-        cents = (
-            float(
-                _cached(
-                    buffer,
-                    "tuning",
-                    {},
-                    lambda: libsonare.estimate_tuning(cast(Any, buffer.mono()), sr),
-                )
+        if args.resolution != "none" and m.points:
+            times = np.array([p.time_sec for p in m.points])
+            freqs = np.array(
+                [np.nan if p.frequency_hz is None else p.frequency_hz for p in m.points]
             )
-            * 100.0
-        )
+            data["melody_contour"] = _series(
+                times, freqs, args.resolution, offset, "frequency_hz", 2
+            )
+    if "tuning" in aspects:
         data["tuning"] = {
-            "cents": _num(cents, 1),
-            "reference_hz": _num(440.0 * 2 ** (cents / 1200), 2),
+            "tuning_cents": _num(result.tuning_cents, 1),
+            "reference_hz": _num(libsonare.tuning_to_reference_hz(result.tuning_cents), 2),
         }
-    if "timbre" in aspects and result.timbre is not None:
+    if "timbre" in aspects:
         data["timbre"] = _pick(
             result.timbre, ("brightness", "warmth", "density", "roughness", "complexity")
         )
-    if "dynamics" in aspects and result.dynamics is not None:
+    if "dynamics" in aspects:
         data["dynamics"] = _pick(
             result.dynamics,
             (
@@ -657,11 +752,11 @@ def _analyze_blocking(
                 "peak_db",
                 "rms_db",
                 "crest_factor",
-                "loudness_range_db",
+                "loudness_range_lu",
                 "is_compressed",
             ),
         )
-    if "rhythm" in aspects and result.rhythm is not None:
+    if "rhythm" in aspects:
         data["rhythm"] = _pick(
             result.rhythm, ("syncopation", "groove_type", "pattern_regularity", "tempo_stability")
         )
@@ -669,15 +764,15 @@ def _analyze_blocking(
     data["summary"] = _analyze_summary(data)
     if truncated:
         data["truncated"] = truncated
-    if warnings:
-        data["warnings"] = warnings
+    data["warnings"] = warnings
     return data
 
 
 def _analyze_summary(data: dict[str, Any]) -> str:
     parts = []
     if "tempo" in data:
-        parts.append(f"tempo {data['tempo']['bpm']} BPM (confidence {data['tempo']['confidence']})")
+        t = data["tempo"]
+        parts.append(f"tempo {t['tempo_bpm']} BPM (confidence {t['confidence']})")
     if "meter" in data:
         m = data["meter"]
         parts.append(f"meter {m['numerator']}/{m['denominator']} ({m['confidence']})")
@@ -695,21 +790,25 @@ def _analyze_summary(data: dict[str, Any]) -> str:
 
 
 async def _analyze_handler(args: AnalyzeArgs, ctx: ToolContext) -> ToolResult:
-    buffer = await _load(ctx, args.path, args.range)
+    _check_paging(args)
+    warnings: list[str] = []
+    buffer = await _load(ctx, args.path, args.range, warnings)
     await ctx.progress(0.1, "decoded")
     data = await jobs.run_blocking(_analyze_blocking, buffer, args, ctx, ctx=ctx)
-    return ToolResult(data)
+    return ToolResult(_summary_first(data, warnings))
 
 
 def _analyze_probe(fx: Fixtures) -> dict[str, Any]:
     return {
         "path": str(fx.song_3min),
         "aspects": list(ASPECTS),
-        "key_candidates": 24,
+        "n_key_candidates": 24,
         "chords_seventh": True,
-        "chords_inversions": True,
-        "tempo_curve": True,
+        "detect_chord_inversions": True,
+        "compute_tempo_curve": True,
+        "list": "chords",
         "limit": 1000,
+        "resolution": "fine",
         "detail": "full",
     }
 
@@ -719,22 +818,22 @@ def _analyze_probe(fx: Fixtures) -> dict[str, Any]:
 # Public normalization targets: (integrated LUFS target, true-peak ceiling dBTP).
 PLATFORM_TARGETS: dict[str, tuple[float, float]] = {
     "spotify": (-14.0, -1.0),
-    "apple_music": (-16.0, -1.0),
+    "appleMusic": (-16.0, -1.0),
     "youtube": (-14.0, -1.0),
-    "amazon_music": (-14.0, -2.0),
+    "amazonMusic": (-14.0, -2.0),
     "tidal": (-14.0, -1.0),
     "deezer": (-15.0, -1.0),
-    "broadcast_r128": (-23.0, -1.0),
+    "broadcastR128": (-23.0, -1.0),
     "podcast": (-16.0, -1.0),
 }
 Platform = Literal[
     "spotify",
-    "apple_music",
+    "appleMusic",
     "youtube",
-    "amazon_music",
+    "amazonMusic",
     "tidal",
     "deezer",
-    "broadcast_r128",
+    "broadcastR128",
     "podcast",
 ]
 LOW_BAND_HZ = 250.0
@@ -744,19 +843,18 @@ MOMENTARY_WINDOW = 0.4
 SHORT_TERM_WINDOW = 3.0
 
 
-class LoudnessArgs(StrictModel):
+class LoudnessArgs(DetailArgs):
     path: str = Field(description="Audio file to measure (mono or stereo).")
     platforms: list[Platform] | None = Field(
         default=None,
         min_length=1,
         description=(
-            "Streaming/broadcast targets to preview: spotify, apple_music, youtube, "
-            "amazon_music, tidal, deezer, broadcast_r128, podcast. Default: all eight."
+            "Streaming/broadcast targets to preview: spotify, appleMusic, youtube, "
+            "amazonMusic, tidal, deezer, broadcastR128, podcast. Omit for all eight."
         ),
     )
     resolution: Resolution = Field(default="none", description=RESOLUTION_HELP)
     range: TimeRange | None = Field(default=None, description=RANGE_HELP)
-    detail: Detail = DETAIL_FIELD
 
     @field_validator("platforms")
     @classmethod
@@ -789,7 +887,7 @@ def band_balance(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
         for name, mask in masks.items():
             power[name] += float(spec[:, mask].sum(dtype=np.float64))
     total = sum(power.values())
-    out: dict[str, Any] = {"low_hz_max": LOW_BAND_HZ, "high_hz_min": HIGH_BAND_HZ}
+    out: dict[str, Any] = {"low_band_max_hz": LOW_BAND_HZ, "high_band_min_hz": HIGH_BAND_HZ}
     for name, value in power.items():
         out[f"{name}_db"] = (
             _num(10 * math.log10(value / total), 2) if total > 0 and value > 0 else None
@@ -801,30 +899,28 @@ def band_balance(mono: np.ndarray, sample_rate: int) -> dict[str, Any]:
 
 def _preview(buffer: audio_io.AudioBuffer, names: list[str]) -> list[dict[str, Any]]:
     table = [
-        {"name": n, "targetLufs": PLATFORM_TARGETS[n][0], "ceilingDb": PLATFORM_TARGETS[n][1]}
+        libsonare.StreamingPlatform(
+            name=n, target_lufs=PLATFORM_TARGETS[n][0], ceiling_dbtp=PLATFORM_TARGETS[n][1]
+        )
         for n in names
     ]
     sr = buffer.sample_rate
     if buffer.n_channels == 1:
-        raw = libsonare.mastering_streaming_preview(cast(Any, buffer.channels[0]), sr, table)
+        preview = libsonare.mastering_streaming_preview(cast(Any, buffer.channels[0]), sr, table)
     else:
         left, right = (cast(Any, np.ascontiguousarray(c)) for c in buffer.channels)
-        raw = libsonare.mastering_streaming_preview_stereo(left, right, sr, table)
-    rows = []
-    for item in json.loads(raw)["platforms"]:
-        name = item["name"]
-        gain = item["normalizationGainDb"]
-        rows.append(
-            {
-                "platform": name,
-                "target_lufs": PLATFORM_TARGETS[name][0],
-                "ceiling_db": PLATFORM_TARGETS[name][1],
-                "normalization_gain_db": _num(gain, 2),
-                "true_peak_after_gain_db": _num(item["truePeakDb"] + gain, 2),
-                "ceiling_risk": bool(item["ceilingRisk"]),
-            }
-        )
-    return rows
+        preview = libsonare.mastering_streaming_preview_stereo(left, right, sr, table)
+    return [
+        {
+            "platform": item.name,
+            "target_lufs": PLATFORM_TARGETS[item.name][0],
+            "ceiling_dbtp": PLATFORM_TARGETS[item.name][1],
+            "normalization_gain_db": _num(item.normalization_gain_db, 2),
+            "true_peak_after_gain_dbtp": _num(item.true_peak_dbtp + item.normalization_gain_db, 2),
+            "ceiling_risk": bool(item.ceiling_risk),
+        }
+        for item in preview.platforms
+    ]
 
 
 def _measure_loudness(buffer: audio_io.AudioBuffer, names: list[str]) -> dict[str, Any]:
@@ -832,16 +928,16 @@ def _measure_loudness(buffer: audio_io.AudioBuffer, names: list[str]) -> dict[st
     n = buffer.n_channels
     inter = _interleaved(buffer)
     lufs = libsonare.lufs_interleaved(inter, n, sr)
-    momentary, short_term = libsonare.lufs_series_interleaved(inter, n, sr)
+    series = libsonare.lufs_series_interleaved(inter, n, sr)
     auds = _channel_audio(buffer)
     mono_audio = audio_io.to_sonare(buffer)
-    true_peak = max(a.true_peak_db() for a in auds)
+    true_peak = max(a.true_peak_dbtp() for a in auds)
     levels: dict[str, Any] = {
         "integrated_lufs": _num(lufs.integrated_lufs, 2),
         "max_momentary_lufs": _num(lufs.max_momentary_lufs, 2),
         "max_short_term_lufs": _num(lufs.max_short_term_lufs, 2),
-        "loudness_range_lu": _num(lufs.loudness_range, 2),
-        "true_peak_db": _num(true_peak, 2),
+        "loudness_range_lu": _num(lufs.loudness_range_lu, 2),
+        "true_peak_dbtp": _num(true_peak, 2),
         "sample_peak_db": _num(max(a.peak_db() for a in auds), 2),
         "plr_db": _num(true_peak - lufs.integrated_lufs, 2),
         "crest_factor_db": _num(mono_audio.crest_factor_db(), 2),
@@ -858,8 +954,8 @@ def _measure_loudness(buffer: audio_io.AudioBuffer, names: list[str]) -> dict[st
         "levels": levels,
         "band_balance": band_balance(buffer.mono(), sr),
         "platforms": _preview(buffer, names),
-        "momentary": list(momentary),
-        "short_term": list(short_term),
+        "momentary": list(series.momentary_lufs),
+        "short_term": list(series.short_term_lufs),
     }
 
 
@@ -881,7 +977,7 @@ def _loudness_blocking(
         "max_momentary_lufs",
         "max_short_term_lufs",
         "loudness_range_lu",
-        "true_peak_db",
+        "true_peak_dbtp",
         "sample_peak_db",
         "plr_db",
     )
@@ -893,44 +989,49 @@ def _loudness_blocking(
             {k: p[k] for k in ("platform", "normalization_gain_db", "ceiling_risk")}
             for p in platforms
         ]
-    data: dict[str, Any] = {"loudness": levels, "band_balance": measured["band_balance"]}
-    data["platforms"] = platforms
+    lv = measured["levels"]
+    risky = [p["platform"] for p in measured["platforms"] if p["ceiling_risk"]]
+    data: dict[str, Any] = {
+        "summary": (
+            f"Integrated {lv['integrated_lufs']} LUFS, loudness range {lv['loudness_range_lu']} "
+            f"LU, true peak {lv['true_peak_dbtp']} dBTP. "
+            + (
+                f"True-peak ceiling risk after normalization on: {', '.join(risky)}."
+                if risky
+                else "No ceiling risk on the previewed platforms."
+            )
+        ),
+        "loudness": levels,
+        "band_balance": measured["band_balance"],
+        "platforms": platforms,
+    }
     offset = _window_offset(buffer)
     if args.resolution != "none":
         for key, series, window in (
             ("momentary_series", measured["momentary"], MOMENTARY_WINDOW),
             ("short_term_series", measured["short_term"], SHORT_TERM_WINDOW),
         ):
-            # Series index i covers [0.1 i, 0.1 i + window]; t is the window centre.
+            # Series index i covers [0.1 i, 0.1 i + window]; the time is the window centre.
             times = np.arange(len(series)) * METER_HOP + window / 2
-            data[key] = _series(times, np.array(series), args.resolution, offset, 2)
-    lv = measured["levels"]
-    risky = [p["platform"] for p in measured["platforms"] if p["ceiling_risk"]]
-    data["summary"] = (
-        f"Integrated {lv['integrated_lufs']} LUFS, loudness range {lv['loudness_range_lu']} LU, "
-        f"true peak {lv['true_peak_db']} dBTP. "
-        + (
-            f"True-peak ceiling risk after normalization on: {', '.join(risky)}."
-            if risky
-            else "No ceiling risk on the previewed platforms."
-        )
-    )
+            data[key] = _series(
+                times, np.array(series), args.resolution, offset, "loudness_lufs", 2
+            )
     warnings = []
     if lv["clipped_samples"]:
         warnings.append(f"{lv['clipped_samples']} clipped samples")
     if buffer.duration < SHORT_TERM_WINDOW:
         warnings.append("shorter than 3 s: the short-term series is empty")
-    if warnings:
-        data["warnings"] = warnings
+    data["warnings"] = warnings
     return data
 
 
 async def _loudness_handler(args: LoudnessArgs, ctx: ToolContext) -> ToolResult:
-    buffer = await _load(ctx, args.path, args.range)
+    warnings: list[str] = []
+    buffer = await _load(ctx, args.path, args.range, warnings)
     names = list(args.platforms) if args.platforms else list(PLATFORM_TARGETS)
     await ctx.progress(0.2, "measuring")
     data = await jobs.run_blocking(_loudness_blocking, buffer, args, names, ctx=ctx)
-    return ToolResult(data)
+    return ToolResult(_summary_first(data, warnings))
 
 
 def _loudness_probe(fx: Fixtures) -> dict[str, Any]:
@@ -963,14 +1064,18 @@ class PitchReference(StrictModel):
         return self
 
 
-class PitchArgs(StrictModel):
+class PitchArgs(DetailArgs):
     path: str = Field(description="Audio file with a monophonic voice or instrument.")
     method: Literal["pyin", "yin"] = Field(
         default="pyin",
         description="pyin: probabilistic, robust, slower (length-limited); yin: fast, noisier.",
     )
-    fmin: float = Field(default=65.0, ge=20.0, le=4000.0, description="Lowest pitch to track, Hz.")
-    fmax: float = Field(default=2093.0, ge=40.0, le=10000.0, description="Highest pitch, Hz.")
+    f0_min_hz: float = Field(
+        default=65.0, ge=20.0, le=4000.0, description="Lowest pitch to track, in Hz."
+    )
+    f0_max_hz: float = Field(
+        default=2093.0, ge=40.0, le=10000.0, description="Highest pitch to track, in Hz."
+    )
     reference: PitchReference | None = Field(
         default=None,
         description=(
@@ -981,13 +1086,23 @@ class PitchArgs(StrictModel):
     resolution: Resolution = Field(
         default="none", description=RESOLUTION_HELP + " Series are in Hz."
     )
+    offset: int = Field(
+        default=0,
+        ge=0,
+        le=MAX_OFFSET,
+        description="First note to return; past the end returns an empty list and its total.",
+    )
+    limit: int = Field(
+        default=DEFAULT_LIMIT, ge=1, le=1000, description="Maximum notes to return, 1-1000."
+    )
     range: TimeRange | None = Field(default=None, description=RANGE_HELP)
-    detail: Detail = DETAIL_FIELD
 
     @model_validator(mode="after")
     def _ordered(self) -> PitchArgs:
-        if self.fmax <= self.fmin:
-            raise ValueError(f"fmax ({self.fmax}) must be greater than fmin ({self.fmin})")
+        if self.f0_max_hz <= self.f0_min_hz:
+            raise ValueError(
+                f"f0_max_hz ({self.f0_max_hz}) must be greater than f0_min_hz ({self.f0_min_hz})"
+            )
         return self
 
 
@@ -1000,15 +1115,15 @@ class _Track:
     hop: int
 
 
-def _frame_length(sr: int, fmin: float) -> int:
-    need = 2.5 * sr / fmin
+def _frame_length(sr: int, f0_min_hz: float) -> int:
+    need = 2.5 * sr / f0_min_hz
     return int(min(16384, max(2048, 2 ** math.ceil(math.log2(need)))))
 
 
 def _track_pitch(buffer: audio_io.AudioBuffer, args: PitchArgs) -> _Track:
     sr = buffer.sample_rate
     hop = max(64, round(sr * 0.01))
-    frame = _frame_length(sr, args.fmin)
+    frame = _frame_length(sr, args.f0_min_hz)
     if buffer.frames < frame:
         raise ToolError(
             f"audio_pitch: the audio is {buffer.duration:.3f} s, shorter than one analysis frame "
@@ -1020,8 +1135,8 @@ def _track_pitch(buffer: audio_io.AudioBuffer, args: PitchArgs) -> _Track:
         sr,
         frame_length=frame,
         hop_length=hop,
-        fmin=args.fmin,
-        fmax=args.fmax,
+        f0_min_hz=args.f0_min_hz,
+        f0_max_hz=args.f0_max_hz,
     )
     f0 = np.asarray(res.f0, dtype=float)
     voiced = np.asarray(res.voiced_flag, dtype=bool) & np.isfinite(f0) & (f0 > 0)
@@ -1048,13 +1163,13 @@ def _extract_notes(buffer: audio_io.AudioBuffer, track: _Track) -> list[dict[str
     for n in raw:
         if not n.median_hz or n.median_hz <= 0:
             continue
-        start = (n.onset_sample if n.onset_sample is not None else n.frame_start * track.hop) / sr
-        end = (n.offset_sample if n.offset_sample is not None else n.frame_end * track.hop) / sr
+        start = n.onset_sec if n.onset_sec is not None else n.frame_start * track.hop / sr
+        end = n.offset_sec if n.offset_sec is not None else n.frame_end * track.hop / sr
         notes.append(
             {
-                "start": start,
-                "end": end,
-                "hz": float(n.median_hz),
+                "start_sec": start,
+                "end_sec": end,
+                "f0_hz": float(n.median_hz),
                 "midi_float": _hz_to_midi(float(n.median_hz)),
                 "stability": float(n.f0_stability),
             }
@@ -1091,7 +1206,7 @@ def _deviate_to_midi(tool: str, notes: list[dict[str, Any]], ref: PitchReference
     for note in notes:
         best, overlap = None, 0.0
         for target in targets:
-            shared = min(note["end"], target.end_sec) - max(note["start"], target.start_sec)
+            shared = min(note["end_sec"], target.end_sec) - max(note["start_sec"], target.start_sec)
             if shared > overlap:
                 best, overlap = target, shared
         if best is not None:
@@ -1102,44 +1217,45 @@ def _deviate_to_midi(tool: str, notes: list[dict[str, Any]], ref: PitchReference
 def _deviation_stats(notes: list[dict[str, Any]]) -> dict[str, Any]:
     dev = np.array([n["deviation_cents"] for n in notes if "deviation_cents" in n])
     if dev.size == 0:
-        return {"matched_notes": 0, "unmatched_notes": len(notes)}
+        return {"n_matched": 0, "n_unmatched": len(notes)}
     return {
-        "matched_notes": int(dev.size),
-        "unmatched_notes": len(notes) - int(dev.size),
+        "n_matched": int(dev.size),
+        "n_unmatched": len(notes) - int(dev.size),
         "mean_cents": _num(dev.mean(), 1),
         "mean_abs_cents": _num(np.abs(dev).mean(), 1),
         "std_cents": _num(dev.std(), 1),
         "max_abs_cents": _num(np.abs(dev).max(), 1),
-        "within_10_cents": _num((np.abs(dev) <= 10).mean(), 3),
-        "within_25_cents": _num((np.abs(dev) <= 25).mean(), 3),
+        "within_10_cents_ratio": _num((np.abs(dev) <= 10).mean(), 3),
+        "within_25_cents_ratio": _num((np.abs(dev) <= 25).mean(), 3),
     }
 
 
 def _pitch_blocking(buffer: audio_io.AudioBuffer, args: PitchArgs) -> dict[str, Any]:
     tool = "audio_pitch"
     sr = buffer.sample_rate
-    if args.fmax >= sr / 2:
+    if args.f0_max_hz >= sr / 2:
         raise ToolError(
-            f"{tool}: fmax {args.fmax:g} Hz is not below the Nyquist frequency {sr / 2:g} Hz of "
-            "this file. Lower fmax."
+            f"{tool}: f0_max_hz {args.f0_max_hz:g} is not below the Nyquist frequency "
+            f"{sr / 2:g} Hz of this file. Lower f0_max_hz."
         )
     full = args.detail == "full"
     offset = _window_offset(buffer)
     track = _cached(
         buffer,
         "audio_pitch.track",
-        {"method": args.method, "fmin": args.fmin, "fmax": args.fmax},
+        {"method": args.method, "f0_min_hz": args.f0_min_hz, "f0_max_hz": args.f0_max_hz},
         lambda: _track_pitch(buffer, args),
     )
     voiced = track.f0[track.voiced]
     data: dict[str, Any] = {}
     warnings: list[str] = []
     if voiced.size == 0:
-        data["f0"] = {"voiced_ratio": 0.0, "frames": int(track.f0.size)}
-        data["notes"] = []
         data["summary"] = "No pitched (voiced) frames were found in this audio."
+        data["f0"] = {"voiced_ratio": 0.0, "n_frames": int(track.f0.size)}
+        data["notes"] = []
         data["warnings"] = [
-            "no voiced frames; the audio may be unpitched, polyphonic or outside fmin-fmax"
+            "no voiced frames; the audio may be unpitched, polyphonic or outside "
+            "f0_min_hz-f0_max_hz"
         ]
         return data
     median = float(np.median(voiced))
@@ -1153,36 +1269,42 @@ def _pitch_blocking(buffer: audio_io.AudioBuffer, args: PitchArgs) -> dict[str, 
         "p10_hz": _num(np.percentile(voiced, 10), 2),
         "p90_hz": _num(np.percentile(voiced, 90), 2),
         "median_note": _note_name(nearest),
-        "median_cents_from_note": _num((midi - nearest) * 100.0, 1),
+        "median_note_offset_cents": _num((midi - nearest) * 100.0, 1),
     }
-    data["f0"] = f0_stats
-    tuning = float(
-        _cached(
-            buffer, "tuning", {}, lambda: libsonare.estimate_tuning(cast(Any, buffer.mono()), sr)
+    tuning_cents = (
+        float(
+            _cached(
+                buffer,
+                "tuning",
+                {},
+                lambda: libsonare.estimate_tuning(cast(Any, buffer.mono()), sr),
+            )
         )
+        * 100.0
     )
-    data["tuning"] = {
-        "cents": _num(tuning * 100.0, 1),
-        "reference_hz": _num(440.0 * 2 ** (tuning / 12), 2),
+    tuning = {
+        "tuning_cents": _num(tuning_cents, 1),
+        "reference_hz": _num(libsonare.tuning_to_reference_hz(tuning_cents), 2),
     }
 
     notes = _extract_notes(buffer, track)
     ref = args.reference
+    deviation: dict[str, Any] | None = None
     if ref is not None and notes:
         if ref.key is not None:
             _deviate_to_scale(notes, _scale_pitch_classes(tool, ref.key))
         else:
             _deviate_to_midi(tool, notes, ref)
-        data["deviation"] = _deviation_stats(notes)
+        deviation = _deviation_stats(notes)
     rows = []
     for n in notes:
         midi_n = round(n["midi_float"])
         row: dict[str, Any] = {
-            "start": round(n["start"] + offset, 3),
-            "end": round(n["end"] + offset, 3),
+            "start_sec": round(n["start_sec"] + offset, 3),
+            "end_sec": round(n["end_sec"] + offset, 3),
             "note": _note_name(midi_n),
-            "hz": _num(n["hz"], 2),
-            "cents_from_note": _num((n["midi_float"] - midi_n) * 100.0, 1),
+            "f0_hz": _num(n["f0_hz"], 2),
+            "note_offset_cents": _num((n["midi_float"] - midi_n) * 100.0, 1),
         }
         if "deviation_cents" in n:
             row["target"] = _note_name(n["target_midi"])
@@ -1193,33 +1315,36 @@ def _pitch_blocking(buffer: audio_io.AudioBuffer, args: PitchArgs) -> dict[str, 
         if full:
             row["stability"] = _num(n["stability"], 3)
         rows.append(row)
-    data["notes"] = rows if full else rows[:50]
-    if not full and len(rows) > 50:
-        data["truncated"] = [
-            {"field": "notes", "returned": 50, "total": len(rows), "next_offset": 50}
-        ]
-        warnings.append("notes are limited to the first 50; use detail 'full' for all")
-    if args.resolution != "none":
-        data["f0_series"] = _series(track.times, track.f0, args.resolution, offset, 2)
     deviation_text = ""
-    if "deviation" in data and data["deviation"].get("mean_abs_cents") is not None:
-        mad = data["deviation"]["mean_abs_cents"]
-        deviation_text = f" Mean absolute deviation from the reference: {mad} cents."
+    if deviation is not None and deviation.get("mean_abs_cents") is not None:
+        deviation_text = (
+            f" Mean absolute deviation from the reference: {deviation['mean_abs_cents']} cents."
+        )
     data["summary"] = (
         f"Median f0 {f0_stats['median_hz']} Hz ({f0_stats['median_note']} "
-        f"{f0_stats['median_cents_from_note']:+} cents), {f0_stats['voiced_ratio']:.0%} voiced, "
+        f"{f0_stats['median_note_offset_cents']:+} cents), {f0_stats['voiced_ratio']:.0%} voiced, "
         f"{len(notes)} notes.{deviation_text}"
     )
-    if warnings:
-        data["warnings"] = warnings
+    data["f0"] = f0_stats
+    data["tuning"] = tuning
+    if deviation is not None:
+        data["deviation"] = deviation
+    truncated: list[dict[str, Any]] = []
+    data["notes"] = _page(rows, args.offset, args.limit, "notes", truncated)
+    if truncated:
+        data["truncated"] = truncated
+    if args.resolution != "none":
+        data["f0_series"] = _series(track.times, track.f0, args.resolution, offset, "f0_hz", 2)
+    data["warnings"] = warnings
     return data
 
 
 async def _pitch_handler(args: PitchArgs, ctx: ToolContext) -> ToolResult:
-    buffer = await _load(ctx, args.path, args.range, heavy=args.method == "pyin")
+    warnings: list[str] = []
+    buffer = await _load(ctx, args.path, args.range, warnings, heavy=args.method == "pyin")
     await ctx.progress(0.2, f"tracking pitch ({args.method})")
     data = await jobs.run_blocking(_pitch_blocking, buffer, args, ctx=ctx)
-    return ToolResult(data)
+    return ToolResult(_summary_first(data, warnings))
 
 
 def _pitch_probe(fx: Fixtures) -> dict[str, Any]:
@@ -1244,7 +1369,7 @@ Feature = Literal[
     "mfcc",
     "chroma",
     "tonnetz",
-    "onset_strength",
+    "onsetStrength",
     "tempogram",
 ]
 FEATURE_NAMES: tuple[str, ...] = tuple(Feature.__args__)  # type: ignore[attr-defined]
@@ -1253,14 +1378,14 @@ TONNETZ_LABELS = ["fifth_x", "fifth_y", "minor_x", "minor_y", "major_x", "major_
 TEMPO_BPM_RANGE = (30.0, 300.0)
 
 
-class FeaturesArgs(StrictModel):
+class FeaturesArgs(DetailArgs):
     path: str = Field(description="Audio file to compute features for.")
     features: list[Feature] = Field(
         default_factory=lambda: list(DEFAULT_FEATURES),
         min_length=1,
         description=(
             "Features: centroid, bandwidth, rolloff, flatness, contrast, zcr, rms, mfcc, chroma, "
-            "tonnetz, onset_strength, tempogram. Default: centroid, bandwidth, rolloff, "
+            "tonnetz, onsetStrength, tempogram. Defaults to centroid, bandwidth, rolloff, "
             "flatness, zcr, rms."
         ),
     )
@@ -1280,7 +1405,6 @@ class FeaturesArgs(StrictModel):
         description="File type for aggregate export: npy (float32 array, rows x frames) or csv.",
     )
     range: TimeRange | None = Field(default=None, description=RANGE_HELP)
-    detail: Detail = DETAIL_FIELD
 
     @field_validator("features")
     @classmethod
@@ -1290,9 +1414,15 @@ class FeaturesArgs(StrictModel):
         return value
 
 
-def _matrix(values: Any, rows: int | None = None) -> np.ndarray:
+def _series_key(feature: str) -> str:
+    """The snake_case response key of a lowerCamel feature token."""
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", feature).lower()
+
+
+def _matrix(values: Any) -> np.ndarray:
+    """``values`` as a float32 ``(rows, frames)`` array; a vector becomes one row."""
     arr = np.asarray(values, dtype=np.float32)
-    return arr.reshape(1, -1) if rows is None else arr.reshape(rows, -1)
+    return arr.reshape(1, -1) if arr.ndim == 1 else arr
 
 
 def _feature_matrix(buffer: audio_io.AudioBuffer, name: str) -> tuple[np.ndarray, list[str]]:
@@ -1306,7 +1436,7 @@ def _feature_matrix(buffer: audio_io.AudioBuffer, name: str) -> tuple[np.ndarray
         "flatness": audio.spectral_flatness,
         "zcr": audio.zero_crossing_rate,
         "rms": audio.rms_energy,
-        "onset_strength": audio.onset_envelope,
+        "onsetStrength": audio.onset_strength,
     }
     if name in simple:
         return _matrix(simple[name]()), [name]
@@ -1314,18 +1444,14 @@ def _feature_matrix(buffer: audio_io.AudioBuffer, name: str) -> tuple[np.ndarray
         matrix = np.asarray(libsonare.spectral_contrast(cast(Any, buffer.mono()), sr), np.float32)
         return matrix, [f"band_{i}" for i in range(matrix.shape[0])]
     if name == "mfcc":
-        result = audio.mfcc()
-        return _matrix(result.coefficients, result.n_mfcc), [
-            f"mfcc_{i}" for i in range(result.n_mfcc)
-        ]
+        matrix = _matrix(audio.mfcc().coefficients)
+        return matrix, [f"mfcc_{i}" for i in range(matrix.shape[0])]
     if name in ("chroma", "tonnetz"):
         chroma = audio.chroma()
         if name == "chroma":
-            return _matrix(chroma.features, chroma.n_chroma), list(NOTE_NAMES)
-        tonnetz = libsonare.tonnetz(chroma.features, chroma.n_chroma, chroma.n_frames)
-        return _matrix(tonnetz, 6), TONNETZ_LABELS
-    frames, flat = libsonare.tempogram(audio.onset_envelope(), sr, HOP)
-    matrix = _matrix(flat, len(flat) // frames)
+            return _matrix(chroma.features), list(NOTE_NAMES)
+        return _matrix(libsonare.tonnetz(chroma.features)), TONNETZ_LABELS
+    matrix = _matrix(libsonare.tempogram(audio.onset_strength(), sr, HOP))
     return matrix, [f"lag_{i}" for i in range(matrix.shape[0])]
 
 
@@ -1381,7 +1507,7 @@ def _write_export(
             return
         with tmp.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
-            writer.writerow(["t", *labels])
+            writer.writerow(["time_sec", *labels])
             for i, t in enumerate(times):
                 writer.writerow([f"{t:.4f}", *(f"{v:.6g}" for v in matrix[:, i])])
 
@@ -1415,10 +1541,10 @@ def _features_blocking(
                 for j in grid:
                     t = round(float(times[j] + offset), 3)
                     if small.shape[0] == 1:
-                        points.append({"t": t, "value": _num(small[0, j], 4)})
+                        points.append({"time_sec": t, "value": _num(small[0, j], 4)})
                     else:
-                        points.append({"t": t, "values": [_num(v, 4) for v in small[:, j]]})
-                series[name] = points
+                        points.append({"time_sec": t, "values": [_num(v, 4) for v in small[:, j]]})
+                series[_series_key(name)] = points
             elif args.aggregate == "export":
                 path = _write_export(
                     tool, stem, name, matrix, labels, times + offset, args.export_format
@@ -1437,38 +1563,40 @@ def _features_blocking(
         for path in exported:
             path.unlink(missing_ok=True)
         raise
-    data: dict[str, Any] = {
-        "feature_hop_seconds": round(HOP / sr, 6),
-        "frames_per_feature": int(np.ceil(buffer.frames / HOP)),
-    }
-    data["stats"] = stats
-    if series:
-        data["series"] = series
-    if files:
-        data["files"] = files
     kinds = ", ".join(args.features)
     if args.aggregate == "export":
-        data["summary"] = (
+        summary = (
             f"Wrote {len(files)} feature files ({args.export_format}): rows are dimensions, "
             f"columns are frames of {HOP / sr * 1000:.1f} ms."
         )
     elif args.aggregate == "series":
-        data["summary"] = f"Series for {kinds} at {args.resolution} resolution; t is in seconds."
+        summary = f"Series for {kinds} at {args.resolution} resolution; time_sec is in seconds."
     else:
-        data["summary"] = f"Statistics (mean, std, p10, p50, p90) of {kinds} over the audio."
+        summary = f"Statistics (mean, std, p10, p50, p90) of {kinds} over the audio."
+    data: dict[str, Any] = {
+        "summary": summary,
+        "feature_hop_sec": round(HOP / sr, 6),
+        "n_frames": int(np.ceil(buffer.frames / HOP)),
+        "stats": stats,
+    }
+    if series:
+        data["series"] = series
+    if files:
+        data["files"] = files
     if "tempogram" in args.features:
-        data.setdefault("warnings", []).append(
+        data["warnings"] = [
             "tempogram statistics and series show the strongest tempo (BPM) per frame; export "
             "writes the full lag matrix"
-        )
+        ]
     return data
 
 
 async def _features_handler(args: FeaturesArgs, ctx: ToolContext) -> ToolResult:
-    buffer = await _load(ctx, args.path, args.range)
+    warnings: list[str] = []
+    buffer = await _load(ctx, args.path, args.range, warnings)
     stem = ctx.stem or "audio"
     data = await jobs.run_blocking(_features_blocking, buffer, args, stem, ctx, ctx=ctx)
-    return ToolResult(data)
+    return ToolResult(_summary_first(data, warnings))
 
 
 def _features_probe(fx: Fixtures) -> dict[str, Any]:
@@ -1542,7 +1670,7 @@ def tools() -> list[ToolDef]:
                 "against a target, to see loudness over time with 'resolution', or after "
                 "audio_master. Do not use it for general file facts (audio_info) or to change "
                 'the level (audio_master, audio_edit). Example: {"path": "master.wav", '
-                '"platforms": ["spotify", "apple_music"], "resolution": "coarse"}.'
+                '"platforms": ["spotify", "appleMusic"], "resolution": "coarse"}.'
             ),
             input_model=LoudnessArgs,
             handler=_loudness_handler,
@@ -1588,7 +1716,7 @@ def tools() -> list[ToolDef]:
             input_model=FeaturesArgs,
             handler=_features_handler,
             read_only=True,
-            truncatable=(*(f"series.{name}" for name in FEATURE_NAMES), "stats"),
+            truncatable=(*(f"series.{_series_key(name)}" for name in FEATURE_NAMES), "stats"),
             budget_probe=_features_probe,
         ),
     ]
