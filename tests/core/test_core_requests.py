@@ -1,7 +1,7 @@
 """Acceptance list of the libsonare entries and behaviour the server needs from the core.
 
 One case is one entry (or record field, or behaviour) with the Python shape the server
-calls it with. A case stays red until the installed libsonare provides it; the server
+calls it with. A case fails until the installed libsonare provides it; the server
 features that depend on a case refuse with a "needs libsonare ..." error until then.
 """
 
@@ -71,31 +71,31 @@ class ExpectedProject:
 
 
 ENTRIES: list[tuple[str, Callable[..., Any]]] = [
-    ("c1_set_destination_instrument", ExpectedProject.set_destination_instrument),
-    ("c1_destination_instruments", ExpectedProject.destination_instruments),
-    ("c2_set_mixer_scene", ExpectedProject.set_mixer_scene),
-    ("c2_mixer_scene", ExpectedProject.mixer_scene),
-    ("c3_relink_source", ExpectedProject.relink_source),
-    ("c4_add_audio_source", ExpectedProject.add_audio_source),
-    ("c5_key_annotations", ExpectedProject.key_annotations),
-    ("c5_chord_annotations", ExpectedProject.chord_annotations),
-    ("c5_midi_events", ExpectedProject.midi_events),
-    ("c5_automation_lanes", ExpectedProject.automation_lanes),
-    ("c5_annotate_sections", ExpectedProject.annotate_sections),
-    ("c5_section_annotations", ExpectedProject.section_annotations),
-    ("c6_ppq_to_seconds", ExpectedProject.ppq_to_seconds),
-    ("c6_seconds_to_ppq", ExpectedProject.seconds_to_ppq),
+    ("set_destination_instrument", ExpectedProject.set_destination_instrument),
+    ("destination_instruments", ExpectedProject.destination_instruments),
+    ("set_mixer_scene", ExpectedProject.set_mixer_scene),
+    ("mixer_scene", ExpectedProject.mixer_scene),
+    ("relink_source", ExpectedProject.relink_source),
+    ("add_audio_source", ExpectedProject.add_audio_source),
+    ("key_annotations", ExpectedProject.key_annotations),
+    ("chord_annotations", ExpectedProject.chord_annotations),
+    ("midi_events", ExpectedProject.midi_events),
+    ("automation_lanes", ExpectedProject.automation_lanes),
+    ("annotate_sections", ExpectedProject.annotate_sections),
+    ("section_annotations", ExpectedProject.section_annotations),
+    ("ppq_to_seconds", ExpectedProject.ppq_to_seconds),
+    ("seconds_to_ppq", ExpectedProject.seconds_to_ppq),
 ]
 
 # (case id, record, fields the record must carry)
 RECORD_FIELDS: list[tuple[str, type, tuple[str, ...]]] = [
-    ("c5_track_route", libsonare.ProjectTrack, ("channel_strip_ref", "output_target")),
+    ("track_route", libsonare.ProjectTrack, ("channel_strip_ref", "output_target")),
     (
-        "c5_clip_fade",
+        "clip_fade",
         libsonare.ProjectClip,
         ("fade_in_length_ppq", "fade_out_length_ppq", "fade_in_curve", "fade_out_curve"),
     ),
-    ("c5_clip_loop_crossfade", libsonare.ProjectClip, ("loop_crossfade_ppq",)),
+    ("clip_loop_crossfade", libsonare.ProjectClip, ("loop_crossfade_ppq",)),
 ]
 
 
@@ -151,7 +151,7 @@ def _onsets(x: np.ndarray) -> np.ndarray:
     return np.array(out)
 
 
-@pytest.mark.parametrize("case", ["c7_auto_tempo"])
+@pytest.mark.parametrize("case", ["auto_tempo_beat_phase"])
 def test_auto_tempo_puts_the_first_beat_on_an_integer_ppq(case: str) -> None:
     """``auto_tempo`` installs a map whose integer PPQs land on the detected beats.
 
@@ -182,7 +182,7 @@ def test_auto_tempo_puts_the_first_beat_on_an_integer_ppq(case: str) -> None:
     )
 
 
-@pytest.mark.parametrize("case", ["c8_sonare_error_entry_reason"])
+@pytest.mark.parametrize("case", ["sonare_error_entry_reason"])
 def test_sonare_error_names_its_entry_and_reason(case: str) -> None:
     """``SonareError.entry: str`` (the ``__sonare_entry__`` name) and ``.reason: str | None``."""
     with pytest.raises(libsonare.SonareError) as caught:
@@ -191,7 +191,7 @@ def test_sonare_error_names_its_entry_and_reason(case: str) -> None:
     assert getattr(caught.value, "reason", None) == "malformed_json"
 
 
-@pytest.mark.parametrize("case", ["c9_set_tempo_segments"])
+@pytest.mark.parametrize("case", ["missing_bpm_is_value_error"])
 def test_missing_record_key_is_a_value_error(case: str) -> None:
     """``set_tempo_segments([{"start_ppq": 0}])`` raises SonareValueError, not KeyError."""
     project = libsonare.Project()
@@ -268,22 +268,22 @@ def encode_audio(data, sample_rate, format, *, tags=None, bit_depth=None, qualit
 
 # (case id, dotted name under ``libsonare``, expected entry)
 DOTTED_ENTRIES: list[tuple[str, str, Callable[..., Any]]] = [
-    ("c11_audio_outputs", "LiveSession.audio_outputs", ExpectedLiveSession.audio_outputs),
-    ("c11_midi_inputs", "LiveSession.midi_inputs", ExpectedLiveSession.midi_inputs),
-    ("c11_live_open", "LiveSession.open", ExpectedLiveSession.open),
-    ("c11_live_close", "LiveSession.close", ExpectedLiveSession.close),
-    ("c12_audio_inputs", "LiveSession.audio_inputs", ExpectedLiveSession.audio_inputs),
-    ("c12_input_stream_open", "AudioInputStream", audio_input_stream),
-    ("c12_input_stream_read", "AudioInputStream.read", ExpectedAudioInputStream.read),
-    ("c12_input_stream_close", "AudioInputStream.close", ExpectedAudioInputStream.close),
-    ("c16_encode_audio", "encode_audio", encode_audio),
+    ("audio_outputs", "LiveSession.audio_outputs", ExpectedLiveSession.audio_outputs),
+    ("midi_inputs", "LiveSession.midi_inputs", ExpectedLiveSession.midi_inputs),
+    ("live_open", "LiveSession.open", ExpectedLiveSession.open),
+    ("live_close", "LiveSession.close", ExpectedLiveSession.close),
+    ("audio_inputs", "LiveSession.audio_inputs", ExpectedLiveSession.audio_inputs),
+    ("input_stream_open", "AudioInputStream", audio_input_stream),
+    ("input_stream_read", "AudioInputStream.read", ExpectedAudioInputStream.read),
+    ("input_stream_close", "AudioInputStream.close", ExpectedAudioInputStream.close),
+    ("encode_audio_tags", "encode_audio", encode_audio),
 ]
 
 # (case id, dotted name, keyword parameters with their defaults)
 KEYWORD_PARAMETERS: list[tuple[str, str, tuple[tuple[str, Any], ...]]] = [
-    ("c13_bounce_metronome", "Project.bounce", (("metronome", None), ("count_in_bars", 0))),
+    ("bounce_metronome", "Project.bounce", (("metronome", None), ("count_in_bars", 0))),
     (
-        "c15_bounce_controllers",
+        "bounce_controllers",
         "Project.bounce",
         (("controller_profiles", None), ("articulations", None)),
     ),
@@ -291,7 +291,7 @@ KEYWORD_PARAMETERS: list[tuple[str, str, tuple[tuple[str, Any], ...]]] = [
 
 # (case id, record, fields it must carry)
 DOTTED_RECORD_FIELDS: list[tuple[str, str, tuple[str, ...]]] = [
-    ("c16_decoded_tags", "DecodedChannels", ("tags",)),
+    ("decoded_tags", "DecodedChannels", ("tags",)),
 ]
 
 AUTOMATION_TARGET_KINDS = ("sendDb", "width", "insertParam")
@@ -353,7 +353,7 @@ def test_dotted_record_fields(case: str, record: str, fields: tuple[str, ...]) -
     assert not missing, f"libsonare {record} has no field(s) {missing}"
 
 
-@pytest.mark.parametrize("case", ["c14_automation_target_kinds"])
+@pytest.mark.parametrize("case", ["automation_target_kinds"])
 def test_automation_lane_target_kinds(case: str) -> None:
     """``add_automation_lane`` accepts send-level, width and insert-parameter targets."""
     import typing
@@ -370,7 +370,7 @@ ISTFT_HOP = 256
 MAX_ISTFT_ERROR = 1e-4
 
 
-@pytest.mark.parametrize("case", ["c17_istft_round_trip"])
+@pytest.mark.parametrize("case", ["istft_round_trip"])
 def test_istft_inverts_stft(case: str) -> None:
     """``istft(stft(x, sr, n_fft, hop))`` returns ``x`` with the STFT's own phase.
 
@@ -395,7 +395,7 @@ SILENCE_DBFS = -60.0
 MAX_TAIL_OVERHANG_SEC = 0.5
 
 
-@pytest.mark.parametrize("case", ["c18_sf2_bounce_tail"])
+@pytest.mark.parametrize("case", ["sf2_bounce_tail"])
 def test_sf2_bounce_ends_with_the_audible_release(case: str) -> None:
     """A GM-fallback bounce without ``total_frames`` ends where the release falls silent.
 
