@@ -672,6 +672,7 @@ def _check_not_a_source(args: RenderArgs, p: libsonare.Project) -> None:
 
 
 def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
+    report = jobs.thread_progress(ctx)
     options = _render_options(args)
     loaded = _render_source(args, full=not args.dry_run)
     p = loaded.project
@@ -696,7 +697,7 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
             "files": [entry],
             "warnings": warnings,
         }
-    ctx.progress_from_thread(0.1, "render")
+    report(0.1, "render")
     with ExitStack() as stack:
         instruments = _bind_instruments(args, p, stack, options, warnings)
         try:
@@ -720,7 +721,7 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
             )
         audio = audio[first:last]
     channels = np.ascontiguousarray(audio.T, dtype=np.float32)
-    ctx.progress_from_thread(0.8, "encode")
+    report(0.8, "encode")
     entry = audio_io.write_audio_output(
         RENDER, args, channels, rate, source=None, stem=stem, tag=tag, warnings=warnings
     )

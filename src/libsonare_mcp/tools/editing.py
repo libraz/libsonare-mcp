@@ -1020,14 +1020,15 @@ def _tag(args: EditArgs) -> str:
 def _edit_blocking(
     args: EditArgs, buffer: AudioBuffer, stem: str, ctx: ToolContext
 ) -> tuple[_Edit, dict[str, Any]]:
+    report = jobs.thread_progress(ctx)
     state = _Edit(np.asarray(buffer.channels, dtype=np.float32), buffer.sample_rate)
     total = max(1, len(args.ops))
     for index, op in enumerate(args.ops):
         jobs.stop_if_canceled(ctx)
-        ctx.progress_from_thread(0.9 * index / total, op.op)
+        report(0.9 * index / total, op.op)
         _apply(state, op)
     audio_io.clip_warning(state.channels, state.warnings)
-    ctx.progress_from_thread(0.9, "encode")
+    report(0.9, "encode")
     entry = audio_io.write_audio_output(
         EDIT,
         args,

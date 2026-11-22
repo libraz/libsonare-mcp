@@ -104,10 +104,11 @@ def _part_labels(args: SeparateArgs) -> list[str]:
 def _separate_blocking(
     args: SeparateArgs, buffer: AudioBuffer, ctx: ToolContext
 ) -> list[tuple[str, np.ndarray]]:
+    report = jobs.thread_progress(ctx)
     sr = buffer.sample_rate
     names = _part_labels(args)
     if args.method == "nmf":
-        ctx.progress_from_thread(0.1, "nmf")
+        report(0.1, "nmf")
         if buffer.n_channels == 1:
             mono = libsonare.decompose_stems(
                 cast(Any, buffer.channels[0]),
@@ -128,7 +129,7 @@ def _separate_blocking(
     rows: dict[str, list[np.ndarray]] = {name: [] for name in names}
     for index, channel in enumerate(buffer.channels):
         jobs.stop_if_canceled(ctx)
-        ctx.progress_from_thread(0.1 + 0.6 * index / buffer.n_channels, args.method)
+        report(0.1 + 0.6 * index / buffer.n_channels, args.method)
         data = np.ascontiguousarray(channel)
         if args.method == "nnFilter":
             for name, part in zip(names, _nn_filter_parts(data, sr, args.aggregate), strict=True):

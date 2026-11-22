@@ -132,7 +132,8 @@ class _Part:
 
 def _analysis(buffer: AudioBuffer, ctx: ToolContext) -> Any:
     def compute() -> Any:
-        ctx.progress_from_thread(0.1, "analyzing")
+        report = jobs.thread_progress(ctx)
+        report(0.1, "analyzing")
         return libsonare.analyze(cast(Any, buffer.mono()), buffer.sample_rate)
 
     return cache.analysis_cache().get_or_compute(

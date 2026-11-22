@@ -301,6 +301,7 @@ def _write_export(
 def _features_blocking(
     buffer: audio_io.AudioBuffer, args: FeaturesArgs, stem: str, ctx: ToolContext
 ) -> dict[str, Any]:
+    report = jobs.thread_progress(ctx)
     tool = "audio_features"
     sr = buffer.sample_rate
     offset = audio_io.window_offset(buffer)
@@ -310,7 +311,7 @@ def _features_blocking(
     exported: list[Path] = []
     try:
         for i, name in enumerate(args.features):
-            ctx.progress_from_thread(i / len(args.features), f"computing {name}")
+            report(i / len(args.features), f"computing {name}")
             compute: Callable[[], Any] = lambda n=name: _feature_matrix(  # noqa: E731
                 buffer, n, args.tempogram_mode
             )

@@ -634,17 +634,18 @@ def _vocal_blocking(
     ctx: ToolContext,
 ) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
     """Returns the processed mono audio, the applied parameters and mode-specific facts."""
+    report = jobs.thread_progress(ctx)
     sr = buffer.sample_rate
     data = buffer.mono()
-    ctx.progress_from_thread(0.1, "analyze")
+    report(0.1, "analyze")
     before = _pyin(data, sr)
     facts: dict[str, Any] = {}
     if args.mode == "autoTune":
-        ctx.progress_from_thread(0.4, "pitch correction")
+        report(0.4, "pitch correction")
         out, applied, facts = _auto_tune(data, sr, before, args.auto_tune or AutoTuneOptions())
     elif args.mode == "tuneToMidi":
         opts_t = cast(TuneToMidiOptions, args.tune_to_midi)
-        ctx.progress_from_thread(0.4, "notes")
+        report(0.4, "notes")
         notes = libsonare.extract_notes(
             cast(Any, data),
             sr,
@@ -659,7 +660,7 @@ def _vocal_blocking(
             unmatched_policy=opts_t.unmatched_policy,
             max_correction_semitones=opts_t.max_correction_semitones,
         )
-        ctx.progress_from_thread(0.6, "render")
+        report(0.6, "render")
         out = np.asarray(libsonare.render_notes(cast(Any, data), sr, assigned.notes), np.float32)
         applied = opts_t.model_dump()
         facts |= {
@@ -669,7 +670,7 @@ def _vocal_blocking(
         }
     elif args.mode == "voiceChange":
         opts_v = cast(VoiceChangeOptions, args.voice_change)
-        ctx.progress_from_thread(0.4, "voice change")
+        report(0.4, "voice change")
         config = opts_v.config if opts_v.config is not None else opts_v.preset
         if opts_v.midi is not None:
             out = _voice_change_with_notes(data, sr, config, targets)
@@ -694,11 +695,11 @@ def _vocal_blocking(
         applied = opts_v.model_dump(exclude_none=True)
     else:
         opts_e = cast(EditNotesOptions, args.edit_notes)
-        ctx.progress_from_thread(0.3, "edit notes")
+        report(0.3, "edit notes")
         rendered, facts = _edit_notes(data, sr, opts_e, audio_io.window_offset(buffer), render=True)
         out = cast(np.ndarray, rendered)
         applied = opts_e.model_dump(exclude_none=True)
-    ctx.progress_from_thread(0.7, "measure")
+    report(0.7, "measure")
     facts["pitch_change_cents"] = _pitch_change_stats(before, _pyin(out, sr))
     return out, applied, facts
 

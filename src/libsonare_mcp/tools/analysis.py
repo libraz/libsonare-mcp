@@ -293,7 +293,8 @@ def _run_analysis(buffer: audio_io.AudioBuffer, args: AnalyzeArgs, ctx: ToolCont
     }
 
     def compute() -> Any:
-        ctx.progress_from_thread(0.2, "analyzing")
+        report = jobs.thread_progress(ctx)
+        report(0.2, "analyzing")
         return leadsheet.full_analysis(
             buffer.mono(),
             buffer.sample_rate,

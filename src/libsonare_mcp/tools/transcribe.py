@@ -127,6 +127,7 @@ def _write_smf(data: bytes, tmp: Path) -> None:
 def _transcribe_blocking(
     args: TranscribeArgs, buffer: AudioBuffer, ctx: ToolContext
 ) -> tuple[bytes, list[dict[str, Any]], str, list[str]]:
+    report = jobs.thread_progress(ctx)
     segments, meters, origin = _tempo_map(args)
     sr = buffer.sample_rate
     scratch = libsonare.Project()
@@ -142,7 +143,7 @@ def _transcribe_blocking(
     # An upper bound on the length in PPQ; the exported file ends at its last event.
     length_ppq = len(samples) / sr * fastest / 60.0 + 1.0
     clip = scratch.add_clip(track, 0.0, length_ppq, is_midi=True)
-    ctx.progress_from_thread(0.3, "transcribe")
+    report(0.3, "transcribe")
     if args.tempo_bpm is not None:
         # A constant tempo needs no tempo map; the transcriber places notes on it directly.
         result = libsonare.transcribe(
