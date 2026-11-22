@@ -224,6 +224,12 @@ class MidiComposeInput(DetailArgs):
                 f"part '{part}' needs 'melody' (inline tracks, or a .mid or project path). Pass "
                 "it, or use part 'melody' or 'motif' to generate one"
             )
+        if self.chords is not None and part == "melody":
+            raise ValueError(
+                "part 'melody' cannot follow given chords: it writes a melody and its harmony "
+                "from a reference. Drop 'chords' and pass 'melody' as the reference, or use "
+                "part 'counterMelody' with 'chords' and a melody to set a line against them"
+            )
         if self.chords is not None and part not in ("bass", "voicing", "counterMelody"):
             raise ValueError(
                 f"'chords' is not used by part '{part}'; it applies to bass, voicing and "

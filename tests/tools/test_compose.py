@@ -437,6 +437,14 @@ async def test_rejections(call_tool, tmp_path: Path, args: dict[str, Any]) -> No
     assert not (tmp_path / "x.mid").exists()
 
 
+async def test_melody_with_chords_names_what_to_do_instead(call_tool, tmp_path: Path) -> None:
+    args = {"part": "melody", "chords": CHORDS, "output": str(tmp_path / "x.mid")}
+    data, result = await call_tool("midi_compose", args)
+    assert result.is_error, data
+    text = result.content[0].text
+    assert "pass 'melody' as the reference" in text and "part 'counterMelody'" in text
+
+
 async def test_existing_output_needs_overwrite(call_tool, tmp_path: Path) -> None:
     out = tmp_path / "keep.mid"
     out.write_bytes(b"x")
