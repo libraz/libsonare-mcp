@@ -645,7 +645,8 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
     if "key" in aspects and key_reading is not None:
         data["key"] = key_reading
         conf = key_reading.get("confidence")
-        parts.append(f"Key {key_reading['name']}" + (f" (confidence {_fmt(conf)})" if conf else ""))
+        shown = f" (confidence {_fmt(conf)})" if conf is not None else ""
+        parts.append(f"Key {key_reading['name']}{shown}")
 
     report(0.3, "chords")
     timeline: Any = None
