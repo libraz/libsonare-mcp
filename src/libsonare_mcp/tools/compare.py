@@ -121,14 +121,13 @@ def _meters(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     sr = buffer.sample_rate
     channels = [libsonare.Audio.from_buffer(audio_io.as_f32(c), sr) for c in buffer.channels]
     lufs = libsonare.lufs_interleaved(audio_io.interleave(buffer.channels), buffer.n_channels, sr)
-    mono_audio = audio_io.to_sonare(buffer)
     out: dict[str, Any] = {
         "integrated_lufs": num(lufs.integrated_lufs, 2),
         "loudness_range_lu": num(lufs.loudness_range_lu, 2),
         "true_peak_dbtp": num(max(a.true_peak_dbtp() for a in channels), 2),
         "sample_peak_db": num(max(a.peak_db() for a in channels), 2),
-        "rms_db": num(mono_audio.rms_db(), 2),
-        "crest_factor_db": num(mono_audio.crest_factor_db(), 2),
+        "rms_db": num(metering.rms_db(buffer.channels, sr), 2),
+        "crest_factor_db": num(metering.crest_db(buffer.channels, sr), 2),
         "clipped_samples": sum(int(a.detect_clipping().clipped_samples) for a in channels),
         "stereo_correlation": None,
     }

@@ -267,14 +267,6 @@ def _head_tail(per_channel: list[dict[str, Any]], n: int, joint: Any | None) -> 
     return head, tail
 
 
-def _crest_db(buffer: audio_io.AudioBuffer) -> float:
-    sr = buffer.sample_rate
-    if buffer.n_channels == 2:
-        left, right = (audio_io.as_f32(c) for c in buffer.channels)
-        return libsonare.metering_crest_factor_db_stereo(left, right, sr)
-    return libsonare.metering_crest_factor_db(audio_io.as_f32(buffer.mono()), sr)
-
-
 def _noise_bands(noise: Any, sr: int) -> list[dict[str, Any]]:
     """The noise floor per band on the detector's grid; bands narrower than a bin are left out."""
     bins = libsonare.mastering_repair_noise_band_bins(sr, NOISE_FFT)
@@ -387,7 +379,7 @@ def _issues(
     dc: list[float],
     silent_ratio: float,
     joint_trim: Any | None,
-    crest_db: float,
+    crest_db: float | None,
 ) -> list[dict[str, Any]]:
     sr = buffer.sample_rate
     suggested = {s["stage"] for s in stages}
@@ -558,7 +550,7 @@ async def _diagnose(args: DiagnoseArgs, ctx: ToolContext) -> ToolResult:
             dc,
             silent_ratio,
             joint,
-            _crest_db(buffer),
+            metering.crest_db(buffer.channels, sr),
         )
         _, found = _worst(per_channel, lambda d: d["noise"].floor_dbfs)
         out = {

@@ -7,7 +7,6 @@ loudness, per-channel peaks).
 from __future__ import annotations
 
 import glob
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal, cast, get_args
 
@@ -42,11 +41,6 @@ NAMING_ALLOW: dict[str, str] = {
     "bit_depth": "bits per sample, a count of bits",
     "size_bytes": "file size; the unit list has no byte unit",
 }
-
-
-def _mean_power_db(levels_db: Sequence[float]) -> float | None:
-    """Combine per-channel dB levels into one level by averaging power."""
-    return audio_io.power_db(float(np.mean(libsonare.db_to_power(list(levels_db)))))
 
 
 def _channel_audio(buffer: audio_io.AudioBuffer) -> list[libsonare.Audio]:
@@ -127,8 +121,8 @@ def _measure_levels(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
         clip_total += int(report.clipped_samples)
         clip_regions += len(report.regions)
     out: dict[str, Any] = {
-        "peak_db": num(max(libsonare.metering_peak_db(p, sr) for p in planes), 2),
-        "rms_db": num(_mean_power_db([libsonare.metering_rms_db(p, sr) for p in planes]), 2),
+        "peak_db": num(metering.peak_db(planes, sr), 2),
+        "rms_db": num(metering.rms_db(planes, sr), 2),
         "true_peak_dbtp": num(max(a.true_peak_dbtp() for a in auds), 2),
         "dc_offset_ratio": num(max(abs(a.dc_offset()) for a in auds), 6),
         "clipped_samples": clip_total,
@@ -332,7 +326,6 @@ def _measure_loudness(buffer: audio_io.AudioBuffer, names: list[str]) -> dict[st
     lufs = libsonare.lufs_interleaved(inter, n, sr)
     series = libsonare.lufs_series_interleaved(inter, n, sr)
     auds = _channel_audio(buffer)
-    mono_audio = audio_io.to_sonare(buffer)
     true_peak = max(a.true_peak_dbtp() for a in auds)
     mono = buffer.mono()
     levels: dict[str, Any] = {
@@ -343,7 +336,7 @@ def _measure_loudness(buffer: audio_io.AudioBuffer, names: list[str]) -> dict[st
         "true_peak_dbtp": num(true_peak, 2),
         "sample_peak_db": num(max(a.peak_db() for a in auds), 2),
         "plr_db": num(true_peak - lufs.integrated_lufs, 2),
-        "crest_factor_db": num(mono_audio.crest_factor_db(), 2),
+        "crest_factor_db": num(metering.crest_db(buffer.channels, sr), 2),
         "dynamic_range_db": num(
             libsonare.metering_dynamic_range(audio_io.as_f32(mono), sr).dynamic_range_db, 2
         ),

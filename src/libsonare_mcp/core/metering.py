@@ -7,6 +7,8 @@ a momentary or short-term level uses these windows, and every band balance comes
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from typing import Any
 
 import libsonare
@@ -19,6 +21,30 @@ SHORT_TERM_WINDOW_SEC = 3.0
 METER_HOP_SEC = 0.1
 LOW_BAND_HZ = 250.0
 HIGH_BAND_HZ = 4000.0
+
+
+def peak_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float | None:
+    """The highest sample peak over the channels (rows); ``None`` for digital silence."""
+    level = max(libsonare.metering_peak_db(audio_io.as_f32(c), sample_rate) for c in channels)
+    return level if math.isfinite(level) else None
+
+
+def rms_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float | None:
+    """RMS level of the channels together (mean power); ``None`` for digital silence.
+
+    The core meters one channel at a time, so the per-channel levels are combined in power;
+    a channel at -inf contributes no power.
+    """
+    levels = [libsonare.metering_rms_db(audio_io.as_f32(c), sample_rate) for c in channels]
+    finite = [v for v in levels if math.isfinite(v)]
+    total = float(np.sum(libsonare.db_to_power(finite))) if finite else 0.0
+    return audio_io.power_db(total / len(levels))
+
+
+def crest_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float | None:
+    """Peak over RMS of the channels together; equals the core's stereo crest factor."""
+    peak, rms = peak_db(channels, sample_rate), rms_db(channels, sample_rate)
+    return None if peak is None or rms is None else peak - rms
 
 
 def grid_db(values: np.ndarray, *, power: bool, top_db: float, ref: float = 1.0) -> np.ndarray:
