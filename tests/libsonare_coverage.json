@@ -261,7 +261,7 @@
   "alias_of": "AnalysisResult"
  },
  "BiquadFilterType": {
-  "alias_of": "mastering_apply_processor"
+  "component_of": "biquad_filter"
  },
  "Boundary": {
   "alias_of": "BoundaryResult"
@@ -894,7 +894,7 @@
   "tool": "audio_generate"
  },
  "MelNorm": {
-  "alias_of": "mel_filterbank"
+  "component_of": "mel_filterbank"
  },
  "MelSpectrogramResult": {
   "alias_of": "mel_spectrogram"
@@ -1266,7 +1266,7 @@
   "alias_of": "mastering_repair_detect_noise_floor"
  },
  "NormType": {
-  "alias_of": "vector_normalize"
+  "component_of": "vector_normalize"
  },
  "NormalizeMode": {
   "param": "op",
@@ -2141,7 +2141,9 @@
   "value": "tracks"
  },
  "SpectralEditMode": {
-  "alias_of": "spectral_edit"
+  "param": "mode",
+  "tool": "audio_edit",
+  "value": "heal"
  },
  "SpectralRegionOp": {
   "alias_of": "spectral_edit"
@@ -2814,7 +2816,9 @@
   "alias_of": "waveform_peaks"
  },
  "WindowType": {
-  "alias_of": "spectral_edit"
+  "param": "window",
+  "tool": "audio_edit",
+  "value": "hann"
  },
  "__version__": {
   "used_by": "libsonare_mcp.tools.meta"
@@ -2962,7 +2966,7 @@
   "used_by": "libsonare_mcp.core.audio_io"
  },
  "decompose": {
-  "alias_of": "decompose_stems"
+  "component_of": "decompose_stems"
  },
  "decompose_note_pitch": {
   "param": "note_pitch_detail",
@@ -3057,10 +3061,10 @@
   "value": "fadeIn"
  },
  "fix_frames": {
-  "alias_of": "stft"
+  "component_of": "stft"
  },
  "fix_length": {
-  "alias_of": "stft"
+  "component_of": "stft"
  },
  "fourier_tempogram": {
   "param": "features",
@@ -3068,13 +3072,13 @@
   "value": "fourierTempogram"
  },
  "frame_signal": {
-  "alias_of": "stft"
+  "component_of": "stft"
  },
  "frames_to_samples": {
-  "alias_of": "stft"
+  "component_of": "stft"
  },
  "frames_to_time": {
-  "alias_of": "stft"
+  "component_of": "stft"
  },
  "griffin_lim": {
   "param": "kind",
@@ -3095,7 +3099,7 @@
   "alias_of": "cqt"
  },
  "hz_to_mel": {
-  "alias_of": "mel_spectrogram"
+  "component_of": "mel_spectrogram"
  },
  "hz_to_midi": {
   "param": "op",
@@ -3352,7 +3356,7 @@
   "value": "mfccDelta"
  },
  "mel_filterbank": {
-  "alias_of": "mel_spectrogram"
+  "component_of": "mel_spectrogram"
  },
  "mel_frequencies": {
   "param": "kind",
@@ -3370,10 +3374,10 @@
   "value": "fromFeatures"
  },
  "mel_to_hz": {
-  "alias_of": "mel_spectrogram"
+  "component_of": "mel_spectrogram"
  },
  "mel_to_stft": {
-  "alias_of": "mel_to_audio"
+  "component_of": "mel_to_audio"
  },
  "merge_notes": {
   "alias_of": "VocalEditSession.begin_edit"
@@ -3442,7 +3446,7 @@
   "value": "fromFeatures"
  },
  "mfcc_to_mel": {
-  "alias_of": "mfcc_to_audio"
+  "component_of": "mfcc_to_audio"
  },
  "midi_to_hz": {
   "param": "op",
@@ -3521,7 +3525,7 @@
   "tool": "theory_lookup"
  },
  "onset_backtrack": {
-  "alias_of": "detect_onsets"
+  "component_of": "detect_onsets"
  },
  "onset_strength": {
   "param": "features",
@@ -3534,14 +3538,14 @@
   "value": "onsetStrengthMulti"
  },
  "pad_center": {
-  "alias_of": "stft"
+  "component_of": "stft"
  },
  "pcen": {
   "param": "pcen",
   "tool": "audio_visualize"
  },
  "peak_pick": {
-  "alias_of": "detect_onsets"
+  "component_of": "detect_onsets"
  },
  "percussive": {
   "param": "method",
@@ -3549,7 +3553,7 @@
   "value": "hpss"
  },
  "phase_vocoder": {
-  "alias_of": "time_stretch"
+  "component_of": "time_stretch"
  },
  "piptrack": {
   "alias_of": "pitch_pyin"
@@ -3572,7 +3576,7 @@
   "value": "pitchShift"
  },
  "pitch_tuning": {
-  "alias_of": "estimate_tuning"
+  "component_of": "estimate_tuning"
  },
  "pitch_yin": {
   "param": "method",
@@ -3629,7 +3633,7 @@
   "value": "reassigned"
  },
  "reference_hz_to_tuning": {
-  "alias_of": "estimate_tuning"
+  "component_of": "estimate_tuning"
  },
  "remix": {
   "param": "op",
@@ -3676,7 +3680,7 @@
   "alias_of": "mastering_apply_processor"
  },
  "samples_to_frames": {
-  "alias_of": "stft"
+  "component_of": "stft"
  },
  "scale_correction_semitones": {
   "param": "op",
@@ -3695,7 +3699,7 @@
   "tool": "theory_lookup"
  },
  "segment_agglomerative": {
-  "alias_of": "analyze_sections"
+  "component_of": "analyze_sections"
  },
  "segment_cross_similarity": {
   "param": "mode",
@@ -3703,10 +3707,10 @@
   "value": "similarity"
  },
  "segment_lag_to_recurrence": {
-  "alias_of": "analyze_sections"
+  "component_of": "analyze_sections"
  },
  "segment_path_enhance": {
-  "alias_of": "analyze_sections"
+  "component_of": "analyze_sections"
  },
  "segment_recurrence_matrix": {
   "param": "kind",
@@ -3714,10 +3718,10 @@
   "value": "selfSimilarity"
  },
  "segment_recurrence_to_lag": {
-  "alias_of": "analyze_sections"
+  "component_of": "analyze_sections"
  },
  "segment_subsegment": {
-  "alias_of": "analyze_sections"
+  "component_of": "analyze_sections"
  },
  "short_term_lufs": {
   "alias_of": "lufs_series_interleaved"
@@ -3849,7 +3853,7 @@
   "value": "timeStretch"
  },
  "time_to_frames": {
-  "alias_of": "stft"
+  "component_of": "stft"
  },
  "tone": {
   "param": "kind",
@@ -3882,7 +3886,7 @@
   "tool": "audio_vocal"
  },
  "vector_normalize": {
-  "alias_of": "chroma"
+  "component_of": "chroma"
  },
  "version": {
   "used_by": "libsonare_mcp.tools.meta"
@@ -3928,6 +3932,6 @@
   "value": "zcr"
  },
  "zero_crossings": {
-  "alias_of": "zero_crossing_rate"
+  "component_of": "zero_crossing_rate"
  }
 }

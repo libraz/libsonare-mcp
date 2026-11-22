@@ -1,4 +1,5 @@
-"""Every public libsonare name is reachable through a tool, an alias, or a stated exclusion.
+"""Every public libsonare name is reachable through a tool, an alias, a component, or a stated
+exclusion.
 
 ``libsonare_coverage.json`` maps each public name (functions, classes, class methods,
 records, enums and constants exported by ``libsonare``) to exactly one of:
@@ -7,6 +8,9 @@ records, enums and constants exported by ``libsonare``) to exactly one of:
   ``value`` among that parameter's enum / const values). An op is ``param="op"``.
 - ``{"alias_of": name}``: another entry of the same capability (an array form, an ``Audio``
   method, a record the entry takes or returns); the target must itself be mapped.
+- ``{"component_of": name}``: an internal building block of an operation the server exposes
+  (a filterbank, a framing or unit helper, a parameter type the tool does not expose); no user
+  task asks for it alone. Following ``alias_of`` / ``component_of`` must end at a tool entry.
 - ``{"used_by": module}``: consumed inside the server rather than named by an argument (the
   error model, decoding, a measurement that only appears in a response); the module's source
   must reference the name.
@@ -30,6 +34,8 @@ COVERAGE_PATH = Path(__file__).with_name("libsonare_coverage.json")
 EXCLUSION_REASONS = frozenset(
     {"unboundedSession", "hostCallback", "engineCounter", "handleLifecycle", "noCoreCapability"}
 )
+
+FORMS = ("tool", "alias_of", "component_of", "used_by", "excluded")
 
 # Tools that are part of the surface but whose module may not exist yet.
 PENDING_TOOLS = frozenset({"audio_device"})
@@ -159,10 +165,10 @@ def test_no_stale_names(coverage, surface):
 def test_entries_have_one_valid_form(coverage):
     bad: list[str] = []
     for name, entry in coverage.items():
-        forms = [k for k in ("tool", "alias_of", "used_by", "excluded") if k in entry]
-        extra = set(entry) - {"tool", "param", "value", "alias_of", "used_by", "excluded", "why"}
+        forms = [k for k in FORMS if k in entry]
+        extra = set(entry) - {*FORMS, "param", "value", "why"}
         if len(forms) != 1 or extra:
-            bad.append(f"{name}: needs exactly one of tool/alias_of/used_by/excluded, no extras")
+            bad.append(f"{name}: needs exactly one of {'/'.join(FORMS)}, no extras")
         elif "tool" in entry and not entry.get("param"):
             bad.append(f"{name}: a tool entry needs a param")
         elif "excluded" in entry and not str(entry.get("why", "")).strip():
@@ -222,6 +228,29 @@ def test_aliases_resolve_to_mapped_names(coverage):
                 break
             target = nxt["alias_of"]
     assert not bad, f"{len(bad)} aliases do not end at a mapped entry: {sorted(bad)}"
+
+
+def test_components_belong_to_a_tool_operation(coverage):
+    bad: list[str] = []
+    for name, entry in coverage.items():
+        if "component_of" not in entry:
+            continue
+        seen = {name}
+        target = entry["component_of"]
+        while True:
+            nxt = coverage.get(target)
+            if nxt is None or target in seen:
+                bad.append(f"{name} -> {target} ({'cycle' if nxt else 'not mapped'})")
+                break
+            if "tool" in nxt:
+                break
+            link = nxt.get("alias_of") or nxt.get("component_of")
+            if link is None:
+                bad.append(f"{name} -> {target} (not covered by a tool)")
+                break
+            seen.add(target)
+            target = link
+    assert not bad, f"{len(bad)} components do not end at a tool entry: {sorted(bad)}"
 
 
 def test_used_by_modules_reference_the_name(coverage):
