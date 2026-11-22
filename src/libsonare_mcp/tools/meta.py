@@ -304,7 +304,8 @@ async def _catalog(args: CatalogInput, ctx: ToolContext) -> ToolResult:
         summary = f"{shown} of {total} {args.kind} entries (offset {args.offset})."
         if args.offset + shown < total:
             summary += f" Call again with offset {args.offset + shown} for more."
-    return ToolResult({"summary": summary, **payload})
+    paged = ("entry.params",) if args.id is not None else ("items",)
+    return ToolResult({"summary": summary, **payload}, paged=paged)
 
 
 def _catalog_probe(fx: Fixtures) -> dict[str, Any]:

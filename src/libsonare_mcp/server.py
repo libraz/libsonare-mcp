@@ -255,7 +255,7 @@ async def run_tool(
         for key in ("files", "warnings", "truncated"):
             if not data.get(key, True):
                 del data[key]
-        offsets = {name: getattr(parsed, "offset", 0) or 0 for name in tool.truncatable}
+        offsets = dict.fromkeys(result.paged, getattr(parsed, "offset", 0))
         data = response.fit_budget(
             data, tool.truncatable, offsets=offsets, spill=_spill_writer(tool, ctx)
         )

@@ -208,10 +208,15 @@ class ToolContext:
 
 @dataclass
 class ToolResult:
-    """A handler's output: JSON-able data and at most one PNG image."""
+    """A handler's output: JSON-able data and at most one PNG image.
+
+    ``paged`` names the truncatable fields the call's ``offset`` was applied to, so the
+    response budget continues their paging from it and every other list from 0.
+    """
 
     data: dict[str, Any]
     image: bytes | None = None
+    paged: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

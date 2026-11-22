@@ -380,7 +380,7 @@ async def _pitch_handler(args: PitchArgs, ctx: ToolContext) -> ToolResult:
     )
     await ctx.progress(0.2, f"tracking pitch ({args.method})")
     data = await jobs.run_blocking(_pitch_blocking, buffer, args, ctx=ctx)
-    return ToolResult(summary_first(data, warnings))
+    return ToolResult(summary_first(data, warnings), paged=("notes",))
 
 
 def _pitch_probe(fx: Fixtures) -> dict[str, Any]:

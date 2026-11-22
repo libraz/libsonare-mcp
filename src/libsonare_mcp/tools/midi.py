@@ -185,7 +185,7 @@ async def _read(args: MidiReadInput, ctx: ToolContext) -> ToolResult:
     data["length_sec"] = round(float(to_sec(end)), 4)
     if truncated:
         data["truncated"] = truncated
-    return ToolResult(summary_first(data, warnings))
+    return ToolResult(summary_first(data, warnings), paged=("notes",))
 
 
 def _read_probe(fx: Fixtures) -> dict[str, Any]:

@@ -256,9 +256,14 @@ class AnalyzeArgs(DetailArgs):
         return value
 
 
-def _paged_names(args: AnalyzeArgs) -> list[str]:
+def _list_field(name: PagedList) -> str:
+    """The response field a 'list' name pages."""
+    return "tempo_curve" if name == "tempoCurve" else name
+
+
+def _paged_names(args: AnalyzeArgs) -> list[PagedList]:
     """The lists this request returns that ``offset`` and ``limit`` page."""
-    names = [n for n in ("beats", "onsets", "chords", "hits") if n in args.aspects]
+    names: list[PagedList] = [n for n in ("beats", "onsets", "chords", "hits") if n in args.aspects]
     if "tempo" in args.aspects and args.compute_tempo_curve:
         names.append("tempoCurve")
     return names
@@ -364,9 +369,9 @@ def _analyze_blocking(
     warnings: list[str] = []
     truncated: list[dict[str, Any]] = []
 
-    def paged(rows: list[Any], token: str, key: str | None = None) -> list[Any]:
+    def paged(rows: list[Any], token: PagedList) -> list[Any]:
         start = args.offset if args.paged_list in (None, token) else 0
-        return page(rows, start, args.limit, key or token, truncated)
+        return page(rows, start, args.limit, _list_field(token), truncated)
 
     def at(t: float) -> dict[str, Any]:
         return {"time_sec": round(t + offset, 3), **grid.tag(t)}
@@ -408,7 +413,7 @@ def _analyze_blocking(
                 {"time_sec": round(t + offset, 3), "tempo_bpm": num(b, 2)}
                 for t, b in zip(beat_times, result.beat_local_bpm, strict=False)
             ]
-            data["tempo_curve"] = paged(curve, "tempoCurve", "tempo_curve")
+            data["tempo_curve"] = paged(curve, "tempoCurve")
     if "meter" in aspects:
         ts = result.time_signature
         meter: dict[str, Any] = {
@@ -604,7 +609,10 @@ async def _analyze_handler(args: AnalyzeArgs, ctx: ToolContext) -> ToolResult:
     )
     await ctx.progress(0.1, "decoded")
     data = await jobs.run_blocking(_analyze_blocking, buffer, args, ctx, ctx=ctx)
-    return ToolResult(summary_first(data, warnings))
+    names: list[PagedList] = (
+        [args.paged_list] if args.paged_list is not None else _paged_names(args)
+    )
+    return ToolResult(summary_first(data, warnings), paged=tuple(map(_list_field, names)))
 
 
 def _analyze_probe(fx: Fixtures) -> dict[str, Any]:

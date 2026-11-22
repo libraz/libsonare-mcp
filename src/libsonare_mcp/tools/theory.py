@@ -755,7 +755,8 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
 
 async def _analyze(args: AnalyzeArgs, ctx: ToolContext) -> ToolResult:
     ctx.stem = Path(args.source).stem if isinstance(args.source, str) else "theory"
-    return ToolResult(await jobs.run_blocking(_analyze_sync, args, ctx, ctx=ctx))
+    data = await jobs.run_blocking(_analyze_sync, args, ctx, ctx=ctx)
+    return ToolResult(data, paged=("chords", "roman", "reduction"))
 
 
 def _inline_progression(bars: int) -> list[dict[str, Any]]:

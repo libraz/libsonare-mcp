@@ -834,3 +834,39 @@ async def test_budget_probe_stays_inside_the_budget(fx, call_tool, tool) -> None
     assert result.is_error is False, text
     body = next(b.text for b in result.content if getattr(b, "text", None) is not None)
     assert len(body) <= 20000
+
+
+def _budget_record(data: dict[str, Any], field: str) -> dict[str, Any]:
+    """The ``truncated`` record the response budget wrote for ``field``."""
+    returned = len(data[field])
+    return next(
+        r for r in reversed(data["truncated"]) if r["field"] == field and r["returned"] == returned
+    )
+
+
+async def test_offset_seeds_only_the_named_list(fx, call_tool, monkeypatch) -> None:
+    monkeypatch.setenv("SONARE_MCP_MAX_RESPONSE_CHARS", "4000")
+    data, result = await call_tool(
+        "audio_analyze",
+        {
+            "path": str(fx.song_3min),
+            "aspects": ["beats", "chords"],
+            "list": "chords",
+            "offset": 100,
+        },
+    )
+    assert not result.is_error, data
+    beats = _budget_record(data, "beats")
+    assert beats["next_offset"] == beats["returned"]
+
+
+async def test_offset_of_a_single_paged_list_leaves_the_other_lists(
+    fx, call_tool, monkeypatch
+) -> None:
+    monkeypatch.setenv("SONARE_MCP_MAX_RESPONSE_CHARS", "4000")
+    data, result = await call_tool(
+        "audio_pitch", {"path": str(fx.song_am), "resolution": "fine", "offset": 1}
+    )
+    assert not result.is_error, data
+    series = _budget_record(data, "f0_series")
+    assert series["next_offset"] == series["returned"]
