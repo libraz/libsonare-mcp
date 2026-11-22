@@ -440,3 +440,27 @@ async def test_analyze_inline_velocity_is_optional(call_tool) -> None:
     track = {"notes": [{"pitch": 60, "start_ppq": 0.0, "length_ppq": 1.0}]}
     _, result = await call_tool("theory_analyze", {"source": [track], "aspects": ["rhythm"]})
     assert result.is_error is False
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="libcantus gives a lone sounding pitch class no chord segment, so V to a held tonic "
+    "loses its authentic cadence; delete this marker once a libcantus that cadences it is locked",
+)
+async def test_a_dominant_resolving_to_a_held_tonic_is_an_authentic_cadence(call_tool) -> None:
+    notes = [
+        *[{"pitch": p, "start_ppq": 0, "length_ppq": 4} for p in (60, 64, 67)],
+        *[{"pitch": p, "start_ppq": 4, "length_ppq": 4} for p in (55, 59, 62)],
+        {"pitch": 60, "start_ppq": 8, "length_ppq": 8},
+    ]
+    data, result = await call_tool(
+        "theory_analyze",
+        {
+            "source": [{"name": "p", "notes": notes}],
+            "key": "C major",
+            "aspects": ["chords", "cadences"],
+        },
+    )
+    assert result.is_error is False, data
+    final = [c for c in data["cadences"] if c["position_ppq"] == 8]
+    assert [(c["type"], c["from"], c["to"]) for c in final] == [("authentic", "G", "C")]
