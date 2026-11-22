@@ -28,6 +28,7 @@ import soundfile as sf
 from pydantic import Field, model_validator
 
 from ..core import audio_io, jobs, paths
+from ..core.audio_io import DEFAULT_SAMPLE_RATE
 from ..core.catalog import ChainStep
 from ..core.errors import ToolError, not_supported
 from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
@@ -37,7 +38,6 @@ TOOL = "audio_play"
 DEVICE_TOOL = "audio_device"
 STOP_TIMEOUT = 2.0
 MAX_DEVICE_SECONDS = 600.0
-DEFAULT_DEVICE_RATE = 48000
 
 NAMING_ALLOW: dict[str, str] = {
     "pid": "an operating-system process id, not a quantity",
@@ -393,7 +393,7 @@ def _check_output(args: DeviceArgs) -> dict[str, Any] | None:
         return audio_io.plan_audio_output(
             DEVICE_TOOL,
             args,
-            sample_rate=args.sample_rate or DEFAULT_DEVICE_RATE,
+            sample_rate=args.sample_rate or DEFAULT_SAMPLE_RATE,
             channels=1,
             frames=0,
             source=None,

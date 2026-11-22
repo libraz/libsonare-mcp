@@ -23,10 +23,13 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import audio_io, catalog, jobs, leadsheet, paths, project
-from ..core.audio_io import AudioWriteArgs
+from ..core import audio_io, catalog, jobs, leadsheet, paths, project, response
+from ..core.audio_io import DEFAULT_SAMPLE_RATE, AudioWriteArgs
 from ..core.errors import ToolError, not_supported
+from ..core.project import DEFAULT_TEMPO_BPM
 from ..core.schema import (
+    MAX_LIMIT,
+    MAX_OFFSET,
     DetailArgs,
     Fixtures,
     OneOf,
@@ -35,6 +38,7 @@ from ..core.schema import (
     ToolContext,
     ToolDef,
     ToolResult,
+    op_field,
 )
 
 CREATE = "project_create"
@@ -45,12 +49,8 @@ RENDER = "project_render"
 MAX_OPS = 64
 MAX_INPUTS = 16
 MAX_ID = 2**32 - 1
-MAX_OFFSET = 2**31 - 1
 DEFAULT_LIMIT = 100
-MAX_LIMIT = 1000
-DEFAULT_TEMPO_BPM = 120.0
 MAX_TEMPO_BPM = 1000.0
-DEFAULT_SAMPLE_RATE = 48000
 GAIN_DB_MIN = -120.0
 GAIN_DB_MAX = 24.0
 DEFAULT_TRACK_LUFS = -18.0
@@ -138,10 +138,6 @@ def _r(value: float, digits: int = 3) -> float:
     return round(float(value), digits)
 
 
-def _gain(gain_db: float) -> float:
-    return float(10.0 ** (gain_db / 20.0))
-
-
 def _has_field(record: type, name: str) -> bool:
     return dataclasses.is_dataclass(record) and any(
         f.name == name for f in dataclasses.fields(record)
@@ -201,10 +197,6 @@ def _clip_field() -> Any:
     return Field(description=CLIP_HELP)
 
 
-def _op_field(name: str) -> Any:
-    return Field(description=f"Operation name: '{name}'.")
-
-
 def _ppq_field(what: str, **kw: Any) -> Any:
     return Field(description=f"{what}, in quarter notes (PPQ) from the project start.", **kw)
 
@@ -224,7 +216,7 @@ def _gain_db_field(what: str, **kw: Any) -> Any:
 class AddTrackOp(StrictModel):
     """Add a track."""
 
-    op: Literal["addTrack"] = _op_field("addTrack")
+    op: Literal["addTrack"] = op_field("addTrack")
     kind: TrackKind = Field(description="'audio', 'midi' or 'aux'.")
     name: TrackName = Field(description="Track name (non-empty); later ops may address it by it.")
 
@@ -232,14 +224,14 @@ class AddTrackOp(StrictModel):
 class RemoveTrackOp(StrictModel):
     """Remove a track and its clips."""
 
-    op: Literal["removeTrack"] = _op_field("removeTrack")
+    op: Literal["removeTrack"] = op_field("removeTrack")
     track: TrackRef = _track_field()
 
 
 class RenameTrackOp(StrictModel):
     """Rename a track."""
 
-    op: Literal["renameTrack"] = _op_field("renameTrack")
+    op: Literal["renameTrack"] = op_field("renameTrack")
     track: TrackRef = _track_field()
     name: TrackName = Field(description="The new name (non-empty).")
 
@@ -247,7 +239,7 @@ class RenameTrackOp(StrictModel):
 class AddAudioClipOp(StrictModel):
     """Place an audio file on a track."""
 
-    op: Literal["addAudioClip"] = _op_field("addAudioClip")
+    op: Literal["addAudioClip"] = op_field("addAudioClip")
     track: TrackRef = _track_field()
     path: str = Field(description="Audio file path; stored as an absolute path with its sha256.")
     start_ppq: float = _ppq_field("Where the clip starts", ge=0)
@@ -265,7 +257,7 @@ class AddAudioClipOp(StrictModel):
 class AddMidiClipOp(StrictModel):
     """Place a .mid file on a track as one MIDI clip."""
 
-    op: Literal["addMidiClip"] = _op_field("addMidiClip")
+    op: Literal["addMidiClip"] = op_field("addMidiClip")
     track: TrackRef = _track_field()
     path: str = Field(description="A .mid/.midi file path; write one with the midi_ tools.")
     start_ppq: float = _ppq_field("Where the clip starts (default 0)", default=0.0, ge=0)
@@ -279,7 +271,7 @@ class AddMidiClipOp(StrictModel):
 class SetClipSourceOp(StrictModel):
     """Point an audio clip at another audio file."""
 
-    op: Literal["setClipSource"] = _op_field("setClipSource")
+    op: Literal["setClipSource"] = op_field("setClipSource")
     clip: ItemRef = _clip_field()
     path: str = Field(
         description="The new audio file (for example the output of audio_process or audio_vocal); "
@@ -290,7 +282,7 @@ class SetClipSourceOp(StrictModel):
 class RelinkSourceOp(StrictModel):
     """Point a source at a moved or changed file."""
 
-    op: Literal["relinkSource"] = _op_field("relinkSource")
+    op: Literal["relinkSource"] = op_field("relinkSource")
     source: TrackId = Field(description="The source id (project_read list 'sources').")
     path: str = Field(description="Where the file is now; the same path accepts changed content.")
 
@@ -298,7 +290,7 @@ class RelinkSourceOp(StrictModel):
 class MoveClipOp(StrictModel):
     """Move a clip in time, to another track, or both."""
 
-    op: Literal["moveClip"] = _op_field("moveClip")
+    op: Literal["moveClip"] = op_field("moveClip")
     clip: ItemRef = _clip_field()
     new_start_ppq: float | None = _ppq_field("New start (default: unchanged)", default=None, ge=0)
     new_track: TrackRef | None = Field(
@@ -315,7 +307,7 @@ class MoveClipOp(StrictModel):
 class TrimClipOp(StrictModel):
     """Change where a clip starts or how long it is."""
 
-    op: Literal["trimClip"] = _op_field("trimClip")
+    op: Literal["trimClip"] = op_field("trimClip")
     clip: ItemRef = _clip_field()
     new_start_ppq: float | None = _ppq_field("New start (default: unchanged)", default=None, ge=0)
     new_length_ppq: float | None = Field(
@@ -332,7 +324,7 @@ class TrimClipOp(StrictModel):
 class SplitClipOp(StrictModel):
     """Split a clip in two; ``created`` names the right part."""
 
-    op: Literal["splitClip"] = _op_field("splitClip")
+    op: Literal["splitClip"] = op_field("splitClip")
     clip: ItemRef = _clip_field()
     split_ppq: float = _ppq_field("Where to split, inside the clip", gt=0)
 
@@ -340,7 +332,7 @@ class SplitClipOp(StrictModel):
 class DuplicateClipOp(StrictModel):
     """Copy a clip to another position on its track."""
 
-    op: Literal["duplicateClip"] = _op_field("duplicateClip")
+    op: Literal["duplicateClip"] = op_field("duplicateClip")
     clip: ItemRef = _clip_field()
     new_start_ppq: float = _ppq_field("Where the copy starts", ge=0)
 
@@ -348,14 +340,14 @@ class DuplicateClipOp(StrictModel):
 class RemoveClipOp(StrictModel):
     """Remove a clip."""
 
-    op: Literal["removeClip"] = _op_field("removeClip")
+    op: Literal["removeClip"] = op_field("removeClip")
     clip: ItemRef = _clip_field()
 
 
 class SetTrackOp(StrictModel):
     """Set a track's fader, pan, mute or solo; omitted fields keep their value."""
 
-    op: Literal["setTrack"] = _op_field("setTrack")
+    op: Literal["setTrack"] = op_field("setTrack")
     track: TrackRef = _track_field()
     gain_db: float | None = _gain_db_field("Fader gain", default=None)
     pan: float | None = Field(default=None, ge=-1, le=1, description="Pan, -1 (left) to 1.")
@@ -372,7 +364,7 @@ class SetTrackOp(StrictModel):
 class SetTrackRouteOp(StrictModel):
     """Route a track to a mixer-scene strip."""
 
-    op: Literal["setTrackRoute"] = _op_field("setTrackRoute")
+    op: Literal["setTrackRoute"] = op_field("setTrackRoute")
     track: TrackRef = _track_field()
     strip: str = Field(
         min_length=1,
@@ -384,7 +376,7 @@ class SetTrackRouteOp(StrictModel):
 class SetClipOp(StrictModel):
     """Set a clip's gain, fades, loop or warp mode; omitted fields keep their value."""
 
-    op: Literal["setClip"] = _op_field("setClip")
+    op: Literal["setClip"] = op_field("setClip")
     clip: ItemRef = _clip_field()
     gain_db: float | None = _gain_db_field("Clip gain", default=None)
     fade_in_length_ppq: float | None = Field(default=None, ge=0, description="Fade-in length.")
@@ -541,7 +533,7 @@ Instrument = Annotated[
 class SetInstrumentOp(StrictModel):
     """Bind the instrument a MIDI track plays through."""
 
-    op: Literal["setInstrument"] = _op_field("setInstrument")
+    op: Literal["setInstrument"] = op_field("setInstrument")
     track: TrackRef = _track_field()
     instrument: Instrument = Field(description="What the track's destination plays.")
 
@@ -549,7 +541,7 @@ class SetInstrumentOp(StrictModel):
 class SetProgramOp(StrictModel):
     """Set the program (and bank) a MIDI clip starts with."""
 
-    op: Literal["setProgram"] = _op_field("setProgram")
+    op: Literal["setProgram"] = op_field("setProgram")
     clip: ItemRef = _clip_field()
     program: int = Field(ge=0, le=127, description="Program number, 0-127.")
     channel: int = Field(default=0, ge=0, le=15, description="MIDI channel 0-15 (default 0).")
@@ -579,7 +571,7 @@ class RigInsert(StrictModel):
 class SetPartRigOp(StrictModel):
     """Choose the rig one part (or every part) of a MIDI track's instrument plays through."""
 
-    op: Literal["setPartRig"] = _op_field("setPartRig")
+    op: Literal["setPartRig"] = op_field("setPartRig")
     track: TrackRef = _track_field()
     part: int | None = Field(
         default=None, ge=0, le=15, description="MIDI part 0-15. Default: every part."
@@ -595,14 +587,14 @@ class SetPartRigOp(StrictModel):
 class SetMixerSceneOp(StrictModel):
     """Replace the project's mixer scene with a preset."""
 
-    op: Literal["setMixerScene"] = _op_field("setMixerScene")
+    op: Literal["setMixerScene"] = op_field("setMixerScene")
     preset: str = Field(description="Mixer preset name (music_catalog kind 'mixerPresets').")
 
 
 class SuggestMixOp(StrictModel):
     """Let the mixing assistant set the scene and route every track to it."""
 
-    op: Literal["suggestMix"] = _op_field("suggestMix")
+    op: Literal["suggestMix"] = op_field("suggestMix")
     target_track_lufs: float = Field(
         default=DEFAULT_TRACK_LUFS,
         ge=-60,
@@ -639,7 +631,7 @@ class DualPan(StrictModel):
 class SetStripOp(StrictModel):
     """Add a mixer-scene strip or change one; omitted fields keep their value."""
 
-    op: Literal["setStrip"] = _op_field("setStrip")
+    op: Literal["setStrip"] = op_field("setStrip")
     strip: SceneId = Field(description=STRIP_HELP + " A new id adds a strip. " + SCENE_HELP)
     fader_db: float | None = _gain_db_field("Fader", default=None)
     input_trim_db: float | None = _gain_db_field("Input trim", default=None)
@@ -677,7 +669,7 @@ class SetStripOp(StrictModel):
 class AddBusOp(StrictModel):
     """Add a bus to the mixer scene."""
 
-    op: Literal["addBus"] = _op_field("addBus")
+    op: Literal["addBus"] = op_field("addBus")
     bus: SceneId = Field(description="New bus id, unique among buses. " + SCENE_HELP)
     role: libsonare.MixBusRole = Field(
         default="aux", description="'aux' (send return), 'submix' (group) or 'master'."
@@ -690,14 +682,14 @@ class AddBusOp(StrictModel):
 class RemoveBusOp(StrictModel):
     """Remove a bus, its connections and the sends to it."""
 
-    op: Literal["removeBus"] = _op_field("removeBus")
+    op: Literal["removeBus"] = op_field("removeBus")
     bus: SceneId = Field(description="The bus id. " + SCENE_HELP)
 
 
 class AddSendOp(StrictModel):
     """Send a strip to a bus."""
 
-    op: Literal["addSend"] = _op_field("addSend")
+    op: Literal["addSend"] = op_field("addSend")
     strip: SceneId = Field(description="The sending strip. " + SCENE_HELP)
     send: SceneId = Field(description="New send id, unique on the strip.")
     bus: SceneId = Field(description="The destination bus id.")
@@ -710,7 +702,7 @@ class AddSendOp(StrictModel):
 class RemoveSendOp(StrictModel):
     """Remove a send from a strip."""
 
-    op: Literal["removeSend"] = _op_field("removeSend")
+    op: Literal["removeSend"] = op_field("removeSend")
     strip: SceneId = Field(description="The sending strip. " + SCENE_HELP)
     send: SceneId = Field(description="The send id.")
 
@@ -718,7 +710,7 @@ class RemoveSendOp(StrictModel):
 class AddVcaGroupOp(StrictModel):
     """Add a VCA group: one gain that offsets the faders of its member strips."""
 
-    op: Literal["addVcaGroup"] = _op_field("addVcaGroup")
+    op: Literal["addVcaGroup"] = op_field("addVcaGroup")
     group: SceneId = Field(description="New group id. " + SCENE_HELP)
     gain_db: float = _gain_db_field("Group gain (default 0)", default=0.0)
     members: list[SceneId] = Field(
@@ -729,14 +721,14 @@ class AddVcaGroupOp(StrictModel):
 class RemoveVcaGroupOp(StrictModel):
     """Remove a VCA group."""
 
-    op: Literal["removeVcaGroup"] = _op_field("removeVcaGroup")
+    op: Literal["removeVcaGroup"] = op_field("removeVcaGroup")
     group: SceneId = Field(description="The group id. " + SCENE_HELP)
 
 
 class SetSidechainOp(StrictModel):
     """Key an insert of a strip or bus from another strip or bus (ducking, gating)."""
 
-    op: Literal["setSidechain"] = _op_field("setSidechain")
+    op: Literal["setSidechain"] = op_field("setSidechain")
     strip: SceneId = Field(description="Strip or bus holding the insert. " + SCENE_HELP)
     insert_index: int = Field(
         ge=0, lt=MAX_SCENE_ITEMS, description="0-based index into its inserts."
@@ -749,7 +741,7 @@ class SetSidechainOp(StrictModel):
 class SetOverlapPolicyOp(StrictModel):
     """Choose whether clips on one track may overlap."""
 
-    op: Literal["setOverlapPolicy"] = _op_field("setOverlapPolicy")
+    op: Literal["setOverlapPolicy"] = op_field("setOverlapPolicy")
     policy: libsonare.ProjectOverlapPolicy = Field(description="'disallow' or 'allow'.")
 
 
@@ -769,7 +761,7 @@ class TempoSegment(StrictModel):
 class SetTempoSegmentsOp(StrictModel):
     """Replace the tempo map; audio clips keep their place in seconds."""
 
-    op: Literal["setTempoSegments"] = _op_field("setTempoSegments")
+    op: Literal["setTempoSegments"] = op_field("setTempoSegments")
     segments: list[TempoSegment] = Field(
         min_length=1, description="The whole map; the first segment starts at start_ppq 0."
     )
@@ -795,7 +787,7 @@ class MeterSegment(StrictModel):
 class SetTimeSignaturesOp(StrictModel):
     """Replace the time-signature map."""
 
-    op: Literal["setTimeSignatures"] = _op_field("setTimeSignatures")
+    op: Literal["setTimeSignatures"] = op_field("setTimeSignatures")
     segments: list[MeterSegment] = Field(
         min_length=1, description="The whole map; the first segment starts at start_ppq 0."
     )
@@ -848,28 +840,28 @@ class SectionSegment(_Span):
 class AnnotateKeysOp(StrictModel):
     """Replace the key annotations."""
 
-    op: Literal["annotateKeys"] = _op_field("annotateKeys")
+    op: Literal["annotateKeys"] = op_field("annotateKeys")
     segments: list[KeySegment] = Field(description="The whole stream; [] clears it.")
 
 
 class AnnotateChordsOp(StrictModel):
     """Replace the chord annotations."""
 
-    op: Literal["annotateChords"] = _op_field("annotateChords")
+    op: Literal["annotateChords"] = op_field("annotateChords")
     segments: list[ChordSegment] = Field(description="The whole stream; [] clears it.")
 
 
 class AnnotateSectionsOp(StrictModel):
     """Replace the section annotations."""
 
-    op: Literal["annotateSections"] = _op_field("annotateSections")
+    op: Literal["annotateSections"] = op_field("annotateSections")
     segments: list[SectionSegment] = Field(description="The whole stream; [] clears it.")
 
 
 class SetMarkerOp(StrictModel):
     """Add a marker."""
 
-    op: Literal["setMarker"] = _op_field("setMarker")
+    op: Literal["setMarker"] = op_field("setMarker")
     position_ppq: float = _ppq_field("Marker position", ge=0)
     name: str = Field(min_length=1, description="Marker name.")
     kind: MarkerKind = Field(default="marker", description="'marker', 'text' or 'cuePoint'.")
@@ -896,7 +888,7 @@ TARGET_HELP = "'trackFaderDb', 'trackPan', 'sendDb', 'width' or 'insertParam'."
 class AddAutomationLaneOp(StrictModel):
     """Add an automation lane to a track."""
 
-    op: Literal["addAutomationLane"] = _op_field("addAutomationLane")
+    op: Literal["addAutomationLane"] = op_field("addAutomationLane")
     track: TrackRef = _track_field()
     target: AutomationTarget = Field(description=TARGET_HELP)
     points: list[AutomationPoint] = Field(min_length=1, description="Breakpoints, 1 or more.")
@@ -915,7 +907,7 @@ LANE_HELP = 'The lane: its id on the track, or {"op": n} for the lane op n of th
 class EditAutomationLaneOp(StrictModel):
     """Replace the breakpoints of an automation lane."""
 
-    op: Literal["editAutomationLane"] = _op_field("editAutomationLane")
+    op: Literal["editAutomationLane"] = op_field("editAutomationLane")
     track: TrackRef = _track_field()
     lane: LaneRef = Field(description=LANE_HELP)
     points: list[AutomationPoint] = Field(min_length=1, description="Breakpoints, 1 or more.")
@@ -924,7 +916,7 @@ class EditAutomationLaneOp(StrictModel):
 class RemoveAutomationLaneOp(StrictModel):
     """Remove an automation lane."""
 
-    op: Literal["removeAutomationLane"] = _op_field("removeAutomationLane")
+    op: Literal["removeAutomationLane"] = op_field("removeAutomationLane")
     track: TrackRef = _track_field()
     lane: LaneRef = Field(description=LANE_HELP)
 
@@ -932,7 +924,7 @@ class RemoveAutomationLaneOp(StrictModel):
 class AutomationFromMidiCcOp(StrictModel):
     """Turn a MIDI clip's controller moves into an automation lane of a track."""
 
-    op: Literal["automationFromMidiCc"] = _op_field("automationFromMidiCc")
+    op: Literal["automationFromMidiCc"] = op_field("automationFromMidiCc")
     track: TrackRef = _track_field()
     target: AutomationTarget = Field(description=TARGET_HELP)
     clip: ItemRef = Field(
@@ -1167,7 +1159,7 @@ def _add_audio_clip(where: str, i: int, op: AddAudioClipOp, b: _Batch) -> None:
         op.start_ppq,
         source_offset_ppq=op.source_offset_ppq,
         length_ppq=op.length_ppq,
-        gain=_gain(op.gain_db),
+        gain=audio_io.db_to_gain(op.gain_db),
     )
     b.record(i, "clip", clip)
 
@@ -1240,7 +1232,7 @@ def _set_track(where: str, i: int, op: SetTrackOp, b: _Batch) -> None:
     ident = _track(where, i, op.track, b).id
     p = b.project
     if op.gain_db is not None:
-        p.set_track_gain(ident, _gain(op.gain_db))
+        p.set_track_gain(ident, audio_io.db_to_gain(op.gain_db))
     if op.pan is not None:
         p.set_track_pan(ident, op.pan)
     if op.mute is not None:
@@ -1265,7 +1257,7 @@ def _set_clip(where: str, i: int, op: SetClipOp, b: _Batch) -> None:
     clip = _clip(where, i, op.clip, b)
     p = b.project
     if op.gain_db is not None:
-        p.set_clip_gain(clip.id, _gain(op.gain_db))
+        p.set_clip_gain(clip.id, audio_io.db_to_gain(op.gain_db))
     fades = op.fades()
     if any(v is not None for v in fades):
         if any(v is None for v in fades) and not _has_field(
@@ -1332,7 +1324,7 @@ def _instrument_config(where: str, spec: Any, stack: ExitStack) -> Any:
     if isinstance(spec, BuiltinInstrument):
         return libsonare.BuiltinSynthConfig(
             waveform=spec.waveform,
-            gain=_gain(spec.gain_db),
+            gain=audio_io.db_to_gain(spec.gain_db),
             attack_ms=spec.attack_ms,
             decay_ms=spec.decay_ms,
             sustain=spec.sustain,
@@ -1342,7 +1334,10 @@ def _instrument_config(where: str, spec: Any, stack: ExitStack) -> Any:
     if isinstance(spec, Sf2Instrument):
         return libsonare.Sf2InstrumentConfig(gs_efx_realization=spec.gs_efx_realization)
     assert isinstance(spec, SamplerInstrument)
-    zones = [{**z.model_dump(exclude={"gain_db"}), "gain": _gain(z.gain_db)} for z in spec.zones]
+    zones = [
+        {**z.model_dump(exclude={"gain_db"}), "gain": audio_io.db_to_gain(z.gain_db)}
+        for z in spec.zones
+    ]
     bank = stack.enter_context(project.sample_bank(where, zones))
     return _patch(where, None, spec.patch, engine_mode="sample", sample_set=0, sample_bank=bank)
 
@@ -1535,11 +1530,9 @@ def _remove_vca_group(where: str, i: int, op: RemoveVcaGroupOp, b: _Batch) -> No
 
 def _set_sidechain(where: str, i: int, op: SetSidechainOp, b: _Batch) -> None:
     scene = _scene(where, b)
-    ids = {r.get("id") for r in [*_rows(scene, "strips"), *_rows(scene, "buses")]}
-    owner = next(
-        (r for r in [*_rows(scene, "strips"), *_rows(scene, "buses")] if r.get("id") == op.strip),
-        None,
-    )
+    rows = [*_rows(scene, "strips"), *_rows(scene, "buses")]
+    ids = {r.get("id") for r in rows}
+    owner = next((r for r in rows if r.get("id") == op.strip), None)
     if owner is None:
         raise ToolError(
             f"{where}: the mixer scene has no strip or bus '{op.strip}'. Pass a strip or bus "
@@ -1855,18 +1848,6 @@ _OVERVIEW_LISTS = ("tracks", "clips", "sources", "markers", "tempo", "time_signa
 _READ_LISTS = (*_OVERVIEW_LISTS, "keys", "chords", "sections", "automation")
 
 
-def _page(
-    items: list[Any], offset: int, limit: int, name: str, truncated: list[dict[str, Any]]
-) -> list[Any]:
-    page = items[offset : offset + limit]
-    record: dict[str, Any] = {"field": name, "returned": len(page), "total": len(items)}
-    if offset + len(page) < len(items):
-        truncated.append({**record, "next_offset": offset + len(page)})
-    elif offset > 0 and not page:
-        truncated.append(record)
-    return page
-
-
 def _read_blocking(args: ReadArgs) -> dict[str, Any]:
     loaded = project.load(READ, args.path)
     assert loaded.path is not None
@@ -1882,7 +1863,7 @@ def _read_blocking(args: ReadArgs) -> dict[str, Any]:
         return {
             "summary": f"{name}: {len(items)} {key}.",
             "list": key,
-            key: _page(items, args.offset, args.limit, key, truncated),
+            key: response.page(items, args.offset, args.limit, key, truncated),
             "total": len(items),
             "truncated": truncated,
             "warnings": warnings,
@@ -1892,7 +1873,7 @@ def _read_blocking(args: ReadArgs) -> dict[str, Any]:
         out.pop("scene", None)
     for key in _READ_LISTS:
         if key in summary and (args.detail == "full" or key in _OVERVIEW_LISTS):
-            out[key] = _page(list(summary[key]), 0, args.limit, key, truncated)
+            out[key] = response.page(list(summary[key]), 0, args.limit, key, truncated)
     counts = {f"n_{k}": len(summary[k]) for k in ("tracks", "clips", "sources") if k in summary}
     text = (
         f"{name}: {counts['n_tracks']} track(s), {counts['n_clips']} clip(s), "

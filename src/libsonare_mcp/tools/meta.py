@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Any
 
 import libsonare
@@ -21,10 +22,15 @@ from pydantic import Field
 from .. import __version__
 from ..core import audio_io, cache, catalog, jobs, paths, response
 from ..core.errors import ToolError
-from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
-
-MAX_OFFSET = 2**31 - 1
-MAX_LIMIT = 1000
+from ..core.schema import (
+    MAX_LIMIT,
+    MAX_OFFSET,
+    DetailArgs,
+    Fixtures,
+    ToolContext,
+    ToolDef,
+    ToolResult,
+)
 
 NAMING_ALLOW: dict[str, str] = {
     "value": "a limit's value; its unit is part of the limit's name and meaning",
@@ -113,7 +119,7 @@ def _formats() -> dict[str, Any]:
     }
 
 
-def _limits() -> list[dict[str, Any]]:
+def _limits(output_dir: Path) -> list[dict[str, Any]]:
     return [
         {
             "name": "max_seconds",
@@ -159,7 +165,7 @@ def _limits() -> list[dict[str, Any]]:
         },
         {
             "name": "output_dir",
-            "value": str(paths.output_dir()),
+            "value": str(output_dir),
             "env": paths.OUTPUT_DIR_ENV,
             "meaning": "where auto-named outputs are written",
         },
@@ -211,6 +217,7 @@ async def _capabilities(args: CapabilitiesInput, ctx: ToolContext) -> ToolResult
         warnings.append(
             f"{abandoned} cancelled worker thread(s) are still running and hold a slot."
         )
+    output_dir = paths.output_dir()
     data: dict[str, Any] = {
         "summary": (
             f"libsonare-mcp {__version__} with libsonare {sonare['library_version']} "
@@ -218,14 +225,14 @@ async def _capabilities(args: CapabilitiesInput, ctx: ToolContext) -> ToolResult
             f"{cantus['version'] or 'unknown'} "
             f"({'ready' if cantus['available'] else 'libcantus not loaded'}); "
             f"ffmpeg {'found' if formats['ffmpeg'] else 'not found'}; "
-            f"outputs go to {paths.output_dir()}."
+            f"outputs go to {output_dir}."
         ),
         "server": {"version": __version__},
         "libsonare": sonare,
         "libcantus": cantus,
         "formats": formats,
-        "output_dir": str(paths.output_dir()),
-        "limits": _limits(),
+        "output_dir": str(output_dir),
+        "limits": _limits(output_dir),
         "abandoned_thread_count": abandoned,
         "family_guide": list(FAMILY_GUIDE),
     }

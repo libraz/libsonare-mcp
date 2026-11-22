@@ -21,7 +21,6 @@ import itertools
 import math
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
 import libsonare
@@ -29,9 +28,23 @@ import numpy as np
 from pydantic import Field, field_validator, model_validator
 
 from ..core import audio_io, cache, jobs, paths
-from ..core.audio_io import AudioBuffer, AudioWriteArgs, MultiAudioWriteArgs
+from ..core.audio_io import (
+    DEFAULT_SAMPLE_RATE,
+    AudioBuffer,
+    AudioWriteArgs,
+    MultiAudioWriteArgs,
+)
 from ..core.errors import ToolError
-from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
+from ..core.pitch import PITCH_CLASS_NAMES
+from ..core.schema import (
+    DetailArgs,
+    Fixtures,
+    StrictModel,
+    ToolContext,
+    ToolDef,
+    ToolResult,
+    op_field,
+)
 from ..core.timefmt import TimeValue
 
 EDIT = "audio_edit"
@@ -51,7 +64,6 @@ CLICK_SECONDS = 0.05
 CLICK_HZ = 1000.0
 CLICK_LEVEL = 0.5
 DEFAULT_LEVEL = 0.5
-DEFAULT_RATE = 48000
 PHASE_WARNING = (
     "{op} processed each channel independently, so inter-channel phase coherence is not "
     "guaranteed; check stereo imaging if it matters"
@@ -86,10 +98,6 @@ def _stack(rows: list[Any]) -> np.ndarray:
     return np.stack([np.asarray(r, dtype=np.float32)[:length] for r in rows])
 
 
-def _stem(buffer: AudioBuffer, fallback: str) -> str:
-    return buffer.info.path.stem if buffer.info.path is not None else Path(fallback).stem
-
-
 def _clip_warning(data: np.ndarray, warnings: list[str]) -> None:
     if float(np.max(np.abs(data), initial=0.0)) > 1.0:
         warnings.append(
@@ -101,10 +109,6 @@ def _clip_warning(data: np.ndarray, warnings: list[str]) -> None:
 # --- audio_edit: ops ------------------------------------------------------------------------
 
 
-def _op_field(name: str) -> Any:
-    return Field(description=f"Operation name: '{name}'.")
-
-
 def _time_field(what: str) -> Any:
     return Field(description=f"{what}, in seconds from the start of the audio as it is then.")
 
@@ -112,7 +116,7 @@ def _time_field(what: str) -> Any:
 class TrimOp(StrictModel):
     """Keep only a window."""
 
-    op: Literal["trim"] = _op_field("trim")
+    op: Literal["trim"] = op_field("trim")
     start_sec: TimeValue = _time_field("Window start (kept)")
     end_sec: TimeValue = _time_field(
         "Window end (kept); must be after start_sec and within the audio"
@@ -130,7 +134,7 @@ class TrimOp(StrictModel):
 class CutOp(StrictModel):
     """Remove a window and join the rest."""
 
-    op: Literal["cut"] = _op_field("cut")
+    op: Literal["cut"] = op_field("cut")
     start_sec: TimeValue = _time_field("Start of the removed window")
     end_sec: TimeValue = _time_field(
         "End of the removed window; must be after start_sec and within the audio"
@@ -148,7 +152,7 @@ class CutOp(StrictModel):
 class FadeInOp(StrictModel):
     """Fade the start in from silence."""
 
-    op: Literal["fadeIn"] = _op_field("fadeIn")
+    op: Literal["fadeIn"] = op_field("fadeIn")
     duration_sec: float = Field(gt=0, le=3600, description="Fade length in seconds.")
     curve: FadeCurve = Field(
         default="equalPower",
@@ -159,7 +163,7 @@ class FadeInOp(StrictModel):
 class FadeOutOp(StrictModel):
     """Fade the end out to silence."""
 
-    op: Literal["fadeOut"] = _op_field("fadeOut")
+    op: Literal["fadeOut"] = op_field("fadeOut")
     duration_sec: float = Field(gt=0, le=3600, description="Fade length in seconds.")
     curve: FadeCurve = Field(
         default="equalPower",
@@ -170,14 +174,14 @@ class FadeOutOp(StrictModel):
 class GainOp(StrictModel):
     """Change the level."""
 
-    op: Literal["gain"] = _op_field("gain")
+    op: Literal["gain"] = op_field("gain")
     gain_db: float = Field(ge=-120, le=60, description="Gain in dB; negative is quieter.")
 
 
 class NormalizeOp(StrictModel):
     """Scale to a peak, RMS or integrated-loudness target."""
 
-    op: Literal["normalize"] = _op_field("normalize")
+    op: Literal["normalize"] = op_field("normalize")
     mode: Literal["peak", "rms", "lufs"] = Field(
         description="'peak' (sample peak, dBFS), 'rms' (all channels, dBFS) or 'lufs' (integrated)."
     )
@@ -207,7 +211,7 @@ class NormalizeOp(StrictModel):
 class ResampleOp(StrictModel):
     """Change the sample rate."""
 
-    op: Literal["resample"] = _op_field("resample")
+    op: Literal["resample"] = op_field("resample")
     sample_rate: int = Field(
         ge=audio_io.MIN_SAMPLE_RATE,
         le=audio_io.MAX_SAMPLE_RATE,
@@ -218,7 +222,7 @@ class ResampleOp(StrictModel):
 class ChannelsOp(StrictModel):
     """Change the channel layout."""
 
-    op: Literal["channels"] = _op_field("channels")
+    op: Literal["channels"] = op_field("channels")
     to: Literal["mono", "stereo", "left", "right", "swap"] = Field(
         description="'mono' averages all channels, 'stereo' makes two channels (duplicates a "
         "mono source; alternating channels are averaged into left and right for 3+), 'left' / "
@@ -235,13 +239,13 @@ class ChannelsOp(StrictModel):
 class ReverseOp(StrictModel):
     """Play backwards."""
 
-    op: Literal["reverse"] = _op_field("reverse")
+    op: Literal["reverse"] = op_field("reverse")
 
 
 class PadOp(StrictModel):
     """Add silence at the start and/or the end."""
 
-    op: Literal["pad"] = _op_field("pad")
+    op: Literal["pad"] = op_field("pad")
     before_sec: float = Field(
         default=0.0, ge=0, le=3600, description="Silence added before the audio, in seconds."
     )
@@ -259,7 +263,7 @@ class PadOp(StrictModel):
 class RepeatOp(StrictModel):
     """Repeat the whole audio back to back."""
 
-    op: Literal["repeat"] = _op_field("repeat")
+    op: Literal["repeat"] = op_field("repeat")
     play_count: int = Field(
         ge=2, le=1000, description="Total number of plays, the original included (2 = twice)."
     )
@@ -268,7 +272,7 @@ class RepeatOp(StrictModel):
 class TrimSilenceOp(StrictModel):
     """Remove leading and trailing silence."""
 
-    op: Literal["trimSilence"] = _op_field("trimSilence")
+    op: Literal["trimSilence"] = op_field("trimSilence")
     mode: TrimMode = Field(
         default="peak",
         description="'peak' (silence is below a level relative to the peak, default) or "
@@ -309,7 +313,7 @@ class TrimSilenceOp(StrictModel):
 class DcRemoveOp(StrictModel):
     """Remove the DC offset of every channel."""
 
-    op: Literal["dcRemove"] = _op_field("dcRemove")
+    op: Literal["dcRemove"] = op_field("dcRemove")
 
 
 def _parse_key(text: str) -> tuple[int, str | None]:
@@ -334,7 +338,7 @@ def _parse_key(text: str) -> tuple[int, str | None]:
 class PitchShiftOp(StrictModel):
     """Shift the pitch without changing the length."""
 
-    op: Literal["pitchShift"] = _op_field("pitchShift")
+    op: Literal["pitchShift"] = op_field("pitchShift")
     pitch_semitones: float | None = Field(
         default=None, ge=-24, le=24, description="Shift in semitones (positive = up)."
     )
@@ -362,7 +366,7 @@ class PitchShiftOp(StrictModel):
 class TimeStretchOp(StrictModel):
     """Change the speed without changing the pitch."""
 
-    op: Literal["timeStretch"] = _op_field("timeStretch")
+    op: Literal["timeStretch"] = op_field("timeStretch")
     speed_ratio: float | None = Field(
         default=None,
         ge=STRETCH_RANGE[0],
@@ -390,7 +394,7 @@ class TimeStretchOp(StrictModel):
 class MoveRegionOp(StrictModel):
     """Move a note-sized region to another position, keeping its length."""
 
-    op: Literal["moveRegion"] = _op_field("moveRegion")
+    op: Literal["moveRegion"] = op_field("moveRegion")
     start_sec: TimeValue = _time_field("Start of the region to move")
     end_sec: TimeValue = _time_field("End of the region to move; must be after start_sec")
     target_start_sec: TimeValue = _time_field("Where the region's start lands")
@@ -407,7 +411,7 @@ class MoveRegionOp(StrictModel):
 class StretchRegionOp(StrictModel):
     """Lengthen or shorten one region without changing its pitch."""
 
-    op: Literal["stretchRegion"] = _op_field("stretchRegion")
+    op: Literal["stretchRegion"] = op_field("stretchRegion")
     start_sec: TimeValue = _time_field("Start of the region")
     end_sec: TimeValue = _time_field("End of the region; must be after start_sec")
     stretch_ratio: float = Field(
@@ -445,7 +449,7 @@ class Interval(StrictModel):
 class RearrangeOp(StrictModel):
     """Rebuild the audio from slices of itself, in the order given."""
 
-    op: Literal["rearrange"] = _op_field("rearrange")
+    op: Literal["rearrange"] = op_field("rearrange")
     intervals: list[Interval] = Field(
         min_length=1,
         max_length=MAX_INTERVALS,
@@ -485,7 +489,7 @@ class HitEdit(StrictModel):
 class EditHitsOp(StrictModel):
     """Move, level or mute individual percussive hits."""
 
-    op: Literal["editHits"] = _op_field("editHits")
+    op: Literal["editHits"] = op_field("editHits")
     hits: list[HitEdit] = Field(
         min_length=1,
         max_length=MAX_HIT_EDITS,
@@ -503,7 +507,7 @@ class EditHitsOp(StrictModel):
 class SpectralEditOp(StrictModel):
     """Change one time x frequency rectangle of the spectrogram."""
 
-    op: Literal["spectralEdit"] = _op_field("spectralEdit")
+    op: Literal["spectralEdit"] = op_field("spectralEdit")
     start_sec: TimeValue = _time_field("Start of the region")
     end_sec: TimeValue = _time_field("End of the region; must be after start_sec")
     low_hz: float = Field(ge=0, description="Lower edge of the region in Hz.")
@@ -657,7 +661,7 @@ def _normalize(state: _Edit, op: NormalizeOp) -> None:
         level = float(np.sqrt(np.mean(data**2)))
         measured = 20 * math.log10(level) if level > 0 else -math.inf
     else:
-        interleaved = np.ascontiguousarray(state.channels.T).reshape(-1)
+        interleaved = audio_io.interleave(state.channels)
         measured = libsonare.lufs_interleaved(
             interleaved, state.channels.shape[0], state.sample_rate
         ).integrated_lufs
@@ -667,7 +671,7 @@ def _normalize(state: _Edit, op: NormalizeOp) -> None:
             "or below the loudness gate). Remove the op or normalize a louder passage."
         )
     gain = target - measured
-    state.channels = (data * 10 ** (gain / 20)).astype(np.float32)
+    state.channels = (data * audio_io.db_to_gain(gain)).astype(np.float32)
     unit = "lufs" if op.mode == "lufs" else "dbfs"
     state.record(
         "normalize", mode=op.mode, **{f"target_{unit}": target, f"measured_{unit}": _r(measured, 2)}
@@ -774,8 +778,7 @@ def _pitch_shift(state: _Edit, op: PitchShiftOp) -> None:
             # A different mode means the relative key: compare in the detected mode.
             target_pc = (target_pc + (3 if mode == "major" else 9)) % 12
         semitones: float = _shortest(target_pc - root)
-        names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
-        detail = {"detected_key": f"{names[root]} {mode}", "to_key": op.to_key}
+        detail = {"detected_key": f"{PITCH_CLASS_NAMES[root]} {mode}", "to_key": op.to_key}
         if confidence < LOW_CONFIDENCE:
             state.warnings.append(
                 f"key detection confidence is {confidence:.2f}; the shift to {op.to_key} may "
@@ -785,11 +788,7 @@ def _pitch_shift(state: _Edit, op: PitchShiftOp) -> None:
         semitones = cast(float, op.pitch_semitones)
     if semitones != 0:
         sr = state.sample_rate
-        rows = [
-            libsonare.pitch_shift(cast(Any, row), sr, float(semitones))
-            for row in _rows(state.channels)
-        ]
-        state.channels = _stack(rows)
+        _per_channel(state, lambda row: libsonare.pitch_shift(cast(Any, row), sr, float(semitones)))
         state.warn_phase("pitchShift")
     elif op.to_key is not None:
         state.warnings.append(f"the audio is already in {op.to_key}; pitchShift changed nothing")
@@ -819,8 +818,7 @@ def _time_stretch(state: _Edit, op: TimeStretchOp) -> None:
             "several steps."
         )
     sr = state.sample_rate
-    rows = [libsonare.time_stretch(cast(Any, row), sr, rate) for row in _rows(state.channels)]
-    state.channels = _stack(rows)
+    _per_channel(state, lambda row: libsonare.time_stretch(cast(Any, row), sr, rate))
     state.warn_phase("timeStretch")
     state.record("timeStretch", speed_ratio=_r(rate, 4), **detail)
 
@@ -971,9 +969,9 @@ def _apply(state: _Edit, op: Any) -> None:
     elif name in ("fadeIn", "fadeOut"):
         _fade(state, op)
     elif name == "gain":
-        state.channels = (state.channels.astype(np.float64) * 10 ** (op.gain_db / 20)).astype(
-            np.float32
-        )
+        state.channels = (
+            state.channels.astype(np.float64) * audio_io.db_to_gain(op.gain_db)
+        ).astype(np.float32)
         state.record(name, gain_db=op.gain_db)
     elif name == "normalize":
         _normalize(state, op)
@@ -1080,7 +1078,7 @@ def _input_json(buffer: AudioBuffer) -> dict[str, Any]:
 
 async def _edit(args: EditArgs, ctx: ToolContext) -> ToolResult:
     buffer = await jobs.run_blocking(audio_io.load_audio, EDIT, args.path, ctx=ctx)
-    stem = _stem(buffer, args.path)
+    stem = audio_io.stem(buffer, args.path)
     ctx.stem = stem
     ops_json = [op.model_dump(exclude_none=True) for op in args.ops]
     if args.dry_run:
@@ -1254,9 +1252,7 @@ def _split_blocking(
                 f"{SPLIT}: the whole file is below {args.top_db:g} dB of its peak. Lower top_db "
                 "or choose another 'by'."
             )
-        parts = [_Part(int(a), int(b), f"{i + 1:03d}") for i, (a, b) in enumerate(spans)]
-        _check_count(len(parts), "top_db")
-        return parts, warnings
+        return _span_parts(spans), warnings
     elif args.by == "sections":
         audio_io.check_heavy(SPLIT, buffer)
         found = libsonare.analyze_sections(cast(Any, buffer.mono()), sr).sections
@@ -1327,6 +1323,23 @@ def _check_count(count: int, knob: str) -> None:
         )
 
 
+def _span_parts(spans: Any) -> list[_Part]:
+    """The numbered parts of silence-bounded ``(start, end)`` spans, within the part limit."""
+    parts = [_Part(int(a), int(b), f"{i + 1:03d}") for i, (a, b) in enumerate(spans)]
+    _check_count(len(parts), "top_db")
+    return parts
+
+
+def _part_row(i: int, p: _Part, sr: int) -> dict[str, Any]:
+    """The ``index`` and time keys every split table row starts with."""
+    return {
+        "index": i + 1,
+        "start_sec": _r(p.start / sr),
+        "end_sec": _r(p.end / sr),
+        "duration_sec": _r((p.end - p.start) / sr),
+    }
+
+
 def _common_silence(takes: list[AudioBuffer], top_db: float) -> tuple[list[_Part], dict[str, Any]]:
     found = libsonare.split_silence_common_with_report([cast(Any, t.mono()) for t in takes], top_db)
     if len(found.intervals) == 0:
@@ -1334,8 +1347,7 @@ def _common_silence(takes: list[AudioBuffer], top_db: float) -> tuple[list[_Part
             f"{SPLIT}: the takes have no sound in common below {top_db:g} dB of their peaks. "
             "Lower top_db or choose another 'by'."
         )
-    parts = [_Part(int(a), int(b), f"{i + 1:03d}") for i, (a, b) in enumerate(found.intervals)]
-    _check_count(len(parts), "top_db")
+    parts = _span_parts(found.intervals)
     report = {
         "silence_ceiling_db": _r(found.report.silence_ceiling_db, 1),
         "max_signal_interval_count": int(found.report.max_signal_intervals),
@@ -1356,7 +1368,7 @@ async def _split_takes(args: SplitArgs, ctx: ToolContext) -> ToolResult:
                 f"{SPLIT}: take {index + 1} is {take.sample_rate} Hz but take 1 is {sr} Hz. "
                 "Convert them to one rate with audio_edit resample first."
             )
-    stem = _stem(takes[0], cast(list[str], args.paths)[0])
+    stem = audio_io.stem(takes[0], cast(list[str], args.paths)[0])
     ctx.stem = stem
     parts, report = await jobs.run_blocking(_common_silence, takes, args.top_db, ctx=ctx)
     outputs: list[tuple[str, np.ndarray]] = []
@@ -1382,10 +1394,7 @@ async def _split_takes(args: SplitArgs, ctx: ToolContext) -> ToolResult:
     width = len(takes)
     table = [
         {
-            "index": i + 1,
-            "start_sec": _r(p.start / sr),
-            "end_sec": _r(p.end / sr),
-            "duration_sec": _r((p.end - p.start) / sr),
+            **_part_row(i, p, sr),
             "paths": [f["path"] for f in files[i * width : (i + 1) * width]],
         }
         for i, p in enumerate(parts)
@@ -1407,7 +1416,7 @@ async def _split(args: SplitArgs, ctx: ToolContext) -> ToolResult:
     if args.paths is not None:
         return await _split_takes(args, ctx)
     buffer = await jobs.run_blocking(audio_io.load_audio, SPLIT, cast(str, args.path), ctx=ctx)
-    stem = _stem(buffer, cast(str, args.path))
+    stem = audio_io.stem(buffer, cast(str, args.path))
     ctx.stem = stem
     sr = buffer.sample_rate
     parts, warnings = await jobs.run_blocking(_split_blocking, args, buffer, ctx, ctx=ctx)
@@ -1427,10 +1436,7 @@ async def _split(args: SplitArgs, ctx: ToolContext) -> ToolResult:
     files = await jobs.run_blocking(write, ctx=ctx)
     table = [
         {
-            "index": i + 1,
-            "start_sec": _r(p.start / sr),
-            "end_sec": _r(p.end / sr),
-            "duration_sec": _r((p.end - p.start) / sr),
+            **_part_row(i, p, sr),
             "path": f["path"],
         }
         for i, (p, f) in enumerate(zip(parts, files, strict=True))
@@ -1501,6 +1507,9 @@ FEATURE_FIELDS: dict[str, frozenset[str]] = {
 ROOM_FIELDS = frozenset({"length_m", "width_m", "height_m", "absorption", "material_preset"})
 MAX_GRIFFIN_LIM_ITERATIONS = 500
 ROOM_DEFAULT = (7.0, 5.0, 3.0)
+ROOM_ABSORPTION_DEFAULT = 0.2
+CHIRP_FMIN_HZ = 20.0
+CHIRP_FMAX_HZ = 20000.0
 SOURCE_DEFAULT = (1.0, 1.0, 1.2)
 LISTENER_DEFAULT = (5.0, 4.0, 1.7)
 Position = Annotated[list[float], Field(min_length=3, max_length=3)]
@@ -1524,7 +1533,7 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
         "given value trims or zero-pads it) and fromFeatures (the matrix sets the length).",
     )
     sample_rate: int | None = Field(
-        default=DEFAULT_RATE,
+        default=DEFAULT_SAMPLE_RATE,
         ge=audio_io.MIN_SAMPLE_RATE,
         le=audio_io.MAX_SAMPLE_RATE,
         description="Sample rate in Hz of the generated audio and the file (default 48000). "
@@ -1674,7 +1683,7 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
             if name not in allowed:
                 owners = ", ".join(k for k, v in KIND_FIELDS.items() if name in v)
                 raise ValueError(f"'{name}' applies only to kind {owners}, not '{self.kind}'")
-        rate = self.sample_rate or DEFAULT_RATE
+        rate = self.sample_rate or DEFAULT_SAMPLE_RATE
         nyquist = rate / 2
         if self.kind in ("tone", "chirp", "noise", "silence") and self.duration_sec is None:
             raise ValueError(f"kind '{self.kind}' needs 'duration_sec'")
@@ -1682,7 +1691,7 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
             raise ValueError("kind 'click' needs 'bar_count' or 'duration_sec'")
         if self.frequency_hz is not None and self.frequency_hz >= nyquist:
             raise ValueError(f"frequency_hz must be below Nyquist ({nyquist:g} Hz at {rate} Hz)")
-        fmin, fmax = self.fmin_hz or 20.0, self.fmax_hz or 20000.0
+        fmin, fmax = self.fmin_hz or CHIRP_FMIN_HZ, self.fmax_hz or CHIRP_FMAX_HZ
         if self.kind == "chirp":
             if fmax >= nyquist:
                 raise ValueError(f"fmax_hz must be below Nyquist ({nyquist:g} Hz at {rate} Hz)")
@@ -1755,12 +1764,12 @@ def _click_track(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, A
         beats = math.ceil(seconds / period)
     length = round(seconds * rate)
     times = [i * period for i in range(beats) if i * period < seconds]
-    base = min(CLICK_LEVEL, 10 ** (-accent / 20))
+    base = min(CLICK_LEVEL, audio_io.db_to_gain(-accent))
     signal = np.asarray(
         libsonare.clicks(times, rate, length, CLICK_HZ, CLICK_SECONDS), dtype=np.float32
     )
     signal *= base
-    gain = 10 ** (accent / 20)
+    gain = audio_io.db_to_gain(accent)
     span = round(CLICK_SECONDS * rate)
     for i, t in enumerate(times):
         if i % numerator == 0:
@@ -1775,7 +1784,7 @@ def _click_track(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, A
 
 
 def _synthesize(args: GenerateArgs) -> tuple[np.ndarray, dict[str, Any]]:
-    rate = args.sample_rate or DEFAULT_RATE
+    rate = args.sample_rate or DEFAULT_SAMPLE_RATE
     level = DEFAULT_LEVEL if args.amplitude is None else args.amplitude
     kind = args.kind
     if kind == "silence":
@@ -1785,7 +1794,7 @@ def _synthesize(args: GenerateArgs) -> tuple[np.ndarray, dict[str, Any]]:
         wave = libsonare.tone(freq, rate, cast(float, args.duration_sec), 0.0, level)
         return np.asarray(wave, np.float32), {"frequency_hz": freq, "amplitude": level}
     if kind == "chirp":
-        fmin, fmax = args.fmin_hz or 20.0, args.fmax_hz or 20000.0
+        fmin, fmax = args.fmin_hz or CHIRP_FMIN_HZ, args.fmax_hz or CHIRP_FMAX_HZ
         linear = bool(args.linear)
         wave = libsonare.chirp(fmin, fmax, rate, cast(float, args.duration_sec), linear)
         return np.asarray(wave, np.float32) * level, {
@@ -1836,12 +1845,12 @@ def _room_ir(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, Any]]
             "room_m": [geometry["length_m"], geometry["width_m"], geometry["height_m"]],
             "source": list(geometry["source"]),
             "listener": list(geometry["listener"]),
-            "absorption": _r(geometry.get("absorption", 0.2)),
+            "absorption": _r(geometry.get("absorption", ROOM_ABSORPTION_DEFAULT)),
             "estimate_confidence": _r(estimate.confidence),
             "seed": seed,
         }
     else:
-        absorption = 0.2 if args.absorption is None else args.absorption
+        absorption = ROOM_ABSORPTION_DEFAULT if args.absorption is None else args.absorption
         result = libsonare.synthesize_rir(
             *args.room(),
             source=args.source_pos(),
@@ -1930,7 +1939,7 @@ def _from_features(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str,
     return np.asarray(wave, np.float32), detail
 
 
-def _generate_blocking(args: GenerateArgs, ctx: ToolContext) -> dict[str, Any]:
+def _generate_blocking(args: GenerateArgs) -> dict[str, Any]:
     signal, detail = _synthesize(args)
     warnings: list[str] = []
     _clip_warning(signal, warnings)
@@ -1938,19 +1947,19 @@ def _generate_blocking(args: GenerateArgs, ctx: ToolContext) -> dict[str, Any]:
         GENERATE,
         args,
         signal.reshape(1, -1),
-        args.sample_rate or DEFAULT_RATE,
+        args.sample_rate or DEFAULT_SAMPLE_RATE,
         source=None,
         stem=args.kind,
         tag=audio_io.output_tag(GENERATE),
         warnings=warnings,
     )
-    signal = {"kind": args.kind, **(detail if args.detail == "full" else {})}
-    return {"signal": signal, "file": entry, "warnings": warnings}
+    described = {"kind": args.kind, **(detail if args.detail == "full" else {})}
+    return {"signal": described, "file": entry, "warnings": warnings}
 
 
 async def _generate(args: GenerateArgs, ctx: ToolContext) -> ToolResult:
     ctx.stem = args.kind
-    out = await jobs.run_blocking(_generate_blocking, args, ctx, ctx=ctx)
+    out = await jobs.run_blocking(_generate_blocking, args, ctx=ctx)
     entry = out["file"]
     verb = "Would write" if args.dry_run else "Wrote"
     return ToolResult(
