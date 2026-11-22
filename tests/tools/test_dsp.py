@@ -248,6 +248,247 @@ async def test_repair_rejects_unknown_stage_param(fx, call_tool) -> None:
     assert "stages[0]" in text and "reductionDb" in text
 
 
+# --- audio_process: automation, EQ report and playback render --------------------------------
+
+SINE_PEAK_EQ = {
+    "processor": "eq.parametric",
+    "params": {"band0.type": "peak", "band0.frequencyHz": 440, "band0.gainDb": 0, "band0.q": 1},
+}
+
+
+def tone_file(path: Path, channels: int, seconds: float = 4.0, sr: int = 48000) -> str:
+    t = np.arange(round(seconds * sr)) / sr
+    wave = (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    sf.write(path, np.tile(wave[:, None], (1, channels)), sr, subtype="FLOAT")
+    return str(path)
+
+
+def rms(data: np.ndarray, sr: int, start: float, end: float) -> float:
+    return float(np.sqrt(np.mean(data[:, int(start * sr) : int(end * sr)] ** 2)))
+
+
+@pytest.mark.parametrize("channels", [1, 2])
+async def test_process_automation_moves_a_parameter_over_time(
+    call_tool, tmp_path, channels
+) -> None:
+    path = tone_file(tmp_path / "tone.wav", channels)
+    data, result = await call_tool(
+        "audio_process",
+        {
+            "path": path,
+            "chain": [SINE_PEAK_EQ],
+            "automation": [
+                {
+                    "processor_index": 0,
+                    "param": "band0.gainDb",
+                    "points": [{"time_sec": 0, "value": 0}, {"time_sec": 4, "value": -24}],
+                }
+            ],
+        },
+    )
+    ok(result)
+    out, sr = read(data["files"][0]["path"])
+    assert out.shape == (channels, 4 * sr)
+    drop_db = 20 * np.log10(rms(out, sr, 3.5, 4.0) / rms(out, sr, 0.0, 0.5))
+    assert -26 < drop_db < -15
+    assert data["automation"] == [{"processor_index": 0, "param": "band0.gainDb", "point_count": 2}]
+
+
+async def test_process_automation_refuses_what_cannot_move(call_tool, tmp_path) -> None:
+    path = tone_file(tmp_path / "tone.wav", 2, seconds=1.0)
+    lane = {
+        "processor_index": 0,
+        "param": "band0.coeffMode",
+        "points": [{"time_sec": 0, "value": 1}],
+    }
+    _, result = await call_tool(
+        "audio_process", {"path": path, "chain": [SINE_PEAK_EQ], "automation": [lane]}
+    )
+    assert "no automatable parameter 'band0.coeffMode'" in error_text(result)
+    _, result = await call_tool(
+        "audio_process",
+        {"path": path, "chain": [SINE_PEAK_EQ], "automation": [{**lane, "processor_index": 3}]},
+    )
+    assert "chain length" in error_text(result)
+    _, result = await call_tool(
+        "audio_process",
+        {
+            "path": path,
+            "chain": [SINE_PEAK_EQ],
+            "automation": [
+                {
+                    "processor_index": 0,
+                    "param": "band0.gainDb",
+                    "points": [{"time_sec": 1, "value": 0}, {"time_sec": 1, "value": 3}],
+                }
+            ],
+        },
+    )
+    assert "strictly increasing" in error_text(result)
+
+
+async def test_process_eq_response_reports_the_curve_without_writing(
+    fx, call_tool, output_dir
+) -> None:
+    peak = {
+        "processor": "eq.parametric",
+        "params": {
+            "band0.type": "peak",
+            "band0.frequencyHz": 1000,
+            "band0.gainDb": 6,
+            "band0.q": 1,
+        },
+    }
+    data, result = await call_tool(
+        "audio_process",
+        {"path": str(fx.sine_440), "chain": [peak], "dry_run": True, "report": "eqResponse"},
+    )
+    ok(result)
+    curve = {p["frequency_hz"]: p["gain_db"] for p in data["eq_response"]["points"]}
+    assert curve[1000.0] == pytest.approx(6, abs=0.3)
+    points = data["eq_response"]["points"]
+    assert abs(points[0]["gain_db"]) < 0.5 and abs(points[-1]["gain_db"]) < 1.0
+    assert data["eq_response"]["steps"] == [{"chain_index": 0, "band_count": 1}]
+    assert not output_dir.exists() or not any(output_dir.iterdir())
+    _, result = await call_tool(
+        "audio_process", {"path": str(fx.sine_440), "chain": [peak], "report": "eqResponse"}
+    )
+    assert "dry_run" in error_text(result)
+    gain = {"processor": "utility.gain", "params": {"levelDb": -3}}
+    _, result = await call_tool(
+        "audio_process",
+        {"path": str(fx.sine_440), "chain": [gain], "dry_run": True, "report": "eqResponse"},
+    )
+    assert "needs an eq.parametric step" in error_text(result)
+
+
+async def test_process_playback_render_folds_surround_to_binaural_stereo(
+    call_tool, tmp_path
+) -> None:
+    path = tone_file(tmp_path / "surround.wav", 6, seconds=1.0)
+    data, result = await call_tool(
+        "audio_process",
+        {"path": path, "playback_render": {"config": {"target": {"kind": "headphones"}}}},
+    )
+    ok(result)
+    out, sr = read(data["files"][0]["path"])
+    assert out.shape == (2, sr)
+    assert np.isfinite(out).all() and rms(out, sr, 0.2, 0.9) > 0.01
+    _, result = await call_tool(
+        "audio_process",
+        {
+            "path": path,
+            "chain": [{"processor": "utility.gain", "params": {"levelDb": -3}}],
+            "playback_render": {"config": {"target": {"kind": "headphones"}}},
+        },
+    )
+    assert "6 channels" in error_text(result)
+    _, result = await call_tool(
+        "audio_process", {"path": path, "playback_render": {"config": {"bad_key": 1}}}
+    )
+    assert "bad_key" in error_text(result)
+
+
+DEFAULT_HRTF = Path(libsonare.__file__).resolve().parents[4] / "src" / "playback" / "default.shrf"
+
+
+async def test_process_hrtf_path_selects_the_set(call_tool, tmp_path) -> None:
+    path = tone_file(tmp_path / "surround.wav", 6, seconds=1.0)
+    render = {"config": {"target": {"kind": "headphones"}}}
+    broken = tmp_path / "broken.shrf"
+    broken.write_bytes(b"SHRF\x00\x00\x00\x00")
+    _, result = await call_tool(
+        "audio_process", {"path": path, "playback_render": render, "hrtf_path": str(broken)}
+    )
+    assert error_text(result)
+    _, result = await call_tool("audio_process", {"path": path, "hrtf_path": str(broken)})
+    assert "playback_render" in error_text(result)
+    if not DEFAULT_HRTF.exists():
+        pytest.skip("no SHRF file next to the libsonare checkout")
+    data, result = await call_tool(
+        "audio_process", {"path": path, "playback_render": render, "hrtf_path": str(DEFAULT_HRTF)}
+    )
+    ok(result)
+    assert read(data["files"][0]["path"])[0].shape[0] == 2
+
+
+# --- audio_master: chain document -----------------------------------------------------------
+
+
+async def test_master_overrides_change_only_the_named_settings(fx, call_tool) -> None:
+    document = {"params": {"loudness.enabled": True, "loudness.targetLufs": -20}}
+    data, result = await call_tool(
+        "audio_master", {"path": str(fx.song_3min), "preset": "pop", "overrides": document}
+    )
+    ok(result)
+    lufs, _ = loudness(data["files"][0]["path"])
+    assert -20.7 <= lufs <= -19.3
+    assert data["target_lufs"] == -20
+    assert data["overridden"] == ["loudness.enabled", "loudness.targetLufs"]
+    _, result = await call_tool(
+        "audio_master",
+        {"path": str(fx.sine_440), "overrides": {"params": {"loudness.bogus": 1}}},
+    )
+    assert "loudness.bogus" in error_text(result)
+    _, result = await call_tool("audio_master", {"path": str(fx.sine_440), "overrides": {}})
+    assert "params" in error_text(result)
+
+
+# --- audio_repair: room-matched dereverb ----------------------------------------------------
+
+
+def reverberant_file(path: Path, sr: int = 48000) -> str:
+    rng = np.random.default_rng(3)
+    dry = np.zeros(sr * 6, dtype=np.float64)
+    for start in (0.2, 1.6, 3.0, 4.4):
+        first = int(start * sr)
+        dry[first : first + sr // 2] = rng.standard_normal(sr // 2) * 0.3
+    rir = np.asarray(libsonare.synthesize_rir(sample_rate=sr, absorption=0.05, seed=1).rir)
+    size = len(dry) + len(rir)
+    wet = np.fft.irfft(np.fft.rfft(dry, size) * np.fft.rfft(rir, size), size)[: len(dry)]
+    sf.write(path, (wet / np.max(np.abs(wet)) * 0.5).astype(np.float32), sr, subtype="FLOAT")
+    return str(path)
+
+
+async def test_repair_dereverb_from_room_uses_the_measured_reverberation(
+    call_tool, tmp_path
+) -> None:
+    path = reverberant_file(tmp_path / "wet.wav")
+    args = {"path": path, "stages": [{"stage": "dereverb"}], "detail": "full"}
+    plain, result = await call_tool("audio_repair", args)
+    ok(result)
+    assert "room" not in plain
+    data, result = await call_tool("audio_repair", {**args, "dereverb_from_room": True})
+    ok(result)
+    assert data["room"]["t60_sec"] > 0.8
+    params = {p["name"]: p["value"] for p in data["stages"][0]["params"]}
+    assert params["t60Sec"] == pytest.approx(data["room"]["t60_sec"], abs=1e-3)
+    assert params["lateDelayMs"] == pytest.approx(data["room"]["late_delay_ms"], abs=0.1)
+    assert Path(data["files"][0]["path"]).exists()
+
+
+async def test_repair_dereverb_from_room_validates_its_use(fx, call_tool) -> None:
+    _, result = await call_tool(
+        "audio_repair", {"path": str(fx.damaged), "preset": "vinyl", "dereverb_from_room": True}
+    )
+    assert "dereverb_from_room" in error_text(result)
+    _, result = await call_tool(
+        "audio_repair",
+        {
+            "path": str(fx.damaged),
+            "stages": [{"stage": "dereverb", "params": {"t60Sec": 0.6}}],
+            "dereverb_from_room": True,
+        },
+    )
+    assert "t60Sec" in error_text(result)
+    data, result = await call_tool(
+        "audio_repair",
+        {"path": str(fx.damaged), "stages": [{"stage": "declick"}], "dereverb_from_room": True},
+    )
+    ok(result)
+    assert any("no dereverb stage" in w for w in data["warnings"])
+
+
 # --- detail levels, ranges and tool set -----------------------------------------------------
 
 

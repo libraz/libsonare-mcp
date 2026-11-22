@@ -13,12 +13,20 @@ its true-peak limiter then removes loudness on peaky material.
 
 Processor and chain parameters keep the catalog's own names (``thresholdDb``); responses
 list them as ``{name, value}`` pairs so that no data name is a response key.
+
+A chain with ``automation`` runs block by block through the realtime engine's offline
+bounce (file in, file out; no engine outlives the call), because only that route can move
+a processor parameter over time. ``playback_render`` finishes with the playback renderer
+(speaker layouts or binaural headphones) over the processed audio.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import functools
+import itertools
+import json
+import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -28,12 +36,12 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import audio_io, catalog, jobs
+from ..core import audio_io, catalog, jobs, paths
 from ..core.audio_io import AudioBuffer, AudioWriteArgs
 from ..core.catalog import ChainEntry, ChainStep
 from ..core.errors import ToolError, unknown_name_message
 from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
-from ..core.timefmt import TimeRange
+from ..core.timefmt import TimeRange, TimeValue
 
 PROCESS = "audio_process"
 MASTER = "audio_master"
@@ -52,6 +60,17 @@ ASSISTANT_BASE_PRESET = "streaming"
 # Shortfall below the loudness target that triggers one re-targeted mastering pass.
 RETARGET_MIN_LU = 0.1
 MAX_CHAIN_STEPS = 64
+MAX_AUTOMATION_LANES = 64
+MAX_AUTOMATION_POINTS = 1024
+# The engine's tempo while automating: point times in seconds map to quarter notes at it.
+AUTOMATION_TEMPO_BPM = 120.0
+ENGINE_BLOCK = 512
+ENGINE_TRACK = 1
+# Third-octave centres from 20 Hz to 20 kHz, the frequencies of an EQ response report.
+EQ_REPORT_HZ = tuple(round(1000.0 * 2 ** (n / 3), 1) for n in range(-17, 14))
+EQ_PROCESSOR = "eq.parametric"
+# Band settings eq.parametric carries that a standalone equalizer band takes by the same name.
+EQ_BAND_KEY = re.compile(r"band(\d+)\.(\w+)")
 
 RepairStageName = Literal["declip", "declick", "decrackle", "dehum", "denoise", "dereverb"]
 REPAIR_STAGE_TYPES: dict[str, Any] = {
@@ -71,6 +90,8 @@ REPAIR_PROCESSORS: dict[str, str] = {
     "dereverb": "repair.dereverbClassical",
 }
 RepairPreset = Literal["vinyl", "tapeHiss", "fieldRecording", "voiceMemo", "shellac78"]
+AutomationCurve = Literal["linear", "exponential", "hold", "sCurve"]
+ProcessReport = Literal["eqResponse"]
 
 RANGE_FIELD = Field(
     default=None,
@@ -269,6 +290,57 @@ def _write(
 # --- audio_process --------------------------------------------------------------------------
 
 
+class AutomationPoint(StrictModel):
+    """One breakpoint of an automation lane."""
+
+    time_sec: TimeValue = Field(
+        description="Position in seconds from the start of the processed audio."
+    )
+    value: float = Field(description="Parameter value at that time, in the parameter's own unit.")
+    curve_to_next: AutomationCurve = Field(
+        default="linear",
+        description="Shape of the segment up to the next point: linear (default), "
+        "exponential, hold or sCurve.",
+    )
+
+
+class AutomationLane(StrictModel):
+    """A parameter of one chain step moved over time."""
+
+    processor_index: int = Field(
+        ge=0, description="Which chain step: its 0-based position in 'chain'."
+    )
+    param: str = Field(
+        description="Name of an automatable parameter of that processor (music_catalog kind "
+        "'processor' lists them; those with an automation id), e.g. 'thresholdDb'."
+    )
+    points: list[AutomationPoint] = Field(
+        min_length=1,
+        max_length=MAX_AUTOMATION_POINTS,
+        description="Breakpoints with strictly increasing time_sec; the value holds before "
+        "the first and after the last.",
+    )
+
+    @field_validator("points")
+    @classmethod
+    def _increasing(cls, value: list[AutomationPoint]) -> list[AutomationPoint]:
+        times = [point.time_sec for point in value]
+        if any(b <= a for a, b in itertools.pairwise(times)):
+            raise ValueError("points need strictly increasing time_sec")
+        return value
+
+
+class PlaybackRender(StrictModel):
+    """Render the processed audio for a playback target."""
+
+    config: dict[str, Any] = Field(
+        description="Playback renderer document, e.g. {'target': {'kind': 'headphones'}} for "
+        "binaural stereo or {'target': {'kind': 'speakers', 'layout': '5.1'}}; keys such as "
+        "'room', 'loudness', 'nightMode' and 'outputLimiter' refine it. An omitted key takes "
+        "the default."
+    )
+
+
 class ProcessArgs(AudioWriteArgs, DetailArgs):
     """Arguments of audio_process."""
 
@@ -282,7 +354,204 @@ class ProcessArgs(AudioWriteArgs, DetailArgs):
             "audio (useful with range to cut, or to re-encode)."
         ),
     )
+    automation: list[AutomationLane] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_AUTOMATION_LANES,
+        description=(
+            "Parameters of chain steps that move over time, e.g. a filter sweep or a fade of "
+            "an effect's amount: [{processor_index, param, points: [{time_sec, value}]}]. "
+            "Mono or stereo input only; processors without a realtime form cannot be automated."
+        ),
+    )
+    report: ProcessReport | None = Field(
+        default=None,
+        description=(
+            "With dry_run: instead of only planning, add the named measurement of the chain "
+            "to the answer. 'eqResponse': the combined magnitude curve, in dB at third-octave "
+            "frequencies, of the chain's eq.parametric steps."
+        ),
+    )
+    playback_render: PlaybackRender | None = Field(
+        default=None,
+        description=(
+            "After the chain, render for a playback target (binaural headphones, speaker "
+            "layouts) with the playback renderer; the output may have another channel count "
+            "than the input. Accepts 5.1 / 7.1 input only when the chain is empty."
+        ),
+    )
+    hrtf_path: str | None = Field(
+        default=None,
+        description=(
+            "A SHRF v1 HRTF set for a headphones playback_render. Default: the built-in set."
+        ),
+    )
     range: TimeRange | None = RANGE_FIELD
+
+    @model_validator(mode="after")
+    def _combinations(self) -> ProcessArgs:
+        if self.report is not None and not self.dry_run:
+            raise ValueError("'report' needs dry_run: true; it measures the chain without writing")
+        if self.hrtf_path is not None and self.playback_render is None:
+            raise ValueError("'hrtf_path' applies only with 'playback_render'")
+        if self.automation is not None:
+            keys = [(lane.processor_index, lane.param) for lane in self.automation]
+            if len(set(keys)) != len(keys):
+                raise ValueError("each processor_index and param pair may appear once")
+            if any(lane.processor_index >= len(self.chain) for lane in self.automation):
+                raise ValueError(
+                    f"automation processor_index must be below the chain length ({len(self.chain)})"
+                )
+        return self
+
+
+@functools.cache
+def _automatable(processor: str) -> dict[str, Any]:
+    """Catalog parameters of a processor that carry an automation id, by name."""
+    for entry in libsonare.capability_catalog().processors:
+        if entry.id == processor:
+            return {p.name: p for p in entry.params if p.id is not None}
+    return {}
+
+
+def _check_automation(lanes: Sequence[AutomationLane], entries: Sequence[ChainEntry]) -> None:
+    for lane in lanes:
+        processor = entries[lane.processor_index]["processor"]
+        params = _automatable(processor)
+        where = f"{PROCESS}: automation processor_index {lane.processor_index} ({processor})"
+        info = params.get(lane.param)
+        if info is None:
+            have = ", ".join(sorted(params)[:12]) or "none"
+            raise ToolError(
+                f"{where} has no automatable parameter '{lane.param}'. Automatable: {have}."
+            )
+        for point in lane.points:
+            low = -math.inf if info.min is None else info.min
+            high = math.inf if info.max is None else info.max
+            if not low <= point.value <= high:
+                raise ToolError(
+                    f"{where} {lane.param} value {point.value:g} is outside {low:g}..{high:g}. "
+                    "Use a value inside the range."
+                )
+
+
+def _apply_automated(
+    entries: Sequence[ChainEntry],
+    data: np.ndarray,
+    sample_rate: int,
+    lanes: Sequence[AutomationLane],
+) -> tuple[np.ndarray, list[dict[str, Any]]]:
+    """Render the chain as strip inserts of one track with lanes, through the engine's bounce."""
+    frames, count = int(data.shape[1]), int(data.shape[0])
+    inserts = [
+        {"slot": "pre", "processor": e["processor"], "params": dict(e["params"])} for e in entries
+    ]
+    with libsonare.RealtimeEngine(
+        sample_rate=sample_rate, max_block_size=ENGINE_BLOCK, max_channels=2
+    ) as engine:
+        engine.set_tempo(AUTOMATION_TEMPO_BPM)
+        engine.set_clips(
+            [
+                libsonare.EngineClip(
+                    id=1,
+                    track_id=ENGINE_TRACK,
+                    channels=_planes(data),
+                    start_ppq=0.0,
+                    length_samples=frames,
+                )
+            ]
+        )
+        engine.set_track_lanes([{"track_id": ENGINE_TRACK}])
+        engine.set_strip(ENGINE_TRACK, {"id": f"track-{ENGINE_TRACK}", "inserts": inserts})
+        for lane in lanes:
+            param_id = engine.resolve_strip_insert_automation_id(
+                ENGINE_TRACK, lane.processor_index, lane.param
+            )
+            engine.set_automation_lane(
+                param_id,
+                [
+                    libsonare.AutomationPoint(
+                        ppq=point.time_sec * AUTOMATION_TEMPO_BPM / 60.0,
+                        value=point.value,
+                        curve_to_next=point.curve_to_next,
+                    )
+                    for point in lane.points
+                ],
+            )
+        engine.seek_sample(0)
+        bounced = engine.bounce_offline(
+            libsonare.EngineBounceOptions(total_frames=frames, num_channels=count)
+        )
+    out = np.asarray(bounced.interleaved, dtype=np.float32).reshape(-1, count).T
+    steps = [
+        {"processor": e["processor"], "params": dict(e["params"]), "applied_gain_db": None}
+        for e in entries
+    ]
+    return np.ascontiguousarray(out), steps
+
+
+def _eq_bands(params: Mapping[str, Any]) -> dict[int, dict[str, Any]]:
+    """eq.parametric parameters regrouped as standalone equalizer bands by index."""
+    names = _enum_names(EQ_PROCESSOR)
+    bands: dict[int, dict[str, Any]] = {}
+    for key, value in params.items():
+        match = EQ_BAND_KEY.fullmatch(key)
+        if match is None:
+            continue
+        label = names.get(key, {}).get(value, value) if isinstance(value, int) else value
+        bands.setdefault(int(match.group(1)), {})[match.group(2)] = label
+    return {
+        index: {"type": "peak", "enabled": True, **band} for index, band in sorted(bands.items())
+    }
+
+
+def _eq_response(entries: Sequence[ChainEntry], sample_rate: int) -> dict[str, Any]:
+    """Combined magnitude of the chain's eq.parametric steps, in dB at third-octave centres."""
+    frequencies = [hz for hz in EQ_REPORT_HZ if hz < sample_rate / 2]
+    total = np.zeros(len(frequencies), dtype=np.float64)
+    steps = []
+    for index, entry in enumerate(entries):
+        if entry["processor"] != EQ_PROCESSOR:
+            continue
+        bands = _eq_bands(entry["params"])
+        equalizer = libsonare.StreamingEqualizer(sample_rate=sample_rate)
+        for band_index, band in bands.items():
+            equalizer.set_band(band_index, band)
+        total += np.asarray(equalizer.magnitude_response(frequencies), dtype=np.float64)
+        steps.append({"chain_index": index, "band_count": len(bands)})
+    if not steps:
+        raise ToolError(
+            f"{PROCESS}: report 'eqResponse' needs an {EQ_PROCESSOR} step in the chain, and "
+            "the chain has none. Add one, e.g. "
+            '{"processor": "eq.parametric", "params": {"band0.gainDb": 6}}.'
+        )
+    return {
+        "steps": steps,
+        "points": [
+            {"frequency_hz": hz, "gain_db": _r(float(db))}
+            for hz, db in zip(frequencies, total, strict=True)
+        ],
+    }
+
+
+def _render_playback(
+    data: np.ndarray, sample_rate: int, request: PlaybackRender, hrtf_bytes: bytes | None
+) -> np.ndarray:
+    interleaved = np.ascontiguousarray(data.T, dtype=np.float32).reshape(-1)
+    if hrtf_bytes is None:
+        rendered = libsonare.render_playback(
+            interleaved, num_channels=data.shape[0], sample_rate=sample_rate, config=request.config
+        )
+    else:
+        with libsonare.HrtfSet.from_bytes(hrtf_bytes) as hrtf:
+            rendered = libsonare.render_playback(
+                interleaved,
+                num_channels=data.shape[0],
+                sample_rate=sample_rate,
+                config=request.config,
+                hrtf=hrtf,
+            )
+    return np.ascontiguousarray(np.asarray(rendered, dtype=np.float32).T)
 
 
 def _step_json(step: Mapping[str, Any], detail: str) -> dict[str, Any]:
@@ -295,11 +564,27 @@ def _step_json(step: Mapping[str, Any], detail: str) -> dict[str, Any]:
 
 async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
     warnings: list[str] = []
-    buffer = await jobs.run_blocking(_load, PROCESS, args.path, args.range, warnings, ctx=ctx)
+    render = args.playback_render is not None
+    buffer = await jobs.run_blocking(
+        _load, PROCESS, args.path, args.range, warnings, multichannel=render, ctx=ctx
+    )
     stem = _stem(buffer, args.path)
     ctx.stem = stem
     entries = catalog.validate_chain(PROCESS, args.chain, sample_rate=buffer.sample_rate)
     _check_mono_chain(PROCESS, entries, buffer.n_channels, "")
+    if entries and buffer.n_channels > 2:
+        raise ToolError(
+            f"{PROCESS}: the file has {buffer.n_channels} channels; a chain handles mono or "
+            "stereo. Use an empty chain with playback_render, or fold it to stereo first with "
+            'audio_edit ops [{"op": "channels", "to": "stereo"}].'
+        )
+    if args.automation is not None:
+        _check_automation(args.automation, entries)
+    hrtf_bytes = (
+        paths.resolve_input(PROCESS, args.hrtf_path).read_bytes()
+        if args.hrtf_path is not None
+        else None
+    )
     tag = audio_io.output_tag(PROCESS, *[e["processor"].split(".")[-1] for e in entries[:3]])
     resolved = [
         _step_json({"processor": e["processor"], "params": e["params"]}, args.detail)
@@ -316,11 +601,17 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
             tag=tag,
             warnings=warnings,
         )
+        measured = (
+            {"eq_response": _eq_response(entries, buffer.sample_rate)}
+            if args.report == "eqResponse"
+            else {}
+        )
         return ToolResult(
             {
                 "summary": f"Would apply {len(entries)} processor(s) and write {plan['path']}.",
                 "chain": resolved,
                 "window": _window_json(buffer),
+                **measured,
                 "output": plan,
                 "warnings": warnings,
             }
@@ -329,9 +620,15 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
     def work() -> dict[str, Any]:
         progress = jobs.thread_progress(ctx, 0.0, 0.8)
         before = _measure(buffer.channels, buffer.sample_rate)
-        data, steps = _apply_chain(
-            entries, buffer.channels, buffer.sample_rate, ctx, warnings, progress
-        )
+        data, steps = buffer.channels, []
+        if entries and args.automation is not None:
+            progress(0.1, "engine")
+            data, steps = _apply_automated(entries, data, buffer.sample_rate, args.automation)
+        elif entries:
+            data, steps = _apply_chain(entries, data, buffer.sample_rate, ctx, warnings, progress)
+        if args.playback_render is not None:
+            progress(0.85, "playback render")
+            data = _render_playback(data, buffer.sample_rate, args.playback_render, hrtf_bytes)
         report = _report(before, _measure(data, buffer.sample_rate))
         progress(1.0, "encode")
         entry = _write(PROCESS, args, data, buffer.sample_rate, buffer, stem, tag, warnings)
@@ -339,10 +636,23 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
 
     out = await jobs.run_blocking(work, ctx=ctx)
     names = ", ".join(s["processor"] for s in out["steps"]) or "no processors (copy)"
+    extra = {}
+    if args.automation is not None:
+        extra["automation"] = [
+            {
+                "processor_index": lane.processor_index,
+                "param": lane.param,
+                "point_count": len(lane.points),
+            }
+            for lane in args.automation
+        ]
+    if args.playback_render is not None:
+        names += "; rendered for playback"
     return ToolResult(
         {
             "summary": f"Applied {names}. {_loudness_sentence(out['report'])}",
             "chain": [_step_json(step, args.detail) for step in out["steps"]],
+            **extra,
             "window": _window_json(buffer),
             **out["report"],
             "files": [out["file"]],
@@ -435,6 +745,16 @@ class MasterArgs(AudioWriteArgs, DetailArgs):
             "A reference track to match: its tonal balance is matched with an EQ curve "
             "before mastering and its integrated loudness becomes the target (unless "
             "target_lufs is given)."
+        ),
+    )
+    overrides: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Chain settings to apply on top of the preset or the assistant's chain, as a "
+            "chain document: {version?: 2, params: {'<stage>.<param>': value}}, e.g. "
+            "{params: {'loudness.targetLufs': -12, 'maximizer.truePeakLimiter.enabled': true}}. "
+            "Only the keys listed are changed; the document is validated as a whole. "
+            "target_lufs and ceiling_dbtp still win."
         ),
     )
     range: TimeRange | None = RANGE_FIELD
@@ -547,11 +867,18 @@ def _preview(planes: list[np.ndarray], sr: int) -> list[dict[str, Any]]:
     ]
 
 
+def _document_overrides(document: Mapping[str, Any]) -> dict[str, Any]:
+    """The settings a chain document names, validated and normalized by the library."""
+    full = libsonare.mastering_chain_config_from_json(json.dumps(dict(document)))
+    return {key: full[key] for key in document.get("params", {})}
+
+
 def _resolve_master(
     args: MasterArgs, planes: list[np.ndarray], sr: int, warnings: list[str]
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
     """Base preset, overrides and the effective chain config of one mastering run."""
     target, ceiling = args.target_lufs, args.ceiling_dbtp
+    named = _document_overrides(args.overrides) if args.overrides is not None else {}
     if args.preset is None:
         params: dict[str, Any] = {}
         if args.platform is not None:
@@ -569,8 +896,12 @@ def _resolve_master(
         effective = dict(libsonare.mastering_preset_params(base))
         if args.platform is not None and (target is None or ceiling is None):
             suggested = _assistant(planes, sr, {"targetPlatform": args.platform}).chain_config
-            target = suggested.get("loudness.targetLufs") if target is None else target
-            ceiling = suggested.get("loudness.ceilingDbtp") if ceiling is None else ceiling
+            if target is None and "loudness.targetLufs" not in named:
+                target = suggested.get("loudness.targetLufs")
+            if ceiling is None and "loudness.ceilingDbtp" not in named:
+                ceiling = suggested.get("loudness.ceilingDbtp")
+    overrides.update(named)
+    effective.update(named)
     if target is not None:
         overrides["loudness.targetLufs"] = float(target)
         if not effective.get("loudness.enabled", False):
@@ -710,6 +1041,7 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
         reference = {k: v for k, v in out["reference"].items() if full or k != "match_eq_curve"}
     common = {
         "base_preset": out["base_preset"],
+        **({"overridden": sorted(args.overrides.get("params", {}))} if args.overrides else {}),
         "target_lufs": out["target_lufs"],
         "ceiling_dbtp": out["ceiling_dbtp"],
         "window": _window_json(buffer),
@@ -801,6 +1133,14 @@ class RepairArgs(AudioWriteArgs, DetailArgs):
         default=False,
         description="Measure the defects and apply the stages the analysis recommends.",
     )
+    dereverb_from_room: bool = Field(
+        default=False,
+        description=(
+            "Measure the room of the recording and set the dereverb stage's reverberation "
+            "time and late delay from it instead of the defaults; the stage's other settings "
+            "are kept. Needs a dereverb stage in 'stages' or an 'auto' run that recommends one."
+        ),
+    )
     range: TimeRange | None = RANGE_FIELD
 
     @field_validator("stages")
@@ -821,6 +1161,16 @@ class RepairArgs(AudioWriteArgs, DetailArgs):
         if len(chosen) != 1:
             got = ", ".join(chosen) or "none"
             raise ValueError(f"pass exactly one of stages, preset or auto: true (received {got})")
+        if self.dereverb_from_room:
+            if self.preset is not None:
+                raise ValueError("'dereverb_from_room' applies to 'stages' or 'auto', not 'preset'")
+            for stage in self.stages or []:
+                clash = sorted({"t60Sec", "lateDelayMs"} & set(stage.params))
+                if stage.stage == "dereverb" and clash:
+                    raise ValueError(
+                        f"'dereverb_from_room' sets {', '.join(clash)} from the room; drop "
+                        "them from the dereverb stage"
+                    )
         return self
 
 
@@ -865,6 +1215,36 @@ def _validate_stages(stages: Sequence[RepairStage], sample_rate: int) -> list[An
     return out
 
 
+def _room_dereverb(
+    stages: Sequence[Any], buffer: AudioBuffer, warnings: list[str]
+) -> tuple[list[Any], dict[str, Any] | None]:
+    """The stages with each dereverb stage pointed at the measured room."""
+    if not any(stage.stage == "dereverb" for stage in stages):
+        warnings.append("dereverb_from_room had no effect: the run has no dereverb stage")
+        return list(stages), None
+    estimate = libsonare.estimate_room(cast(Any, buffer.mono()), buffer.sample_rate)
+    out: list[Any] = []
+    room: dict[str, Any] | None = None
+    for stage in stages:
+        if stage.stage == "dereverb":
+            kept = {
+                item.name: getattr(stage, item.name)
+                for item in dataclasses.fields(stage)
+                if item.name != "stage" and getattr(stage, item.name) is not None
+            }
+            config = libsonare.mastering_repair_dereverb_config_for_room(
+                estimate, **cast(Any, kept)
+            )
+            stage = libsonare.DereverbStage(**config)
+            room = {
+                "t60_sec": _r(config["t60_sec"], 3),
+                "late_delay_ms": _r(config["late_delay_ms"], 1),
+                "confidence": _r(estimate.confidence),
+            }
+        out.append(stage)
+    return out, room
+
+
 def _stage_json(stage: Any, detail: str) -> dict[str, Any]:
     """A stage record for a response: its settings only at detail 'full'."""
     out: dict[str, Any] = {"stage": stage.stage}
@@ -900,6 +1280,10 @@ async def _repair(args: RepairArgs, ctx: ToolContext) -> ToolResult:
                 "reasons": list(analysis.explanation),
                 "integrated_lufs": _r(analysis.integrated_lufs),
             }
+        if stages is not None and args.dereverb_from_room:
+            stages, room = _room_dereverb(stages, buffer, warnings)
+            if room is not None:
+                out["room"] = room
         if stages is not None:
             out["stages"] = [_stage_json(stage, args.detail) for stage in stages]
         if args.dry_run:
@@ -955,7 +1339,9 @@ async def _repair(args: RepairArgs, ctx: ToolContext) -> ToolResult:
     else:
         names = [s["stage"] for s in out.get("stages", [])]
         how = "stages " + ", ".join(names) if names else "no stages"
-    extra = {k: out[k] for k in ("analysis", "stages", "stages_run", "stage_reports") if k in out}
+    extra = {
+        k: out[k] for k in ("analysis", "room", "stages", "stages_run", "stage_reports") if k in out
+    }
     if args.dry_run:
         return ToolResult(
             {
@@ -995,7 +1381,10 @@ def tools() -> list[ToolDef]:
                 "Applies a chain of audio processors in order: EQ, compressor, limiter, "
                 "gate, de-esser, reverb, delay, chorus, flanger, saturation, stereo width, "
                 "room morph and the rest of the 95 catalog processors, and reports loudness "
-                "(LUFS), true peak and low/mid/high band balance before and after. Use it for "
+                "(LUFS), true peak and low/mid/high band balance before and after. Parameters "
+                "can move over time with 'automation', the audio can be rendered for "
+                "headphones or speakers with 'playback_render', and dry_run with report "
+                "'eqResponse' returns the EQ curve of the chain. Use it for "
                 "a specific effect or a hand-built chain; look up processor ids and "
                 "parameters with music_catalog first. Do not use it to master to a loudness "
                 "target (use audio_master), to remove noise, clicks or hum (use audio_repair), "
@@ -1019,7 +1408,8 @@ def tools() -> list[ToolDef]:
                 "limiting and loudness normalization to a LUFS target and dBTP ceiling, with "
                 "a preset (pop, edm, podcast, classical, ...), a delivery platform "
                 "(streaming, youtube, broadcast, club, cd), a reference track to match, or "
-                "the chain the mastering assistant suggests for the audio. Use it for 'make "
+                "the chain the mastering assistant suggests for the audio, with optional chain "
+                "settings ('overrides') on top. Use it for 'make "
                 "it -14 LUFS', 'master this for Spotify' or 'make it sound like this "
                 "reference'; dry_run: true returns the suggested chain, the reasons and a "
                 "streaming-platform normalization preview without writing. Do not use it to "
@@ -1040,7 +1430,8 @@ def tools() -> list[ToolDef]:
                 "Repairs recordings: declip, declick, decrackle, dehum (50/60 Hz mains hum), "
                 "denoise (hiss, background noise) and dereverb, as explicit stages, as a "
                 "restoration preset (vinyl, tapeHiss, fieldRecording, voiceMemo, shellac78), "
-                "or automatically from a defect analysis (auto: true). Use it after "
+                "or automatically from a defect analysis (auto: true); dereverb can be tuned to "
+                "the measured room (dereverb_from_room). Use it after "
                 "audio_diagnose, whose suggested_stages it takes unchanged; it is the one "
                 "tool that accepts any channel count. Do not use it for creative effects "
                 "(use audio_process), loudness mastering (use audio_master) or to only detect "
