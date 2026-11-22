@@ -299,8 +299,8 @@ async def _separate(args: SeparateArgs, ctx: ToolContext) -> ToolResult:
     )
     if args.method == "nnFilter":
         warnings.append(
-            "the nnFilter parts have their phase rebuilt by Griffin-Lim, so they sound smeared "
-            "and do not add back up to the input"
+            "the nnFilter parts carry an estimated phase (Griffin-Lim, not the input's), so they "
+            "sound smeared and do not add back up to the input"
         )
     return ToolResult(
         {
