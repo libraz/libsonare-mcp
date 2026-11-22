@@ -462,7 +462,8 @@ async def test_acoustics_estimate_of_silence_says_so(tmp_path, call_tool) -> Non
     data, result = await call_tool("audio_acoustics", {"path": str(path), "mode": "estimate"})
     assert not result.is_error, data
     assert data["volume_m3"] is None
-    assert any("No measurable decay" in w for w in data["warnings"])
+    assert data["dimensions"] == {"length_m": None, "width_m": None, "height_m": None}
+    assert any("no measured volume, length_m, width_m, height_m" in w for w in data["warnings"])
 
 
 async def test_acoustics_estimate_refuses_audio_over_the_heavy_limit(

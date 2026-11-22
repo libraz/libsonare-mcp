@@ -36,7 +36,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import audio_io, catalog, jobs, paths
+from ..core import acoustics, audio_io, catalog, jobs, paths
 from ..core.audio_io import AudioBuffer, AudioWriteArgs
 from ..core.catalog import ChainEntry, ChainStep
 from ..core.errors import ToolError, unknown_name_message
@@ -1223,6 +1223,9 @@ def _room_dereverb(
         warnings.append("dereverb_from_room had no effect: the run has no dereverb stage")
         return list(stages), None
     estimate = libsonare.estimate_room(cast(Any, buffer.mono()), buffer.sample_rate)
+    unmeasured = acoustics.room_warning(estimate)
+    if unmeasured is not None:
+        warnings.append(unmeasured)
     out: list[Any] = []
     room: dict[str, Any] | None = None
     for stage in stages:

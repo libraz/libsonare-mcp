@@ -17,7 +17,6 @@ interval (key) or the tempo ratio (BPM).
 
 from __future__ import annotations
 
-import dataclasses
 import itertools
 import math
 import re
@@ -902,19 +901,24 @@ def _edit_hits(state: _Edit, op: EditHitsOp) -> None:
     sr = state.sample_rate
     mono = np.ascontiguousarray(audio_io.mono(state.channels), dtype=np.float32)
     events = libsonare.extract_percussive_events(mono, sr)
+    rendered: list[libsonare.PercussiveEvent | libsonare.PercussiveEventInput] = [*events]
     for item in op.hits:
         if item.hit > len(events):
             raise ToolError(
                 f"{EDIT}: editHits hit {item.hit} does not exist; {len(events)} percussive "
                 f"hits were detected at that point. Use hit 1..{max(1, len(events))}."
             )
-        events[item.hit - 1] = dataclasses.replace(
-            events[item.hit - 1],
-            edit=libsonare.PercussiveEventEdit(
+        hit = events[item.hit - 1]
+        rendered[item.hit - 1] = libsonare.PercussiveEventInput(
+            onset_sample=hit.onset_sample,
+            offset_sample=hit.offset_sample,
+            edit=libsonare.PercussiveEventEditInput(
                 time_offset_sec=item.time_offset_sec, gain_db=item.gain_db, muted=item.muted
             ),
         )
-    _per_channel(state, lambda row: libsonare.render_percussive_events(cast(Any, row), sr, events))
+    _per_channel(
+        state, lambda row: libsonare.render_percussive_events(cast(Any, row), sr, rendered)
+    )
     state.warn_phase("editHits")
     state.record(
         "editHits",
@@ -1819,7 +1823,13 @@ def _room_ir(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, Any]]
             for name, given in (("source", args.source), ("listener", args.listener))
             if given is not None
         }
-        geometry = libsonare.room_geometry_from_estimate(estimate, **cast(Any, placement))
+        try:
+            geometry = libsonare.room_geometry_from_estimate(estimate, **cast(Any, placement))
+        except libsonare.SonareError as exc:
+            raise ToolError(
+                f"{GENERATE}: like file {take.info.path}: {exc}. Pass a recording with an "
+                "audible reverb tail, or give length_m, width_m and height_m instead of 'like'."
+            ) from exc
         result = libsonare.synthesize_rir(**cast(Any, geometry), sample_rate=rate, seed=seed)
         detail: dict[str, Any] = {
             "like": str(take.info.path),

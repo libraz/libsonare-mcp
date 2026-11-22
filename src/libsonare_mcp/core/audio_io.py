@@ -187,6 +187,11 @@ def mono(channels: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(data.mean(axis=0, dtype=np.float64).astype(np.float32))
 
 
+def sample_span_sec(record: Any, sample_rate: int) -> tuple[float, float]:
+    """A note or event record's ``[onset_sample, offset_sample)`` bounds in seconds."""
+    return record.onset_sample / sample_rate, record.offset_sample / sample_rate
+
+
 def to_sonare(buffer: AudioBuffer) -> libsonare.Audio:
     """A libsonare ``Audio`` of the mono downmix at the buffer's own sample rate."""
     return libsonare.Audio.from_buffer(cast(Any, buffer.mono()), buffer.sample_rate)

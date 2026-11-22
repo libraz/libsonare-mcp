@@ -752,12 +752,6 @@ def _bad_index(edits: Sequence[NoteEdit], n_notes: int) -> None:
         )
 
 
-def _sample(position: int | None) -> int:
-    # PolyphonicAnalysis is built with the sample rate, so its notes carry sample positions.
-    assert position is not None
-    return position
-
-
 def _edit_polyphonic_notes(
     data: np.ndarray, sr: int, opts: EditNotesOptions, offset_sec: float, render: bool
 ) -> tuple[np.ndarray | None, dict[str, Any]]:
@@ -772,16 +766,18 @@ def _edit_polyphonic_notes(
     with libsonare.PolyphonicAnalysis(np.ascontiguousarray(data, dtype=np.float32), sr) as analysis:
         notes = analysis.notes()
         centers = [69.0 + n.median_cents / 100.0 for n in notes]
-        rows = [
-            {
-                "note_index": index,
-                "start_sec": _r(offset_sec + _sample(note.onset_sample) / sr, 3),
-                "end_sec": _r(offset_sec + _sample(note.offset_sample) / sr, 3),
-                "pitch": _r(center),
-                "name": _note_name(round(center)),
-            }
-            for index, (note, center) in enumerate(zip(notes, centers, strict=True))
-        ]
+        rows = []
+        for index, (note, center) in enumerate(zip(notes, centers, strict=True)):
+            start, end = audio_io.sample_span_sec(note, sr)
+            rows.append(
+                {
+                    "note_index": index,
+                    "start_sec": _r(offset_sec + start, 3),
+                    "end_sec": _r(offset_sec + end, 3),
+                    "pitch": _r(center),
+                    "name": _note_name(round(center)),
+                }
+            )
         facts: dict[str, Any] = {"notes": rows}
         _bad_index(opts.edits, len(notes))
         facts["n_edited"] = len(opts.edits)
@@ -793,7 +789,7 @@ def _edit_polyphonic_notes(
             )
             analysis.set_note_edit(
                 edit.note_index,
-                libsonare.NoteEdit(
+                libsonare.NoteEditInput(
                     pitch_semitones=target + (edit.transpose_semitones or 0.0),
                     gain_db=edit.gain_db or 0.0,
                     muted=bool(edit.muted),

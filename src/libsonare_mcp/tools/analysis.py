@@ -1311,8 +1311,7 @@ def _extract_notes(buffer: audio_io.AudioBuffer, track: _Track) -> list[dict[str
     for n in raw:
         if not n.median_hz or n.median_hz <= 0:
             continue
-        start = n.onset_sec if n.onset_sec is not None else n.frame_start * track.hop / sr
-        end = n.offset_sec if n.offset_sec is not None else n.frame_end * track.hop / sr
+        start, end = audio_io.sample_span_sec(n, sr)
         notes.append(
             {
                 "start_sec": start,

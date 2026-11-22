@@ -21,7 +21,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator
 
-from ..core import audio_io, cache, jobs, leadsheet
+from ..core import acoustics, audio_io, cache, jobs, leadsheet
 from ..core.errors import ToolError
 from ..core.schema import (
     DetailArgs,
@@ -1312,11 +1312,9 @@ def _estimate_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]
     rows = _band_rows(result.rt60_bands, None, None, None)
     for row, absorption in zip(rows, result.band_absorption, strict=False):
         row["absorption_ratio"] = _num(absorption)
-    if not math.isfinite(result.volume):
-        warnings.append(
-            "No measurable decay was found (silence, or a recording without a fittable "
-            "reverb tail); the room could not be estimated."
-        )
+    unmeasured = acoustics.room_warning(result)
+    if unmeasured is not None:
+        warnings.append(unmeasured)
     return {
         "volume_m3": _num(result.volume, 1),
         "dimensions": {

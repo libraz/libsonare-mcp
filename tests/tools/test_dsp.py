@@ -467,6 +467,15 @@ async def test_repair_dereverb_from_room_uses_the_measured_reverberation(
     assert Path(data["files"][0]["path"]).exists()
 
 
+async def test_repair_dereverb_from_an_unmeasured_room_warns(call_tool, tmp_path) -> None:
+    path = tmp_path / "silence.wav"
+    sf.write(path, np.zeros(48000, np.float32), 48000)
+    args = {"path": str(path), "stages": [{"stage": "dereverb"}], "dereverb_from_room": True}
+    data, result = await call_tool("audio_repair", args)
+    ok(result)
+    assert any("no measured volume" in w for w in data["warnings"])
+
+
 async def test_repair_dereverb_from_room_validates_its_use(fx, call_tool) -> None:
     _, result = await call_tool(
         "audio_repair", {"path": str(fx.damaged), "preset": "vinyl", "dereverb_from_room": True}

@@ -545,6 +545,42 @@ async def test_edit_hits_mutes_levels_and_moves_individual_hits(tmp_path, call_t
     assert "5 percussive hits" in error_text(result)
 
 
+@pytest.mark.parametrize(
+    ("returned_edit", "input_edit"),
+    [
+        ({}, {}),
+        ({"time_offset_samples": 4800, "gain_db": -6.0}, {"time_offset_sec": 0.1, "gain_db": -6.0}),
+    ],
+    ids=["identity", "moved_and_quieter"],
+)
+def test_a_hit_renders_the_same_from_its_bounds_and_edit(
+    tmp_path, returned_edit: dict[str, Any], input_edit: dict[str, Any]
+) -> None:
+    """editHits rebuilds a detected hit from its bounds and edit; the other fields do not matter."""
+    sr = 48000
+    audio = read(hit_track(tmp_path / "hits.wav"))[0][0]
+    events = libsonare.extract_percussive_events(audio, sr)
+    hit = events[1]
+    returned: list[libsonare.PercussiveEvent] = [*events]
+    returned[1] = libsonare.PercussiveEvent(
+        hit.onset_sample,
+        hit.offset_sample,
+        hit.strength,
+        hit.peak_amplitude,
+        hit.percussive_ratio,
+        libsonare.PercussiveEventEdit(**returned_edit),
+    )
+    rebuilt: list[libsonare.PercussiveEvent | libsonare.PercussiveEventInput] = [*events]
+    rebuilt[1] = libsonare.PercussiveEventInput(
+        onset_sample=hit.onset_sample,
+        offset_sample=hit.offset_sample,
+        edit=libsonare.PercussiveEventEditInput(**input_edit),
+    )
+    a = np.asarray(libsonare.render_percussive_events(audio, sr, returned))
+    b = np.asarray(libsonare.render_percussive_events(audio, sr, rebuilt))
+    assert np.max(np.abs(a - b)) <= 1e-6
+
+
 async def test_spectral_edit_changes_only_the_rectangle(tmp_path, call_tool) -> None:
     sr = 48000
     t = np.arange(2 * sr) / sr
@@ -988,6 +1024,14 @@ async def test_generate_room_like_a_recording_takes_the_measured_room(tmp_path, 
     assert data["signal"]["room_m"] != [7.0, 5.0, 3.0] and ir.shape[1] > 1000
     _, result = await call_tool("audio_generate", {"kind": "roomIr", "like": source, "length_m": 5})
     assert "length_m" in error_text(result)
+
+
+async def test_generate_room_ir_like_a_silent_take_is_refused(tmp_path, call_tool) -> None:
+    source = write_wav(tmp_path / "silence.wav", np.zeros((1, 48000)))
+    _, result = await call_tool("audio_generate", {"kind": "roomIr", "like": source})
+    assert result.is_error
+    text = error_text(result)
+    assert "like file" in text and "no measurable dimensions" in text
 
 
 @pytest.mark.parametrize("feature", ["stft", "mel", "mfcc", "cqt", "vqt"])

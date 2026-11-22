@@ -1276,14 +1276,23 @@
  "NoteEdit": {
   "alias_of": "PolyphonicAnalysis.set_note_edit"
  },
+ "NoteEditInput": {
+  "alias_of": "PolyphonicAnalysis.set_note_edit"
+ },
  "NoteObject": {
   "alias_of": "extract_notes"
+ },
+ "NoteObjectInput": {
+  "alias_of": "render_notes"
  },
  "NotePairValidation": {
   "alias_of": "assign_note_targets"
  },
  "NoteSegment": {
   "alias_of": "note_segments"
+ },
+ "NoteSetEntry": {
+  "alias_of": "split_note"
  },
  "NoteTarget": {
   "alias_of": "note_targets_from_smf"
@@ -1330,6 +1339,12 @@
  },
  "PercussiveEventEdit": {
   "alias_of": "PercussiveEvent"
+ },
+ "PercussiveEventEditInput": {
+  "alias_of": "PercussiveEventInput"
+ },
+ "PercussiveEventInput": {
+  "alias_of": "render_percussive_events"
  },
  "PhaseScopeReport": {
   "alias_of": "metering_phase_scope"
