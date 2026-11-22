@@ -35,9 +35,9 @@ DEFAULT_HEIGHT = 480
 MIN_WIDTH = 240
 MIN_HEIGHT = 160
 
-# (pitch, start, duration, velocity 0-127, track_index), start/duration in beats.
+# (pitch, start, length, velocity 0-127, track_index), start/length in quarter notes (PPQ).
 Note = tuple[float, float, float, float, int]
-# (symbol, start, end) in beats.
+# (symbol, start, end) in quarter notes (PPQ).
 Chord = tuple[str, float, float]
 
 _CTRL = np.array(
@@ -494,12 +494,12 @@ def heatmap(
     _frame(cv, r)
     meta = {
         "x_range": [_fl(x0), _fl(x1)],
-        "y_axis": {"kind": y_axis.kind, "lo": _fl(y_axis.lo), "hi": _fl(y_axis.hi)},
+        "y_axis": {"kind": y_axis.kind, "range": [_fl(y_axis.lo), _fl(y_axis.hi)]},
         "value_range": [_fl(vmin), _fl(vmax)],
         "value_label": value_label,
         "matrix_shape": list(m.shape),
         "plot_px": [r.w, r.h],
-        "seconds_per_pixel": _fl((x1 - x0) / r.w),
+        "pixel_width_sec": _fl((x1 - x0) / r.w),
     }
     return _finish(cv, meta, clamped)
 
@@ -593,10 +593,10 @@ def waveform(
         "x_range": [_fl(t0), _fl(t1)],
         "amplitude_range": [_fl(-amp), _fl(amp)],
         "peak": _fl(peak),
-        "channels": nch,
-        "samples": n,
+        "n_channels": nch,
+        "n_samples": n,
         "plot_px": [r.w, r.h],
-        "seconds_per_pixel": _fl((t1 - t0) / r.w),
+        "pixel_width_sec": _fl((t1 - t0) / r.w),
     }
     return _finish(cv, meta, clamped)
 
@@ -706,12 +706,12 @@ def curves(
         "y_range": [_fl(lo), _fl(hi)],
         "y_scale": y_scale,
         "series": list(data),
-        "points": int(tt.size),
+        "n_points": int(tt.size),
         "plot_px": [r.w, r.h],
-        "seconds_per_pixel": _fl((x1 - x0) / r.w),
+        "pixel_width_sec": _fl((x1 - x0) / r.w),
     }
     if markers is not None:
-        meta["markers_drawn"] = drawn
+        meta["n_markers_drawn"] = drawn
     return _finish(cv, meta, clamped)
 
 
@@ -719,18 +719,18 @@ def piano_roll(
     notes: Sequence[Note],
     *,
     title: str,
-    beat_range: tuple[float, float] | None = None,
+    range_ppq: tuple[float, float] | None = None,
     chords: Sequence[Chord] | None = None,
     bar_lines: Sequence[float] | None = None,
     first_bar: int = 1,
-    track_names: Sequence[str] | None = None,
+    track_names: Mapping[int, str] | None = None,
     width: int = DEFAULT_WIDTH,
     height: int = DEFAULT_HEIGHT,
 ) -> tuple[bytes, dict[str, Any]]:
-    """Draw notes as rectangles (pitch up, beats right), shaded by velocity per track.
+    """Draw notes as rectangles (pitch up, quarter notes right), shaded by velocity per track.
 
-    ``bar_lines`` are the beat positions of bar starts (labelled from ``first_bar``);
-    without them the axis is labelled in beats. ``chords`` fill a strip above the plot.
+    ``bar_lines`` are the PPQ positions of bar starts (labelled from ``first_bar``);
+    without them the axis is labelled in quarter notes. ``chords`` fill a strip above the plot.
     Tracks beyond the 8 palette colours wrap around.
     """
     w, h, clamped = _size(width, height)
@@ -738,14 +738,14 @@ def piano_roll(
         raise ToolError("there are no notes to draw. Pass a source or range that contains notes")
     b0, b1 = (
         (min(n[1] for n in notes), max(n[1] + n[2] for n in notes))
-        if beat_range is None
-        else (float(beat_range[0]), float(beat_range[1]))
+        if range_ppq is None
+        else (float(range_ppq[0]), float(range_ppq[1]))
     )
     if not b1 > b0:
-        raise ToolError(f"beat range ({b0}, {b1}) is empty. Pass start < end")
+        raise ToolError(f"PPQ range ({b0}, {b1}) is empty. Pass start < end")
     vis = [n for n in notes if n[1] < b1 and n[1] + n[2] > b0]
     if not vis:
-        raise ToolError(f"no notes fall in beats {b0:g}-{b1:g}. Pass a range that contains notes")
+        raise ToolError(f"no notes fall in PPQ {b0:g}-{b1:g}. Pass a range that contains notes")
     pmin = int(min(n[0] for n in vis))
     pmax = int(max(n[0] for n in vis))
     pmin, pmax = pmin - 1, pmax + 1
@@ -791,7 +791,7 @@ def piano_roll(
         cv.text(r.x0 + r.w / 2, r.y1 + 18, "bar", _AXIS, "c")
     else:
         vals, step = _ticks(b0, b1, r.w // 60)
-        _x_axis(cv, r, b0, b1, [(v, _fmt(v, step)) for v in vals], "beat")
+        _x_axis(cv, r, b0, b1, [(v, _fmt(v, step)) for v in vals], "quarter notes")
     tracks = sorted({int(n[4]) for n in vis})
     for pitch, start, dur, vel, trk in sorted(vis, key=lambda n: n[3]):
         xa = max(bx(start), r.x0)
@@ -801,7 +801,7 @@ def piano_roll(
         colour = _TRACK_BASE + 3 * (int(trk) % 8) + shade
         d.rectangle([xa, ya, max(xb - 1, xa), max(ya + rh - 1, ya)], fill=colour)
     for k, trk in enumerate(tracks):
-        name = track_names[trk] if track_names and 0 <= trk < len(track_names) else f"track {trk}"
+        name = track_names.get(trk, f"track {trk}") if track_names else f"track {trk}"
         cv.text(r.x1 - 6, r.y0 + 3 + k * (_FH + 1), name, _TRACK_BASE + 3 * (trk % 8) + 2, "r")
     n_chords = 0
     if chords:
@@ -815,12 +815,12 @@ def piano_roll(
     _head(cv, title, "pitch", r)
     _frame(cv, r)
     meta = {
-        "beat_range": [_fl(b0), _fl(b1)],
+        "range_ppq": [_fl(b0), _fl(b1)],
         "pitch_range": [pmin, pmax],
-        "notes_drawn": len(vis),
+        "n_notes_drawn": len(vis),
         "tracks": tracks,
-        "chords_drawn": n_chords,
+        "n_chords_drawn": n_chords,
         "plot_px": [r.w, r.h],
-        "beats_per_pixel": _fl((b1 - b0) / r.w),
+        "pixel_width_ppq": _fl((b1 - b0) / r.w),
     }
     return _finish(cv, meta, clamped)

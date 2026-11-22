@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+import naming
 from libsonare_mcp.core import render
 from libsonare_mcp.core.errors import ToolError
 
@@ -137,7 +138,15 @@ def test_heatmap_meta_reports_ranges() -> None:
     assert meta["x_range"] == [10.0, 20.0]
     assert meta["value_range"] == [-20.0, 0.0]
     assert meta["matrix_shape"] == [10, 100]
-    assert meta["seconds_per_pixel"] == pytest.approx(10.0 / meta["plot_px"][0], rel=1e-3)
+    assert meta["pixel_width_sec"] == pytest.approx(10.0 / meta["plot_px"][0], rel=1e-3)
+
+
+def test_meta_keys_follow_the_naming_rules() -> None:
+    allow = {"width": "pixels", "height": "pixels", "bytes": "file size", "peak": "linear"}
+    problems: list[str] = []
+    for kind, (_, meta) in _cases(1200, 480).items():
+        problems += naming.check_response(kind, meta, allow)
+    assert not problems, "\n".join(dict.fromkeys(problems))
 
 
 def test_heatmap_uses_viridis_ends() -> None:
@@ -171,7 +180,7 @@ def test_waveform_meta_and_mono_input() -> None:
     x = 0.5 * np.sin(np.linspace(0, 200, 44100))
     _, meta = render.waveform(x, 44100, 2.0, title="w")
     assert meta["x_range"] == [2.0, 3.0]
-    assert meta["channels"] == 1
+    assert meta["n_channels"] == 1
     assert meta["peak"] == pytest.approx(0.5, abs=1e-3)
     assert meta["amplitude_range"] == [-1.0, 1.0]
 
@@ -189,7 +198,7 @@ def test_curves_handles_nan_gaps_and_markers() -> None:
     _, meta = render.curves(
         t, {"f0": f0}, y_label="Hz", title="p", y_scale="notes", markers=[1.0, 2.0, 99.0]
     )
-    assert meta["markers_drawn"] == 2
+    assert meta["n_markers_drawn"] == 2
     assert meta["series"] == ["f0"]
     assert meta["y_range"][0] > 0
 
@@ -207,20 +216,26 @@ def test_curves_rejects_bad_input() -> None:
 def test_piano_roll_meta_tracks_and_range() -> None:
     notes: list[render.Note] = [(60, 0, 1, 100, 0), (67, 1, 1, 30, 2), (72, 100, 1, 90, 1)]
     _, meta = render.piano_roll(
-        notes, title="r", beat_range=(0, 4), chords=[("C", 0, 2), ("G", 2, 9)]
+        notes, title="r", range_ppq=(0, 4), chords=[("C", 0, 2), ("G", 2, 9)]
     )
-    assert meta["notes_drawn"] == 2
+    assert meta["n_notes_drawn"] == 2
     assert meta["tracks"] == [0, 2]
-    assert meta["chords_drawn"] == 2
+    assert meta["n_chords_drawn"] == 2
     assert meta["pitch_range"][0] <= 59 and meta["pitch_range"][1] >= 68
-    assert meta["beats_per_pixel"] == pytest.approx(4 / meta["plot_px"][0], rel=1e-3)
+    assert meta["pixel_width_ppq"] == pytest.approx(4 / meta["plot_px"][0], rel=1e-3)
+
+
+def test_piano_roll_names_tracks_by_id() -> None:
+    notes: list[render.Note] = [(60, 0, 1, 100, 7), (67, 1, 1, 90, 9)]
+    _, meta = render.piano_roll(notes, title="r", track_names={7: "lead"})
+    assert meta["tracks"] == [7, 9]
 
 
 def test_piano_roll_rejects_empty() -> None:
     with pytest.raises(ToolError, match=r"no notes to draw\. "):
         render.piano_roll([], title="r")
-    with pytest.raises(ToolError, match=r"no notes fall in beats 10-20\. "):
-        render.piano_roll([(60, 0, 1, 90, 0)], title="r", beat_range=(10, 20))
+    with pytest.raises(ToolError, match=r"no notes fall in PPQ 10-20\. "):
+        render.piano_roll([(60, 0, 1, 90, 0)], title="r", range_ppq=(10, 20))
 
 
 @pytest.mark.parametrize(

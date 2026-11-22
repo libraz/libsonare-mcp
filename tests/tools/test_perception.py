@@ -7,16 +7,18 @@ import io
 from pathlib import Path
 from typing import Any
 
+import libsonare
 import numpy as np
 import pytest
 import soundfile as sf
 from mcp import types
 from PIL import Image
 
-from libsonare_mcp.core.score import Score, TimeSignature
 from libsonare_mcp.tools import perception
 
 pytestmark = pytest.mark.anyio
+
+MODULES = ("libsonare_mcp.tools.perception",)
 
 AUDIO_KINDS = (
     "waveform",
@@ -27,7 +29,7 @@ AUDIO_KINDS = (
     "pitch",
     "loudness",
     "tempogram",
-    "self_similarity",
+    "selfSimilarity",
     "onsets",
 )
 MAX_SIDE = 1400
@@ -51,21 +53,25 @@ def _check_png(result: types.CallToolResult) -> Image.Image:
     return img
 
 
-def _score(**extra: Any) -> dict[str, Any]:
+@pytest.fixture
+def call_tool(call_tool, module_server):
+    """``call_tool`` against a server that lists only the perception tools."""
+
+    async def call(name: str, arguments: dict[str, Any] | None = None):
+        return await call_tool(name, arguments, server=module_server)
+
+    return call
+
+
+def _tracks() -> list[dict[str, Any]]:
     notes = [
-        {"pitch": 60 + (i % 7), "startBeat": i * 0.5, "durationBeat": 0.5, "velocity": 90}
+        {"pitch": 60 + (i % 7), "start_ppq": i * 0.5, "length_ppq": 0.5, "velocity": 90}
         for i in range(16)
     ]
     bass = [
-        {"pitch": 40, "startBeat": b * 4.0, "durationBeat": 4.0, "velocity": 80} for b in range(2)
+        {"pitch": 40, "start_ppq": b * 4.0, "length_ppq": 4.0, "velocity": 80} for b in range(2)
     ]
-    return {
-        "tracks": [
-            {"name": "lead", "notes": notes},
-            {"name": "bass", "notes": bass},
-        ],
-        **extra,
-    }
+    return [{"name": "lead", "notes": notes}, {"name": "bass", "notes": bass}]
 
 
 def test_tool_names_and_flags() -> None:
@@ -90,23 +96,23 @@ async def test_every_kind_returns_png_and_meta(kind, fx, call_tool) -> None:
     assert view["x_range"][1] == pytest.approx(16.0 if kind in ("tempogram", "onsets") else 16.5)
     assert view["image"]["width"] == img.width and view["image"]["height"] == img.height
     assert view["image"]["bytes"] == len(_image(result))
-    assert view["seconds_per_pixel"] > 0
+    assert view["pixel_width_sec"] > 0
     assert "audio_" in data["summary"] and "picture" in data["summary"]
     assert "warnings" not in data
 
 
 async def test_spectrogram_meta_axes_and_db_range(fx, call_tool) -> None:
     data, result = await call_tool(
-        "audio_visualize", {"path": str(fx.sine_440), "kind": "spectrogram"}
+        "audio_visualize", {"path": str(fx.sine_440), "kind": "spectrogram", "detail": "full"}
     )
     assert not result.is_error, data
     view = data["view"]
-    assert view["y_axis"] == {"kind": "hz_log", "lo": 30.0, "hi": 24000.0}
+    assert view["y_axis"] == {"kind": "hz_log", "range": [30.0, 24000.0]}
     lo, hi = view["value_range"]
     assert hi - lo == pytest.approx(80.0, abs=0.01)
     assert view["value_label"] == "dB"
     plot_w = view["plot_px"][0]
-    assert view["seconds_per_pixel"] == pytest.approx(3.0 / plot_w, rel=1e-3)
+    assert view["pixel_width_sec"] == pytest.approx(3.0 / plot_w, rel=1e-3)
     assert data["view"]["analysis"]["n_fft"] == 2048
 
 
@@ -128,13 +134,14 @@ async def test_range_sets_the_time_axis_and_window(fx, call_tool) -> None:
         {
             "path": str(fx.progression_c),
             "kind": "waveform",
-            "range": {"start": 2, "end": "0:06"},
+            "range": {"start_sec": 2, "end_sec": 6},
+            "detail": "full",
         },
     )
     assert not result.is_error, data
     assert data["view"]["x_range"] == [2.0, 6.0]
-    assert data["window"] == {"start": 2.0, "end": 6.0}
-    assert data["view"]["channels"] == 2
+    assert data["window"] == {"start_sec": 2.0, "end_sec": 6.0}
+    assert data["view"]["n_channels"] == 2
 
 
 async def test_size_arguments(fx, call_tool) -> None:
@@ -173,21 +180,21 @@ async def test_save_writes_a_new_png(fx, call_tool, output_dir: Path) -> None:
 
 async def test_long_audio_is_sampled_with_a_warning(fx, call_tool) -> None:
     data, result = await call_tool(
-        "audio_visualize", {"path": str(fx.song_3min), "kind": "self_similarity"}
+        "audio_visualize", {"path": str(fx.song_3min), "kind": "selfSimilarity", "detail": "full"}
     )
     assert not result.is_error, data
     _check_png(result)
-    assert data["view"]["analysis"]["frames"] <= perception.SIMILARITY_FRAMES + 1
+    assert data["view"]["analysis"]["n_frames"] <= perception.SIMILARITY_FRAMES + 1
     assert any("analysed" in w for w in data["warnings"])
 
 
 async def test_onsets_marks_the_detected_clicks(fx, call_tool) -> None:
     data, result = await call_tool(
-        "audio_visualize", {"path": str(fx.clicks_120), "kind": "onsets"}
+        "audio_visualize", {"path": str(fx.clicks_120), "kind": "onsets", "detail": "full"}
     )
     assert not result.is_error, data
-    assert data["view"]["markers_drawn"] == data["view"]["analysis"]["onsets"]
-    assert 28 <= data["view"]["markers_drawn"] <= 33
+    assert data["view"]["n_markers_drawn"] == data["view"]["analysis"]["n_onsets"]
+    assert 28 <= data["view"]["n_markers_drawn"] <= 33
 
 
 async def test_tempogram_axis_is_bpm(fx, call_tool) -> None:
@@ -195,14 +202,16 @@ async def test_tempogram_axis_is_bpm(fx, call_tool) -> None:
         "audio_visualize", {"path": str(fx.clicks_120), "kind": "tempogram"}
     )
     assert not result.is_error, data
-    assert data["view"]["y_axis"] == {"kind": "linear", "lo": 30.0, "hi": 300.0}
+    assert data["view"]["y_axis"] == {"kind": "linear", "range": [30.0, 300.0]}
     assert data["view"]["value_range"] == [0.0, 1.0]
 
 
 async def test_pitch_curve_of_a_sine(fx, call_tool) -> None:
-    data, result = await call_tool("audio_visualize", {"path": str(fx.sine_440), "kind": "pitch"})
+    data, result = await call_tool(
+        "audio_visualize", {"path": str(fx.sine_440), "kind": "pitch", "detail": "full"}
+    )
     assert not result.is_error, data
-    assert data["view"]["analysis"]["voiced_share"] > 0.8
+    assert data["view"]["analysis"]["voiced_ratio"] > 0.8
     low, high = data["view"]["y_range"]
     assert low < 440 < high and high / low < 1.5
 
@@ -220,15 +229,15 @@ async def test_rejections(fx, call_tool, tmp_path: Path, monkeypatch) -> None:
     )
     assert result.is_error and "audio_visualize" in data
     data, result = await call_tool(
-        "audio_visualize", {"path": sine, "kind": "mel", "range": {"start": 1, "end": 99}}
+        "audio_visualize", {"path": sine, "kind": "mel", "range": {"start_sec": 99, "end_sec": 100}}
     )
-    assert result.is_error and "length" in data
+    assert result.is_error and "not inside the audio" in data
     data, result = await call_tool(
-        "audio_visualize", {"path": sine, "kind": "mel", "range": {"start": 2, "end": 1}}
+        "audio_visualize", {"path": sine, "kind": "mel", "range": {"start_sec": 2, "end_sec": 1}}
     )
     assert result.is_error
     # too short for a spectral view, fine as a waveform
-    short = {"start": 0, "end": 0.05}
+    short = {"start_sec": 0, "end_sec": 0.05}
     data, result = await call_tool(
         "audio_visualize", {"path": sine, "kind": "spectrogram", "range": short}
     )
@@ -249,14 +258,14 @@ async def test_rejections(fx, call_tool, tmp_path: Path, monkeypatch) -> None:
     assert result.is_error and "channels" in data
 
 
-@pytest.mark.parametrize("kind", ["pitch", "cqt", "self_similarity"])
+@pytest.mark.parametrize("kind", ["pitch", "cqt", "selfSimilarity"])
 async def test_heavy_kinds_respect_the_heavy_limit(kind, fx, call_tool, monkeypatch) -> None:
     monkeypatch.setenv("SONARE_MCP_MAX_HEAVY_SECONDS", "5")
     data, result = await call_tool("audio_visualize", {"path": str(fx.progression_c), "kind": kind})
     assert result.is_error and "at most 5 s" in data and "range" in data
     data, result = await call_tool(
         "audio_visualize",
-        {"path": str(fx.progression_c), "kind": kind, "range": {"start": 0, "end": 4}},
+        {"path": str(fx.progression_c), "kind": kind, "range": {"start_sec": 0, "end_sec": 4}},
     )
     assert not result.is_error, data
 
@@ -265,120 +274,182 @@ async def test_pitch_without_voiced_frames_is_explained(call_tool, tmp_path: Pat
     noise = tmp_path / "noise.wav"
     rng = np.random.default_rng(0)
     sf.write(noise, (rng.standard_normal(48000) * 0.3).astype(np.float32), 48000)
-    data, result = await call_tool("audio_visualize", {"path": str(noise), "kind": "pitch"})
+    data, result = await call_tool(
+        "audio_visualize", {"path": str(noise), "kind": "pitch", "detail": "full"}
+    )
     if result.is_error:
         assert "no pitched" in data and "chroma" in data
     else:
-        assert data["view"]["analysis"]["voiced_share"] < 0.5
+        assert data["view"]["analysis"]["voiced_ratio"] < 0.5
+
+
+async def test_concise_view_leaves_out_the_analysis_parameters(fx, call_tool) -> None:
+    args = {"path": str(fx.sine_440), "kind": "mel"}
+    concise, _ = await call_tool("audio_visualize", args)
+    full, _ = await call_tool("audio_visualize", {**args, "detail": "full"})
+    assert "analysis" not in concise["view"] and "plot_px" not in concise["view"]
+    assert full["view"]["analysis"]["n_mels"] == perception.MEL_BINS
+    assert concise["view"]["x_range"] == full["view"]["x_range"]
+
+
+async def test_window_past_the_end_is_clipped_with_a_warning(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "audio_visualize",
+        {
+            "path": str(fx.sine_440),
+            "kind": "waveform",
+            "range": {"start_sec": 1, "end_sec": 99},
+        },
+    )
+    assert not result.is_error, data
+    assert data["window"] == {"start_sec": 1.0, "end_sec": 3.0}
+    assert any("clipped" in w for w in data["warnings"])
 
 
 # --- midi_visualize ----------------------------------------------------------------------
 
 
-async def test_midi_file_returns_png_and_meta(fx, call_tool) -> None:
-    data, result = await call_tool("midi_visualize", {"source": str(fx.smf_two_tracks)})
+def _lacks(entry: str) -> bool:
+    return not hasattr(libsonare.Project, entry)
+
+
+async def test_inline_tracks_return_png_and_meta(call_tool) -> None:
+    data, result = await call_tool("midi_visualize", {"source": _tracks(), "detail": "full"})
     assert not result.is_error, data
     _check_png(result)
     view = data["view"]
-    assert view["notes_drawn"] == 17
-    assert view["tracks"] == [0, 1]
-    assert view["beat_range"][0] == 0.0 and view["beat_range"][1] == pytest.approx(9.25)
-    assert view["pitch_range"][0] <= 34 and view["pitch_range"][1] >= 45
-    assert data["beat_range_seconds"][0] == 0.0
-    assert [t["name"] for t in data["tracks"]] == ["bass", "drums"]
+    assert view["n_notes_drawn"] == 18
+    assert view["tracks"] == [1, 2]
+    assert view["range_ppq"] == [0.0, 8.0]
+    assert view["pitch_range"][0] <= 39 and view["pitch_range"][1] >= 67
+    assert view["pixel_width_ppq"] > 0
+    assert [(t["id"], t["name"]) for t in data["tracks"]] == [(1, "lead"), (2, "bass")]
     assert "midi_read" in data["summary"] and "picture" in data["summary"]
 
 
-async def test_range_and_track_selection(fx, call_tool) -> None:
+async def test_range_and_track_selection(call_tool) -> None:
     data, result = await call_tool(
         "midi_visualize",
         {
-            "source": str(fx.smf_two_tracks),
-            "range_beats": {"start_beat": 4, "end_beat": 16},
-            "tracks": ["bass"],
+            "source": _tracks(),
+            "range": {"start_ppq": 4, "end_ppq": 16},
+            "track": "bass",
         },
     )
     assert not result.is_error, data
-    assert data["view"]["beat_range"] == [4.0, 16.0]
-    assert data["view"]["tracks"] == [0]
-    assert data["view"]["notes_drawn"] == 3
-    assert data["beat_range_seconds"] == [2.0, pytest.approx(9.6667, abs=1e-3)]
-    data, _ = await call_tool("midi_visualize", {"source": str(fx.smf_two_tracks), "tracks": [1]})
-    assert [t["name"] for t in data["tracks"]] == ["drums"]
+    assert data["view"]["range_ppq"] == [4.0, 16.0]
+    assert data["view"]["tracks"] == [2]
+    assert data["view"]["n_notes_drawn"] == 1
+    data, _ = await call_tool("midi_visualize", {"source": _tracks(), "track": 1})
+    assert [t["name"] for t in data["tracks"]] == ["lead"]
 
 
-async def test_chord_strip_sources(call_tool) -> None:
-    labelled = _score(chords=[{"symbol": "C", "startBeat": 0, "endBeat": 4}])
-    data, result = await call_tool("midi_visualize", {"source": labelled})
+async def test_seconds_follow_the_core_converter(call_tool) -> None:
+    data, _ = await call_tool(
+        "midi_visualize", {"source": _tracks(), "range": {"start_ppq": 2, "end_ppq": 6}}
+    )
+    if _lacks("ppq_to_seconds"):
+        assert "range_sec" not in data
+    else:
+        assert data["range_sec"] == [1.0, 3.0]
+
+
+async def test_chord_strip_is_read_from_the_notes(call_tool) -> None:
+    data, result = await call_tool("midi_visualize", {"source": _tracks()})
     assert not result.is_error, data
-    assert data["view"]["chords_source"] == "score" and data["view"]["chords_drawn"] == 1
-    data, _ = await call_tool("midi_visualize", {"source": _score()})
-    assert data["view"]["chords_source"] == "detected" and data["view"]["chords_drawn"] >= 1
-    data, _ = await call_tool("midi_visualize", {"source": labelled, "show_chords": False})
-    assert data["view"]["chords_source"] is None and data["view"]["chords_drawn"] == 0
+    assert data["view"]["chords_source"] == "detected" and data["view"]["n_chords_drawn"] >= 1
+    data, _ = await call_tool("midi_visualize", {"source": _tracks(), "show_chords": False})
+    assert data["view"]["chords_source"] is None and data["view"]["n_chords_drawn"] == 0
     assert "no chords" in data["summary"]
 
 
-async def test_inline_note_array_and_save(call_tool, output_dir: Path) -> None:
+async def test_inline_tracks_and_save(call_tool, output_dir: Path) -> None:
     notes = [
-        {"pitch": 60 + i, "startBeat": float(i), "durationBeat": 1, "velocity": 100}
-        for i in range(8)
+        {"pitch": 60 + i, "start_ppq": float(i), "length_ppq": 1, "velocity": 100} for i in range(8)
     ]
-    data, result = await call_tool("midi_visualize", {"source": notes, "save": True})
+    data, result = await call_tool("midi_visualize", {"source": [{"notes": notes}], "save": True})
     assert not result.is_error, data
     (entry,) = data["files"]
     saved = Path(entry["path"])
     assert saved.parent == output_dir and saved.suffix == ".png"
     assert saved.read_bytes() == _image(result)
-    assert data["view"]["notes_drawn"] == 8
+    assert data["view"]["n_notes_drawn"] == 8
 
 
-async def test_midi_size_arguments(fx, call_tool) -> None:
+async def test_midi_size_arguments(call_tool) -> None:
     data, result = await call_tool(
-        "midi_visualize", {"source": str(fx.smf_two_tracks), "width": 800, "height": 400}
+        "midi_visualize", {"source": _tracks(), "width": 800, "height": 400}
     )
     assert not result.is_error, data
     assert _check_png(result).size == (800, 400)
-    data, result = await call_tool(
-        "midi_visualize", {"source": str(fx.smf_two_tracks), "width": 100}
-    )
+    data, result = await call_tool("midi_visualize", {"source": _tracks(), "width": 100})
     assert result.is_error and "midi_visualize" in data
 
 
 async def test_midi_rejections(fx, call_tool, tmp_path: Path) -> None:
-    src = str(fx.smf_two_tracks)
-    data, result = await call_tool("midi_visualize", {"source": src, "tracks": ["bas"]})
+    source = _tracks()
+    data, result = await call_tool("midi_visualize", {"source": source, "track": "bas"})
     assert result.is_error and "bass" in data
-    data, result = await call_tool("midi_visualize", {"source": src, "tracks": []})
-    assert result.is_error
-    data, result = await call_tool("midi_visualize", {"source": src, "tracks": [9]})
-    assert result.is_error and "out of range" in data
+    data, result = await call_tool("midi_visualize", {"source": source, "track": 9})
+    assert result.is_error and "no track with id 9" in data
     data, result = await call_tool(
         "midi_visualize",
-        {"source": src, "range_beats": {"start_beat": 500, "end_beat": 600}},
+        {"source": source, "range": {"start_ppq": 500, "end_ppq": 600}},
     )
     assert result.is_error and "no notes" in data
     data, result = await call_tool(
-        "midi_visualize", {"source": src, "range_beats": {"start_beat": 5, "end_beat": 5}}
+        "midi_visualize", {"source": source, "range": {"start_ppq": 5, "end_ppq": 5}}
     )
     assert result.is_error
-    data, result = await call_tool("midi_visualize", {"source": {"tracks": [{"name": "x"}]}})
+    data, result = await call_tool("midi_visualize", {"source": [{"name": "x", "notes": []}]})
     assert result.is_error and "no notes" in data
+    data, result = await call_tool("midi_visualize", {"source": []})
+    assert result.is_error
     data, result = await call_tool("midi_visualize", {"source": str(tmp_path / "none.mid")})
     assert result.is_error and "midi_visualize" in data
-    data, result = await call_tool("midi_visualize", {"source": src, "save": "yes"})
+    data, result = await call_tool("midi_visualize", {"source": str(fx.sine_440)})
+    assert result.is_error and "audio_visualize" in data
+    data, result = await call_tool("midi_visualize", {"source": source, "save": "yes"})
     assert result.is_error
+    data, result = await call_tool("midi_visualize", {"source": source, "tracks": ["lead"]})
+    assert result.is_error
+
+
+@pytest.mark.skipif(not _lacks("midi_events"), reason="libsonare provides Project.midi_events")
+async def test_a_file_source_names_the_missing_entry(fx, call_tool) -> None:
+    for source in (fx.smf_two_tracks, fx.project_song):
+        data, result = await call_tool("midi_visualize", {"source": str(source)})
+        assert result.is_error
+        assert "needs libsonare Project.midi_events" in data
+
+
+@pytest.mark.needs_core
+async def test_midi_file_returns_png_and_meta(fx, call_tool) -> None:
+    data, result = await call_tool("midi_visualize", {"source": str(fx.smf_two_tracks)})
+    assert not result.is_error, data
+    _check_png(result)
+    view = data["view"]
+    assert view["n_notes_drawn"] == 17
+    assert view["range_ppq"][0] == 0.0 and view["range_ppq"][1] == pytest.approx(9.25)
+    assert [t["name"] for t in data["tracks"]] == ["bass", "drums"]
+
+
+@pytest.mark.needs_core
+async def test_project_track_is_drawn(fx, call_tool) -> None:
+    data, result = await call_tool(
+        "midi_visualize", {"source": str(fx.project_song), "track": "bass"}
+    )
+    assert not result.is_error, data
+    assert data["view"]["n_notes_drawn"] == 64
 
 
 def test_bar_lines_follow_the_time_signatures() -> None:
-    score = Score(
-        time_signatures=[
-            TimeSignature(start_beat=0, numerator=3, denominator=4),
-            TimeSignature(start_beat=6, numerator=4, denominator=4),
-        ]
-    )
-    assert perception.bar_lines(score, 14.5) == [0.0, 3.0, 6.0, 10.0, 14.0]
-    eighths = Score(time_signatures=[TimeSignature(start_beat=0, numerator=6, denominator=8)])
+    meter = [
+        {"start_ppq": 0.0, "numerator": 3, "denominator": 4},
+        {"start_ppq": 6.0, "numerator": 4, "denominator": 4},
+    ]
+    assert perception.bar_lines(meter, 14.5) == [0.0, 3.0, 6.0, 10.0, 14.0]
+    eighths = [{"start_ppq": 0.0, "numerator": 6, "denominator": 8}]
     assert perception.bar_lines(eighths, 6.5) == [0.0, 3.0, 6.0]
 
 

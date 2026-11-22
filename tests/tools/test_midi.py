@@ -1,56 +1,85 @@
-"""midi_read, midi_write, midi_edit and midi_render."""
+"""midi_read, midi_write and midi_edit."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
+import libsonare
 import pytest
-import soundfile as sf
 
-from libsonare_mcp.core.schema import ToolDef
-from libsonare_mcp.core.score import Score, load_source
+from libsonare_mcp.core.schema import ToolContext
 from libsonare_mcp.tools import midi
 
 pytestmark = pytest.mark.anyio
 
+MODULES = ("libsonare_mcp.tools.midi",)
+SEC_PER_PPQ = 0.5
 
-def _notes(*pitches: int, step: float = 1.0, dur: float = 1.0) -> list[dict[str, Any]]:
+
+def _lacks(entry: str) -> bool:
+    return not hasattr(libsonare.Project, entry)
+
+
+needs_midi_events = pytest.mark.needs_core
+refusal_only = pytest.mark.skipif(
+    not _lacks("midi_events"), reason="libsonare provides Project.midi_events"
+)
+
+
+@pytest.fixture
+def call_tool(call_tool, module_server):
+    """``call_tool`` against a server that lists only the midi tools."""
+
+    async def call(name: str, arguments: dict[str, Any] | None = None):
+        return await call_tool(name, arguments, server=module_server)
+
+    return call
+
+
+def _notes(*pitches: int, step: float = 1.0, length: float = 1.0) -> list[dict[str, Any]]:
     return [
-        {"pitch": p, "startBeat": i * step, "durationBeat": dur, "velocity": 90}
+        {"pitch": p, "start_ppq": i * step, "length_ppq": length, "velocity": 90}
         for i, p in enumerate(pitches)
     ]
 
 
-def _score(**extra: Any) -> dict[str, Any]:
-    return {
-        "tracks": [{"name": "lead", "channel": 1, "program": 0, "notes": _notes(60, 62, 64)}]
-    } | extra
+def _lead(*pitches: int, **extra: Any) -> dict[str, Any]:
+    return {"name": "lead", "program": 80, "notes": _notes(*pitches), **extra}
 
 
-def _pitches(score: Score, track: int = 0) -> list[int]:
-    return [n.pitch for n in score.tracks[track].notes]
+def _read_back(path: str | Path, track_index: int = 0) -> list[tuple[int, float, float]]:
+    """``(pitch, start_sec, end_sec)`` of one file track, read without Project.midi_events."""
+    data = Path(path).read_bytes()
+    return [
+        (int(t.target_midi), t.start_sec, t.end_sec)
+        for t in libsonare.note_targets_from_smf(data, track_index=track_index)
+    ]
 
 
-async def _edit(call_tool, tmp_path: Path, source: Any, ops: list[dict[str, Any]], **extra: Any):
-    out = tmp_path / "edited.json"
-    data, result = await call_tool(
-        "midi_edit",
-        {"source": source, "ops": ops, "output": str(out), "overwrite": True, **extra},
-    )
-    assert result.is_error is False, data
-    return data, load_source("test", str(out))
+def _edit_parts(
+    tracks: list[dict[str, Any]], ops: list[dict[str, Any]], track: int | str | None = None
+) -> tuple[midi.Piece, midi._State]:
+    """Apply ``ops`` to inline ``tracks`` in memory and return the piece and the state."""
+    model = midi.MidiEditInput.model_validate({"source": tracks, "ops": ops, "track": track})
+    ctx = ToolContext("midi_edit")
+    piece = midi.load_piece("midi_edit", model.source)
+    state = midi._apply_all(piece, piece.pick("midi_edit", model.track), list(model.ops), ctx)
+    return piece, state
 
 
-# --- registry ---------------------------------------------------------------------------
+def _pitches(piece: midi.Piece, index: int = 0) -> list[int]:
+    return [n["pitch"] for n in piece.parts[index].notes]
+
+
+# --- tool table -------------------------------------------------------------------------
 
 
 def test_tools_listed() -> None:
     defs = {t.name: t for t in midi.tools()}
-    assert list(defs) == ["midi_read", "midi_write", "midi_edit", "midi_render"]
+    assert list(defs) == ["midi_read", "midi_write", "midi_edit"]
     assert defs["midi_read"].read_only is True
-    assert all(not defs[n].read_only for n in ("midi_write", "midi_edit", "midi_render"))
+    assert all(not defs[n].read_only for n in ("midi_write", "midi_edit"))
 
 
 def test_every_field_is_described() -> None:
@@ -67,585 +96,564 @@ def test_every_field_is_described() -> None:
 # --- midi_read --------------------------------------------------------------------------
 
 
+async def test_read_inline_tracks_tempo_and_meter(call_tool) -> None:
+    drums = {
+        "name": "kit",
+        "is_drum": True,
+        "notes": [{"pitch": 36, "start_ppq": 0, "length_ppq": 0.25}],
+    }
+    data, result = await call_tool("midi_read", {"source": [_lead(60, 62, 64), drums]})
+    assert result.is_error is False, data
+    lead, kit = data["tracks"]
+    assert (lead["id"], lead["name"], lead["channel"], lead["program"]) == (1, "lead", 0, 80)
+    assert lead["program_name"] == "Lead 1 (square)"
+    assert lead["n_notes"] == 3 and lead["pitch_low"] == 60 and lead["pitch_high"] == 64
+    assert (kit["channel"], kit["is_drum"], kit["program_name"]) == (9, True, "GM drum kit")
+    assert data["tempo"][0]["tempo_bpm"] == 120.0
+    assert data["time_signatures"][0]["numerator"] == 4
+    assert data["length_ppq"] == 3.0
+    assert data["n_notes_total"] == 4 and len(data["notes"]) == 4
+    assert data["source_kind"] == "inline"
+    assert "truncated" not in data
+
+
+async def test_read_pages_the_note_table(call_tool) -> None:
+    source = [_lead(*range(40, 60))]
+    first, _ = await call_tool("midi_read", {"source": source, "limit": 5})
+    assert len(first["notes"]) == 5
+    assert first["truncated"] == [{"field": "notes", "returned": 5, "total": 20, "next_offset": 5}]
+    rest, _ = await call_tool("midi_read", {"source": source, "offset": 5, "limit": 100})
+    assert len(rest["notes"]) == 15 and "truncated" not in rest
+    starts = [n["start_ppq"] for n in first["notes"] + rest["notes"]]
+    assert starts == sorted(starts)
+    past, _ = await call_tool("midi_read", {"source": source, "offset": 99})
+    assert past["notes"] == [] and past["truncated"][0]["total"] == 20
+
+
+async def test_read_track_selection_and_range(call_tool) -> None:
+    source = [_lead(60, 62, 64, 65), {"name": "bass", "notes": _notes(36, 38, 40)}]
+    data, _ = await call_tool(
+        "midi_read",
+        {"source": source, "track": "bass", "range": {"start_ppq": 1, "end_ppq": 3}},
+    )
+    assert [t["name"] for t in data["tracks"]] == ["bass"]
+    assert [n["start_ppq"] for n in data["notes"]] == [1.0, 2.0]
+    assert {n["track"] for n in data["notes"]} == {2}
+    by_id, _ = await call_tool("midi_read", {"source": source, "track": 1})
+    assert [t["name"] for t in by_id["tracks"]] == ["lead"]
+
+
+async def test_read_unknown_track_suggests_names(call_tool) -> None:
+    data, result = await call_tool("midi_read", {"source": [_lead(60)], "track": "leed"})
+    assert result.is_error is True
+    assert "did you mean 'lead'" in data
+    data, result = await call_tool("midi_read", {"source": [_lead(60)], "track": 7})
+    assert result.is_error is True and "no track with id 7" in data
+
+
+async def test_read_full_detail_has_bar_beat_and_names(call_tool) -> None:
+    source = [
+        {
+            "name": "kit",
+            "is_drum": True,
+            "notes": [{"pitch": 36, "start_ppq": 5.5, "length_ppq": 0.25}],
+        }
+    ]
+    data, _ = await call_tool("midi_read", {"source": source, "detail": "full"})
+    note = data["notes"][0]
+    assert (note["bar"], note["beat"]) == (2, 2.5)
+    assert note["name"] == libsonare.Project.gm_drum_name(36)
+    concise, _ = await call_tool("midi_read", {"source": source})
+    assert "bar" not in concise["notes"][0]
+
+
+async def test_read_seconds_follow_the_core_converter(call_tool) -> None:
+    data, _ = await call_tool("midi_read", {"source": [_lead(60)], "detail": "full"})
+    if _lacks("ppq_to_seconds"):
+        assert "length_sec" not in data
+        assert any("Project.ppq_to_seconds" in w for w in data["warnings"])
+    else:
+        assert data["length_sec"] == pytest.approx(SEC_PER_PPQ)
+
+
+@refusal_only
+async def test_read_of_a_file_names_the_missing_entry(call_tool, fx) -> None:
+    for source in (fx.smf_two_tracks, fx.project_song):
+        data, result = await call_tool("midi_read", {"source": str(source)})
+        assert result.is_error is True
+        assert "needs libsonare Project.midi_events" in data
+
+
+async def test_read_rejects_audio_and_unknown_json(call_tool, fx, tmp_path) -> None:
+    data, result = await call_tool("midi_read", {"source": str(fx.sine_440)})
+    assert result.is_error is True and "audio file" in data
+    other = tmp_path / "notes.json"
+    other.write_text("{}")
+    data, result = await call_tool("midi_read", {"source": str(other)})
+    assert result.is_error is True and "not a music reference" in data
+
+
+@needs_midi_events
 async def test_read_smf_tracks_tempo_and_meter(call_tool, fx) -> None:
     data, result = await call_tool("midi_read", {"source": str(fx.smf_two_tracks)})
-    assert result.is_error is False
+    assert result.is_error is False, data
     bass, drums = data["tracks"]
     assert (bass["name"], bass["channel"], bass["program"]) == ("bass", 1, 33)
-    assert bass["program_name"] == "Electric Bass (finger)"
-    assert bass["note_count"] == 7
-    assert bass["pitch_range"]["low"] == 36 and bass["pitch_range"]["high"] == 43
-    assert drums["is_drum"] is True and drums["channel"] == 10 and drums["note_count"] == 10
-    assert [(p["start_beat"], p["bpm"]) for p in data["tempo"]] == [(0, 120), (6, 90)]
+    assert bass["n_notes"] == 7 and drums["is_drum"] is True and drums["n_notes"] == 10
+    assert [(t["start_ppq"], t["tempo_bpm"]) for t in data["tempo"]] == [(0, 120), (6, 90)]
     assert [(m["numerator"], m["denominator"]) for m in data["time_signatures"]] == [
         (3, 4),
         (4, 4),
     ]
-    assert data["length_beats"] == pytest.approx(9.25)
-    # 6 beats at 120 BPM, then 3.25 beats at 90 BPM
-    assert data["length_seconds"] == pytest.approx(3.0 + 3.25 * 60 / 90, abs=1e-3)
-    assert data["notes_total"] == 17 and len(data["notes"]) == 17
-    assert "next_offset" not in data
 
 
-async def test_read_pages_the_note_table(call_tool, fx) -> None:
-    first, _ = await call_tool("midi_read", {"source": str(fx.smf_two_tracks), "limit": 5})
-    assert len(first["notes"]) == 5 and first["next_offset"] == 5
-    rest, _ = await call_tool(
-        "midi_read", {"source": str(fx.smf_two_tracks), "offset": 5, "limit": 100}
-    )
-    assert len(rest["notes"]) == 12 and "next_offset" not in rest
-    starts = [n["start_beat"] for n in first["notes"] + rest["notes"]]
-    assert starts == sorted(starts)
-
-
-async def test_read_track_filter_and_range(call_tool, fx) -> None:
-    data, _ = await call_tool(
-        "midi_read",
-        {
-            "source": str(fx.smf_two_tracks),
-            "tracks": ["bass"],
-            "range_beats": {"start_beat": 2, "end_beat": 5},
-        },
-    )
+@needs_midi_events
+async def test_read_project_selects_a_track(call_tool, fx) -> None:
+    data, result = await call_tool("midi_read", {"source": str(fx.project_song), "track": "bass"})
+    assert result.is_error is False, data
+    assert data["source_kind"] == "project"
     assert [t["name"] for t in data["tracks"]] == ["bass"]
-    assert [n["start_beat"] for n in data["notes"]] == [2, 3, 4.5]
-    assert {n["track"] for n in data["notes"]} == {0}
-
-
-async def test_read_full_detail_has_bar_beat_seconds_and_names(call_tool, fx) -> None:
-    data, _ = await call_tool(
-        "midi_read", {"source": str(fx.smf_two_tracks), "detail": "full", "tracks": ["bass"]}
-    )
-    by_start = {n["start_beat"]: n for n in data["notes"]}
-    assert (by_start[4.5]["bar"], by_start[4.5]["beat"]) == (2, 2.5)
-    assert (by_start[6]["bar"], by_start[6]["beat"]) == (3, 1.0)
-    assert by_start[6]["start_seconds"] == pytest.approx(3.0, abs=1e-3)
-    assert by_start[0]["name"] == "C2"
-    assert data["tracks"][0]["velocity"] == {"min": 100, "max": 100, "mean": 100.0}
-    drums, _ = await call_tool(
-        "midi_read", {"source": str(fx.smf_two_tracks), "detail": "full", "tracks": [1]}
-    )
-    assert drums["notes"][0]["name"] == "Bass Drum 1"
-
-
-async def test_read_inline_sources(call_tool) -> None:
-    data, _ = await call_tool("midi_read", {"source": _notes(60, 64, 67)})
-    assert data["tracks"][0]["note_count"] == 3
-    data, _ = await call_tool("midi_read", {"source": _score(key="C major")})
-    assert data["key"] == "C major" and "key C major" in data["summary"]
-
-
-async def test_read_score_json_file(call_tool, tmp_path) -> None:
-    path = tmp_path / "piece.json"
-    path.write_text(json.dumps(_score()))
-    data, result = await call_tool("midi_read", {"source": str(path)})
-    assert result.is_error is False and data["notes_total"] == 3
-
-
-async def test_read_rejections(call_tool, fx, tmp_path) -> None:
-    src = str(fx.smf_two_tracks)
-    data, result = await call_tool("midi_read", {"source": src, "tracks": ["bas"]})
-    assert result.is_error and "bass" in data
-    for bad in (
-        {"source": src, "limit": 1001},
-        {"source": src, "limit": 0},
-        {"source": src, "offset": 2**31},
-        {"source": src, "offset": -1},
-        {"source": src, "range_beats": {"start_beat": 4, "end_beat": 4}},
-        {"source": src, "tracks": []},
-        {"source": src, "limt": 5},
-    ):
-        data, result = await call_tool("midi_read", bad)
-        assert result.is_error, bad
-    data, result = await call_tool("midi_read", {"source": str(tmp_path / "missing.mid")})
-    assert result.is_error and "no such file" in data
-    empty = tmp_path / "empty.mid"
-    empty.write_bytes(b"")
-    data, result = await call_tool("midi_read", {"source": str(empty)})
-    assert result.is_error and "midi_read" in data
-    data, result = await call_tool("midi_read", {"source": []})
-    assert result.is_error and "empty" in data
-    data, result = await call_tool("midi_read", {"source": [{"pitch": 200}]})
-    assert result.is_error and "not a valid score" in data
+    assert data["tracks"][0]["program"] == 33 and data["n_notes_total"] == 64
 
 
 # --- midi_write -------------------------------------------------------------------------
 
 
-async def test_write_mid_round_trips(call_tool, tmp_path) -> None:
+async def test_write_inline_notes_round_trip(call_tool, tmp_path) -> None:
     out = tmp_path / "lead.mid"
     data, result = await call_tool(
-        "midi_write", {"score": _score(key="C major"), "output": str(out)}
+        "midi_write", {"source": [_lead(60, 62, 64)], "output": str(out)}
     )
-    assert result.is_error is False and out.is_file()
-    assert data["files"][0] == {"path": str(out), "kind": "midi", "format": "mid"}
-    back = load_source("test", str(out))
-    assert _pitches(back) == [60, 62, 64]
-    assert back.tracks[0].name == "lead"
+    assert result.is_error is False, data
+    assert data["files"] == [{"path": str(out), "kind": "midi", "format": "mid"}]
+    assert _read_back(out) == [
+        (60, pytest.approx(0.0), pytest.approx(0.5)),
+        (62, pytest.approx(0.5), pytest.approx(1.0)),
+        (64, pytest.approx(1.0), pytest.approx(1.5)),
+    ]
+    project = libsonare.Project()
+    project.import_smf(out.read_bytes())
+    assert [t.name for t in project.tracks()] == ["lead"]
+    assert project.tempo_segments()[0]["bpm"] == pytest.approx(120.0)
 
 
-async def test_write_json_and_default_name(call_tool, tmp_path) -> None:
-    out = tmp_path / "piece.json"
-    _, result = await call_tool("midi_write", {"score": _score(), "output": str(out)})
-    assert result.is_error is False
-    assert json.loads(out.read_text())["format"] == "libsonare-mcp/score@1"
-    data, result = await call_tool("midi_write", {"score": str(out)})
-    assert result.is_error is False
-    path = Path(data["files"][0]["path"])
-    assert path.name == "piece.write.mid" and path.is_file()
-
-
-async def test_write_dry_run_and_overwrite(call_tool, tmp_path) -> None:
-    out = tmp_path / "x.mid"
-    data, result = await call_tool(
-        "midi_write", {"score": _score(), "output": str(out), "dry_run": True}
-    )
-    assert result.is_error is False and not out.exists()
-    assert data["files"][0]["path"] == str(out)
-    await call_tool("midi_write", {"score": _score(), "output": str(out)})
-    data, result = await call_tool("midi_write", {"score": _score(), "output": str(out)})
-    assert result.is_error and "overwrite" in data
+async def test_write_tempo_map_and_meter(call_tool, tmp_path) -> None:
+    out = tmp_path / "maps.mid"
     _, result = await call_tool(
-        "midi_write", {"score": _score(), "output": str(out), "overwrite": True}
+        "midi_write",
+        {
+            "source": [_lead(60, 62)],
+            "tempo_segments": [
+                {"start_ppq": 0, "tempo_bpm": 100},
+                {"start_ppq": 4, "tempo_bpm": 90},
+            ],
+            "time_signatures": [{"start_ppq": 0, "numerator": 3, "denominator": 4}],
+            "output": str(out),
+        },
     )
     assert result.is_error is False
+    project = libsonare.Project()
+    project.import_smf(out.read_bytes())
+    assert [(s["start_ppq"], round(s["bpm"], 3)) for s in project.tempo_segments()] == [
+        (0.0, 100.0),
+        (4.0, 90.0),
+    ]
+    assert [(s["numerator"], s["denominator"]) for s in project.time_signatures()] == [(3, 4)]
 
 
-async def test_write_rejections(call_tool, fx, tmp_path) -> None:
-    data, result = await call_tool("midi_write", {"score": str(fx.smf_two_tracks)})
-    assert result.is_error and "midi_edit" in data
-    data, result = await call_tool("midi_write", {"score": _score(), "output": "x.wav"})
-    assert result.is_error and ".mid" in data
-    data, result = await call_tool("midi_write", {"score": {"tracks": "nope"}})
-    assert result.is_error and "not a valid score" in data
-    _, result = await call_tool("midi_write", {"score": _score(), "extra": 1})
-    assert result.is_error
-
-
-# --- midi_edit: transpose ---------------------------------------------------------------
-
-
-async def test_transpose_semitones_updates_key_and_chords(call_tool, tmp_path) -> None:
-    src = _score(key="C major", chords=[{"symbol": "Am7", "startBeat": 0, "endBeat": 3}])
-    data, out = await _edit(call_tool, tmp_path, src, [{"op": "transpose", "semitones": 2}])
-    assert _pitches(out) == [62, 64, 66]
-    assert out.key == "D major"
-    assert out.chords is not None and out.chords[0].symbol == "Bm7"
-    assert data["applied"][0]["op"] == "transpose"
-
-
-async def test_transpose_to_key_takes_the_shortest_way(call_tool, tmp_path) -> None:
-    _, up = await _edit(
-        call_tool, tmp_path, _score(key="C major"), [{"op": "transpose", "to_key": "D major"}]
+async def test_write_two_tracks_keep_programs_and_channels(call_tool, tmp_path) -> None:
+    drums = {"name": "kit", "is_drum": True, "notes": _notes(36, 38, step=0.5, length=0.25)}
+    out = tmp_path / "two.mid"
+    _, result = await call_tool(
+        "midi_write", {"source": [_lead(60, 62), drums], "output": str(out)}
     )
-    assert _pitches(up) == [62, 64, 66] and up.key == "D major"
-    _, down = await _edit(
-        call_tool, tmp_path, _score(key="C major"), [{"op": "transpose", "to_key": "A major"}]
+    assert result.is_error is False
+    assert [p for p, *_ in _read_back(out, 0)] == [60, 62]
+    assert [p for p, *_ in _read_back(out, 1)] == [36, 38]
+
+
+async def test_write_auto_name_dry_run_and_overwrite(call_tool, tmp_path, output_dir) -> None:
+    data, result = await call_tool("midi_write", {"source": [_lead(60)], "dry_run": True})
+    assert result.is_error is False
+    assert data["files"][0]["path"].endswith("inline.write.mid")
+    assert not output_dir.exists() or not list(output_dir.iterdir())
+    out = tmp_path / "x.mid"
+    out.write_bytes(b"keep")
+    data, result = await call_tool("midi_write", {"source": [_lead(60)], "output": str(out)})
+    assert result.is_error is True and "overwrite" in data
+    assert out.read_bytes() == b"keep"
+    _, result = await call_tool(
+        "midi_write", {"source": [_lead(60)], "output": str(out), "overwrite": True}
     )
-    assert _pitches(down) == [57, 59, 61]
+    assert result.is_error is False and out.read_bytes() != b"keep"
 
 
-async def test_transpose_to_key_detects_a_missing_key(call_tool, tmp_path) -> None:
-    src = {"tracks": [{"name": "t", "notes": _notes(60, 64, 67, 64, 60, 67)}]}
-    data, out = await _edit(call_tool, tmp_path, src, [{"op": "transpose", "to_key": "D major"}])
-    assert _pitches(out) == [62, 66, 69, 66, 62, 69]
-    assert any("estimated" in w for w in data["warnings"])
-
-
-async def test_transpose_interval_and_diatonic(call_tool, tmp_path) -> None:
-    _, out = await _edit(
-        call_tool, tmp_path, _score(key="C major"), [{"op": "transpose", "interval": "-P5"}]
-    )
-    assert _pitches(out) == [53, 55, 57]
-    _, out = await _edit(
-        call_tool,
-        tmp_path,
-        _score(key="C major"),
-        [{"op": "transpose", "interval": "M3", "diatonic": True}],
-    )
-    assert _pitches(out) == [64, 65, 67]  # two scale degrees up in C major
-    assert out.key == "C major"
-
-
-async def test_transpose_skips_drums_and_honours_tracks(call_tool, fx, tmp_path) -> None:
-    data, out = await _edit(
-        call_tool, tmp_path, str(fx.smf_two_tracks), [{"op": "transpose", "semitones": 12}]
-    )
-    assert _pitches(out, 0)[:2] == [48, 55]
-    assert _pitches(out, 1)[:2] == [36, 38]
-    assert any("drum" in w for w in data["warnings"])
-    _, out = await _edit(
-        call_tool,
-        tmp_path,
-        {"tracks": [{"name": "a", "notes": _notes(60)}, {"name": "b", "notes": _notes(60)}]},
-        [{"op": "transpose", "semitones": 1, "tracks": ["b"]}],
-    )
-    assert (_pitches(out, 0), _pitches(out, 1)) == ([60], [61])
-
-
-async def test_transpose_out_of_range_is_an_error(call_tool, tmp_path) -> None:
+async def test_write_project_exports_its_tempo(call_tool, fx, tmp_path) -> None:
+    out = tmp_path / "song.mid"
     data, result = await call_tool(
-        "midi_edit",
-        {"source": _notes(120), "ops": [{"op": "transpose", "semitones": 12}], "dry_run": True},
+        "midi_write", {"source": str(fx.project_song), "output": str(out)}
     )
-    assert result.is_error and "outside 0-127" in data and "ops[0]" in data
+    assert result.is_error is False, data
+    project = libsonare.Project()
+    project.import_smf(out.read_bytes())
+    assert project.tempo_segments()[0]["bpm"] == pytest.approx(120.0)
+    assert [t.name for t in project.tracks()] == ["bass"]
 
 
 @pytest.mark.parametrize(
-    "op",
+    ("arguments", "message"),
     [
-        {"op": "transpose"},
-        {"op": "transpose", "semitones": 1, "interval": "M3"},
-        {"op": "transpose", "semitones": 1, "diatonic": True},
-        {"op": "transpose", "semitones": 1.5},
-        {"op": "transpose", "semitones": 97},
-        {"op": "transpose", "interval": "banana"},
-        {"op": "transpose", "semitone": 1},
-        {"op": "shuffle"},
-        {"op": "quantize", "grid": "1/7"},
-        {"op": "quantize", "strength": 1.5},
-        {"op": "humanize", "seed": 2**32},
-        {"op": "humanize", "seed": 1.0},
-        {"op": "velocity"},
-        {"op": "velocity", "scale": 1.2, "set": 100},
-        {"op": "velocity", "set": 0},
-        {"op": "filter"},
-        {"op": "filter", "pitch_min": 70, "pitch_max": 60},
-        {"op": "set_program", "track": 0, "program": 33.0},
-        {"op": "set_program", "track": 0, "program": 128},
-        {"op": "retime", "factor": 0},
-        {"op": "set_tempo", "bpm": 0},
-        {"op": "merge_tracks", "tracks": ["only one"]},
-        {"op": "groove", "subdivision": "1/16"},
-        {"op": "groove", "from": [], "subdivision": "1/3"},
-        {"op": "fold_to_range", "instrument": "kazoo"},
+        ({"output": "x.wav"}, "must end in .mid"),
+        ({"tempo_segments": [{"start_ppq": 1, "tempo_bpm": 100}]}, "start at start_ppq 0"),
+        ({"time_signatures": [{"start_ppq": 0, "numerator": 4, "denominator": 3}]}, "denominator"),
+        ({"source": []}, "at least 1"),
+        (
+            {
+                "source": [
+                    {"notes": [{"pitch": 60, "start_ppq": 0, "length_ppq": 1, "velocity": 0}]}
+                ]
+            },
+            "velocity",
+        ),
+        ({"source": [{"notes": [{"pitch": 128, "start_ppq": 0, "length_ppq": 1}]}]}, "pitch"),
+        ({"source": [{"notes": [{"pitch": 60, "start_ppq": 0, "length_ppq": 0}]}]}, "length_ppq"),
+        ({"source": [{"channel": 9, "notes": []}]}, "drum channel"),
+        ({"source": [{"is_drum": True, "channel": 3, "notes": []}]}, "channel 9"),
     ],
 )
-async def test_edit_op_validation(call_tool, op) -> None:
-    _, result = await call_tool("midi_edit", {"source": _notes(60), "ops": [op], "dry_run": True})
-    assert result.is_error, op
+async def test_write_rejects_bad_arguments(call_tool, arguments: dict, message: str) -> None:
+    data, result = await call_tool("midi_write", {"source": [_lead(60)], **arguments})
+    assert result.is_error is True
+    assert message in data
 
 
-async def test_unknown_op_field_suggests_the_name(call_tool) -> None:
+async def test_write_project_refuses_inline_maps_and_other_paths(call_tool, fx) -> None:
     data, result = await call_tool(
-        "midi_edit",
-        {"source": _notes(60), "ops": [{"op": "transpose", "semitone": 1}], "dry_run": True},
+        "midi_write",
+        {"source": str(fx.project_song), "tempo_segments": [{"start_ppq": 0, "tempo_bpm": 90}]},
     )
-    assert result.is_error and "semitones" in data
+    assert result.is_error is True and "inline tracks only" in data
+    data, result = await call_tool("midi_write", {"source": str(fx.smf_two_tracks)})
+    assert result.is_error is True and "must be a project file" in data
 
 
-# --- midi_edit: other ops ---------------------------------------------------------------
+# --- midi_edit: ops (in memory) ---------------------------------------------------------
 
 
-async def test_quantize_snaps_and_swings(call_tool, tmp_path) -> None:
-    src = {
-        "tracks": [
-            {
-                "name": "t",
-                "notes": [
-                    {"pitch": 60, "startBeat": 0.07, "durationBeat": 0.5},
-                    {"pitch": 62, "startBeat": 0.52, "durationBeat": 0.5},
-                ],
-            }
-        ]
-    }
-    _, out = await _edit(call_tool, tmp_path, src, [{"op": "quantize", "grid": "1/8"}])
-    assert [n.start_beat for n in out.tracks[0].notes] == [0.0, 0.5]
-    _, out = await _edit(
-        call_tool, tmp_path, src, [{"op": "quantize", "grid": "1/8", "swing": 0.5}]
+def test_transpose_semitones_interval_and_key() -> None:
+    piece, _ = _edit_parts([_lead(60, 64, 67)], [{"op": "transpose", "shift_semitones": -2}])
+    assert _pitches(piece) == [58, 62, 65]
+    piece, _ = _edit_parts([_lead(60, 64, 67)], [{"op": "transpose", "interval": "M3"}])
+    assert _pitches(piece) == [64, 68, 71]
+    piece, _ = _edit_parts([_lead(60, 64, 67)], [{"op": "transpose", "interval": "-P5"}])
+    assert _pitches(piece) == [53, 57, 60]
+    # C E G detected as C major; D major is two semitones up.
+    piece, state = _edit_parts(
+        [_lead(60, 64, 67, 60, 64, 67)], [{"op": "transpose", "to_key": "D major"}]
     )
-    assert out.tracks[0].notes[1].start_beat == pytest.approx(0.5 + 0.5 * 0.5 / 2)
+    assert _pitches(piece)[:3] == [62, 66, 69]
+    assert any("estimated" in w for w in state.warnings)
 
 
-async def test_humanize_is_seeded(call_tool, tmp_path) -> None:
-    src = {"tracks": [{"name": "t", "notes": _notes(*([60] * 8))}]}
-    _, a = await _edit(call_tool, tmp_path, src, [{"op": "humanize", "seed": 7}])
-    _, b = await _edit(call_tool, tmp_path, src, [{"op": "humanize", "seed": 7}])
-    _, c = await _edit(call_tool, tmp_path, src, [{"op": "humanize", "seed": 8}])
-    starts = lambda s: [n.start_beat for n in s.tracks[0].notes]  # noqa: E731
-    assert starts(a) == starts(b) != starts(c)
-    assert starts(a) != [float(i) for i in range(8)]
-    assert all(abs(x - i) <= 0.02 + 1e-6 for i, x in enumerate(starts(a)))
-    assert all(1 <= n.velocity <= 127 for n in a.tracks[0].notes)
-
-
-async def test_retime_and_set_tempo(call_tool, fx, tmp_path) -> None:
-    _, out = await _edit(
-        call_tool, tmp_path, str(fx.smf_two_tracks), [{"op": "retime", "factor": 2}]
+def test_transpose_diatonic_stays_in_key() -> None:
+    piece, _ = _edit_parts(
+        [_lead(60, 62, 64, 65, 67, 69, 71, 72)],
+        [{"op": "transpose", "interval": "M3", "diatonic": True}],
     )
-    assert out.end_beat == pytest.approx(18.5)
-    assert [p.start_beat for p in out.tempo] == [0, 12]
-    _, out = await _edit(
-        call_tool,
-        tmp_path,
-        str(fx.smf_two_tracks),
-        [{"op": "set_tempo", "bpm": 100}],
+    assert _pitches(piece) == [64, 65, 67, 69, 71, 72, 74, 76]
+
+
+def test_transpose_out_of_range_names_the_op() -> None:
+    with pytest.raises(midi.ToolError, match=r"ops\[0\] \(transpose\): pitch 120 would become 130"):
+        _edit_parts([_lead(120)], [{"op": "transpose", "shift_semitones": 10}])
+
+
+def test_pitched_ops_skip_drums_with_a_warning() -> None:
+    kit = {"name": "kit", "is_drum": True, "notes": _notes(36, 38)}
+    piece, state = _edit_parts(
+        [_lead(60), kit],
+        [{"op": "transpose", "shift_semitones": 5}, {"op": "velocity", "velocity": 50}],
     )
-    assert [(p.start_beat, p.bpm) for p in out.tempo] == [(0, 100)]
-    assert len(out.time_signatures) == 2
+    assert _pitches(piece, 0) == [65] and _pitches(piece, 1) == [36, 38]
+    assert any("skipped the drum track 'kit'" in w for w in state.warnings)
+    assert {n["velocity"] for n in piece.parts[1].notes} == {50}
 
 
-async def test_velocity_modes(call_tool, tmp_path) -> None:
-    src = {"tracks": [{"name": "t", "notes": [
-        {"pitch": 60, "startBeat": 0, "durationBeat": 1, "velocity": 40},
-        {"pitch": 62, "startBeat": 1, "durationBeat": 1, "velocity": 100},
-    ]}]}  # fmt: skip
-    vel = lambda s: [n.velocity for n in s.tracks[0].notes]  # noqa: E731
-    _, out = await _edit(call_tool, tmp_path, src, [{"op": "velocity", "scale": 2}])
-    assert vel(out) == [80, 127]
-    _, out = await _edit(call_tool, tmp_path, src, [{"op": "velocity", "set": 64}])
-    assert vel(out) == [64, 64]
-    _, out = await _edit(call_tool, tmp_path, src, [{"op": "velocity", "compress": 1}])
-    assert vel(out) == [70, 70]
-
-
-async def test_filter_by_pitch_range_and_tracks(call_tool, fx, tmp_path) -> None:
-    _, out = await _edit(
-        call_tool,
-        tmp_path,
-        str(fx.smf_two_tracks),
-        [{"op": "filter", "pitch_min": 40, "tracks": ["bass"]}],
-    )
-    assert [t.name for t in out.tracks] == ["bass"]
-    assert _pitches(out) == [43, 41, 43]
-    _, out = await _edit(
-        call_tool,
-        tmp_path,
-        str(fx.smf_two_tracks),
-        [{"op": "filter", "range_beats": {"start_beat": 0, "end_beat": 2}}],
-    )
-    assert [len(t.notes) for t in out.tracks] == [2, 2]
-
-
-async def test_fold_to_range_uses_the_instrument_range(call_tool, tmp_path) -> None:
-    src = {"tracks": [{"name": "b", "notes": _notes(100, 10, 40)}]}
-    _, out = await _edit(call_tool, tmp_path, src, [{"op": "fold_to_range", "instrument": "bass4"}])
-    assert _pitches(out) == [64, 34, 40]  # E1..G4 is 28..67
-
-
-async def test_merge_split_and_set_program(call_tool, tmp_path) -> None:
-    two = {
-        "tracks": [
-            {"name": "a", "program": 5, "notes": _notes(60, 64)},
-            {"name": "b", "notes": _notes(48, 52, step=0.5)},
-        ]
-    }
-    _, out = await _edit(call_tool, tmp_path, two, [{"op": "merge_tracks"}])
-    assert [t.name for t in out.tracks] == ["a"]
-    assert len(out.tracks[0].notes) == 4 and out.tracks[0].program == 5
-    _, out = await _edit(
-        call_tool,
-        tmp_path,
-        two,
-        [{"op": "split_by_pitch", "track": "a", "split_pitch": 62}],
-    )
-    assert [t.name for t in out.tracks] == ["a high", "a low", "b"]
-    assert (_pitches(out, 0), _pitches(out, 1)) == ([64], [60])
-    _, out = await _edit(
-        call_tool,
-        tmp_path,
-        two,
-        [{"op": "set_program", "track": "b", "program": 33}],
-    )
-    assert [t.program for t in out.tracks] == [5, 33]
-    data, result = await call_tool(
-        "midi_edit",
-        {
-            "source": two,
-            "ops": [{"op": "set_program", "track": "c", "program": 1}],
-            "dry_run": True,
-        },
-    )
-    assert result.is_error and "unknown track" in data
-
-
-async def test_transform_and_arpeggiate(call_tool, tmp_path) -> None:
-    src = {"tracks": [{"name": "t", "notes": _notes(60, 64, 67)}]}
-    _, out = await _edit(call_tool, tmp_path, src, [{"op": "transform", "kind": "invert"}])
-    assert _pitches(out) == [60, 56, 53]
-    _, out = await _edit(call_tool, tmp_path, src, [{"op": "transform", "kind": "retrograde"}])
-    assert _pitches(out) == [67, 64, 60]
-    chord = {
-        "tracks": [
-            {
-                "name": "c",
-                "notes": [
-                    {"pitch": p, "startBeat": 0, "durationBeat": 1, "velocity": 90}
-                    for p in (60, 64, 67)
-                ],
-            }
-        ]
-    }
-    _, out = await _edit(
-        call_tool, tmp_path, chord, [{"op": "arpeggiate", "pattern": "down", "rate": "1/8"}],
-    )  # fmt: skip
-    assert _pitches(out) == [67, 64]
-    assert [n.start_beat for n in out.tracks[0].notes] == [0.0, 0.5]
-
-
-async def test_groove_from_another_source(call_tool, tmp_path) -> None:
-    stiff = {"tracks": [{"name": "t", "notes": _notes(60, 60, 60, 60, step=0.5, dur=0.5)}]}
-    feel = {
-        "tracks": [
-            {
-                "name": "f",
-                "notes": [
-                    {"pitch": 60, "startBeat": b, "durationBeat": 0.25, "velocity": v}
-                    for b, v in [(0.0, 120), (0.5, 50), (1.0, 120), (1.5, 50)]
-                ],
-            }
-        ]
-    }
-    _, out = await _edit(call_tool, tmp_path, stiff, [{"op": "groove", "from": feel}])
-    assert [n.velocity for n in out.tracks[0].notes] != [90, 90, 90, 90]
-    waltz = {"timeSignatures": [{"startBeat": 0, "numerator": 3, "denominator": 4}], **feel}
-    data, result = await call_tool(
-        "midi_edit",
-        {"source": stiff, "ops": [{"op": "groove", "from": waltz}], "dry_run": True},
-    )
-    assert result.is_error and "time signature" in data
-
-
-async def test_ops_apply_in_order_and_report(call_tool, fx, tmp_path) -> None:
-    data, out = await _edit(
-        call_tool,
-        tmp_path,
-        str(fx.smf_two_tracks),
-        [{"op": "split_by_pitch", "track": "bass", "split_pitch": 40}, {"op": "merge_tracks"}],
-    )
-    assert [a["op"] for a in data["applied"]] == ["split_by_pitch", "merge_tracks"]
-    assert data["notes_before"] == data["notes_after"] == 17
-    assert [t.name for t in out.tracks] == ["bass high", "drums"]
-
-
-# --- midi_edit: outputs -----------------------------------------------------------------
-
-
-async def test_output_kind_follows_the_input(call_tool, fx) -> None:
-    data, _ = await call_tool(
-        "midi_edit", {"source": str(fx.smf_two_tracks), "ops": [{"op": "retime", "factor": 1}]}
-    )
-    path = Path(data["files"][0]["path"])
-    assert path.suffix == ".mid" and path.name.startswith("smf_two_tracks.edit.retime")
-    data, _ = await call_tool("midi_edit", {"source": _score(), "ops": []})
-    assert data["files"][0]["kind"] == "score" and data["files"][0]["path"].endswith(".json")
-    assert "format conversion" in data["summary"]
-
-
-async def test_empty_ops_converts_and_dry_run_writes_nothing(call_tool, fx, tmp_path) -> None:
-    out = tmp_path / "converted.json"
-    _, result = await call_tool(
-        "midi_edit", {"source": str(fx.smf_two_tracks), "ops": [], "output": str(out)}
-    )
-    assert result.is_error is False
-    converted = load_source("test", str(out))
-    assert [t.name for t in converted.tracks] == ["bass", "drums"]
-    target = tmp_path / "never.mid"
-    data, result = await call_tool(
-        "midi_edit",
-        {
-            "source": str(fx.smf_two_tracks),
-            "ops": [{"op": "transpose", "semitones": 1}],
-            "output": str(target),
-            "dry_run": True,
-        },
-    )
-    assert result.is_error is False and not target.exists()
-    assert data["files"][0]["path"] == str(target)
-
-
-# --- midi_render ------------------------------------------------------------------------
-
-
-async def test_render_writes_audio_of_the_right_length(call_tool, fx, tmp_path) -> None:
-    out = tmp_path / "song.wav"
-    data, result = await call_tool(
-        "midi_render", {"source": str(fx.smf_two_tracks), "output": str(out)}
-    )
-    assert result.is_error is False, data
-    info = sf.info(out)
-    expected = 3.0 + 3.25 * 60 / 90 + 2.0
-    assert info.samplerate == 48000 and info.channels == 2
-    assert info.duration == pytest.approx(expected, abs=0.05)
-    peak = float(abs(sf.read(out)[0]).max())
-    assert peak > 0.01
-    assert data["instruments"] == [
-        {"track": "bass", "instrument": "gm"},
-        {"track": "drums", "instrument": "gm"},
+def test_quantize_moves_notes_to_the_grid() -> None:
+    notes = [
+        {"pitch": 60, "start_ppq": 0.07, "length_ppq": 0.9, "velocity": 90},
+        {"pitch": 62, "start_ppq": 1.2, "length_ppq": 0.9, "velocity": 90},
     ]
-    assert data["files"][0]["path"] == str(out)
+    piece, _ = _edit_parts(
+        [{"notes": notes}], [{"op": "quantize", "grid": "1/4", "strength_ratio": 1}]
+    )
+    assert [(n["start_ppq"], n["length_ppq"]) for n in piece.parts[0].notes] == [
+        (0.0, 1.0),
+        (1.0, 1.0),
+    ]
+    half, _ = _edit_parts(
+        [{"notes": notes[:1]}], [{"op": "quantize", "grid": "1/4", "strength_ratio": 0.5}]
+    )
+    assert half.parts[0].notes[0]["start_ppq"] == pytest.approx(0.035)
+    swung, _ = _edit_parts(
+        [{"notes": [{"pitch": 60, "start_ppq": 0.5, "length_ppq": 0.25}]}],
+        [{"op": "quantize", "grid": "1/8", "swing_ratio": 1}],
+    )
+    assert swung.parts[0].notes[0]["start_ppq"] == pytest.approx(0.5 + 0.5 / 2)
 
 
-async def test_render_options(call_tool, fx, tmp_path) -> None:
-    out = tmp_path / "lead.flac"
-    data, result = await call_tool(
-        "midi_render",
+def test_velocity_modes() -> None:
+    notes = [
+        {"pitch": 60 + i, "start_ppq": i, "length_ppq": 1, "velocity": v}
+        for i, v in enumerate((40, 80, 120))
+    ]
+    source = [{"notes": notes}]
+    piece, _ = _edit_parts(source, [{"op": "velocity", "scale_ratio": 2}])
+    assert [n["velocity"] for n in piece.parts[0].notes] == [80, 127, 127]
+    piece, _ = _edit_parts(source, [{"op": "velocity", "compress_ratio": 1}])
+    assert {n["velocity"] for n in piece.parts[0].notes} == {80}
+    piece, _ = _edit_parts(source, [{"op": "velocity", "velocity": 64}])
+    assert {n["velocity"] for n in piece.parts[0].notes} == {64}
+
+
+def test_filter_pitch_and_range() -> None:
+    piece, state = _edit_parts(
+        [_lead(50, 60, 70, 80)],
+        [
+            {"op": "filter", "pitch_min": 55, "pitch_max": 75},
+            {"op": "filter", "range": {"start_ppq": 2, "end_ppq": 4}},
+        ],
+    )
+    assert _pitches(piece) == [70]
+    assert state.applied[0]["detail"] == "kept 2 of 4 notes"
+
+
+def test_transform_invert_and_retrograde() -> None:
+    piece, _ = _edit_parts([_lead(60, 62, 64)], [{"op": "transform", "kind": "invert"}])
+    assert _pitches(piece) == [60, 58, 56]
+    piece, _ = _edit_parts([_lead(60, 62, 64)], [{"op": "transform", "kind": "retrograde"}])
+    assert _pitches(piece) == [64, 62, 60]
+    with pytest.raises(midi.ToolError, match="outside 0-127"):
+        _edit_parts([_lead(10, 120)], [{"op": "transform", "kind": "invert", "pivot": 0}])
+
+
+def test_arpeggiate_spreads_a_chord_over_its_length() -> None:
+    chord = [
+        {"pitch": p, "start_ppq": 0, "length_ppq": 1, "velocity": 70 + p % 7} for p in (60, 64, 67)
+    ]
+    piece, _ = _edit_parts(
+        [{"notes": chord}], [{"op": "arpeggiate", "pattern": "up", "rate": "1/8"}]
+    )
+    assert [(n["pitch"], n["start_ppq"], n["length_ppq"]) for n in piece.parts[0].notes] == [
+        (60, 0.0, 0.5),
+        (64, 0.5, 0.5),
+    ]
+    piece, _ = _edit_parts(
+        [{"notes": chord}], [{"op": "arpeggiate", "pattern": "upDown", "rate": "1/16"}]
+    )
+    assert _pitches(piece) == [60, 64, 67, 64]
+
+
+def test_humanize_is_seeded_and_keeps_notes() -> None:
+    source = [_lead(60, 62, 64, 65)]
+    a, _ = _edit_parts(source, [{"op": "humanize", "seed": 3}])
+    b, _ = _edit_parts(source, [{"op": "humanize", "seed": 3}])
+    c, _ = _edit_parts(source, [{"op": "humanize", "seed": 4}])
+    starts = lambda piece: [n["start_ppq"] for n in piece.parts[0].notes]  # noqa: E731
+    assert starts(a) == starts(b) != starts(c)
+    assert sorted(_pitches(a)) == [60, 62, 64, 65]
+    assert all(abs(s - i) <= 0.02 + 1e-9 for i, s in enumerate(starts(a)) if s)
+
+
+def test_fold_to_range_moves_notes_by_octaves() -> None:
+    piece, _ = _edit_parts([_lead(20, 100)], [{"op": "foldToRange", "instrument": "bass4"}])
+    low, high = _pitches(piece)
+    assert 28 <= low <= 67 and 28 <= high <= 67 and low % 12 == 20 % 12 and high % 12 == 100 % 12
+    with pytest.raises(midi.ToolError, match="unknown instrument 'tuba'"):
+        _edit_parts([_lead(60)], [{"op": "foldToRange", "instrument": "tuba"}])
+
+
+def test_groove_takes_the_feel_of_another_source() -> None:
+    donor = [
         {
-            "source": str(fx.smf_two_tracks),
-            "instruments": {"bass": "warm-pad", "*": "gm"},
-            "sample_rate": 22050,
-            "tail_seconds": 0,
+            "notes": [
+                {"pitch": 36, "start_ppq": i + (0.15 if i % 2 else 0), "length_ppq": 0.25}
+                for i in range(8)
+            ]
+        }
+    ]
+    ops = [{"op": "groove", "reference": donor, "subdivision": "1/16"}]
+    straight = [
+        {"notes": [{"pitch": 42, "start_ppq": i * 0.5, "length_ppq": 0.25} for i in range(8)]}
+    ]
+    piece, state = _edit_parts(straight, ops)
+    assert len(piece.parts[0].notes) == 8
+    assert state.applied[0]["op"] == "groove"
+    mismatch = [{"notes": donor[0]["notes"]}]
+    bad_meter = midi.MidiEditInput.model_validate({"source": mismatch, "ops": ops})
+    piece = midi.load_piece("midi_edit", bad_meter.source)
+    piece.meter[0]["numerator"] = 3
+    with pytest.raises(midi.ToolError, match="same time signature"):
+        midi._apply_all(piece, piece.parts, list(bad_meter.ops), ToolContext("midi_edit"))
+
+
+def test_track_selection_limits_the_ops() -> None:
+    source = [_lead(60), {"name": "bass", "notes": _notes(36)}]
+    piece, state = _edit_parts(source, [{"op": "transpose", "shift_semitones": 12}], track="bass")
+    assert _pitches(piece, 0) == [60] and _pitches(piece, 1) == [48]
+    assert state.applied[0]["tracks"] == ["bass"]
+
+
+def test_channels_survive_a_libcantus_round_trip() -> None:
+    source = [
+        {
+            "name": "two channels",
+            "notes": _notes(60, 62, 64),
+        }
+    ]
+    piece = midi.load_piece(
+        "midi_edit",
+        midi.MidiEditInput.model_validate({"source": source, "ops": [{"op": "humanize"}]}).source,
+    )
+    piece.parts[0].notes[1]["channel"] = 3
+    model = midi.MidiEditInput.model_validate(
+        {"source": source, "ops": [{"op": "humanize", "seed": 1}]}
+    )
+    midi._apply_all(piece, piece.parts, list(model.ops), ToolContext("midi_edit"))
+    assert sorted((n["pitch"], n["channel"]) for n in piece.parts[0].notes) == [
+        (60, 0),
+        (62, 3),
+        (64, 0),
+    ]
+
+
+# --- midi_edit: tool --------------------------------------------------------------------
+
+
+async def test_edit_inline_writes_a_new_mid(call_tool, tmp_path) -> None:
+    out = tmp_path / "edited.mid"
+    data, result = await call_tool(
+        "midi_edit",
+        {
+            "source": [_lead(60, 62, 64)],
+            "ops": [{"op": "transpose", "shift_semitones": 2}, {"op": "filter", "pitch_min": 63}],
             "output": str(out),
         },
     )
     assert result.is_error is False, data
-    info = sf.info(out)
-    assert info.samplerate == 22050 and info.format == "FLAC"
-    assert info.duration == pytest.approx(3.0 + 3.25 * 60 / 90, abs=0.05)
-    assert {"track": "bass", "instrument": "warm-pad"} in data["instruments"]
+    assert [p for p, *_ in _read_back(out)] == [64, 66]
+    assert data["n_notes_before"] == 3 and data["n_notes_after"] == 2
+    assert [a["op"] for a in data["applied"]] == ["transpose", "filter"]
+    assert data["files"][0] == {"path": str(out), "kind": "midi", "format": "mid"}
+    assert data["tracks"][0]["pitch_low"] == 64
 
 
-async def test_render_dry_run(call_tool, fx, tmp_path) -> None:
-    out = tmp_path / "plan.wav"
+async def test_edit_dry_run_and_auto_name(call_tool, output_dir) -> None:
     data, result = await call_tool(
-        "midi_render", {"source": str(fx.smf_two_tracks), "output": str(out), "dry_run": True}
+        "midi_edit",
+        {"source": [_lead(60)], "ops": [{"op": "velocity", "velocity": 40}], "dry_run": True},
     )
-    assert result.is_error is False and not out.exists()
-    assert data["files"][0]["path"] == str(out) and data["sample_rate"] == 48000
+    assert result.is_error is False
+    assert data["files"][0]["path"].endswith("inline.edit.mid")
+    assert not output_dir.exists() or not list(output_dir.iterdir())
 
 
-async def test_render_rejections(call_tool, fx, tmp_path) -> None:
-    src = str(fx.smf_two_tracks)
+async def test_edit_warns_when_nothing_changes(call_tool) -> None:
+    data, _ = await call_tool(
+        "midi_edit",
+        {
+            "source": [_lead(60)],
+            "ops": [{"op": "transpose", "shift_semitones": 0}],
+            "dry_run": True,
+        },
+    )
+    assert "the ops changed no notes" in data["warnings"]
+
+
+@pytest.mark.parametrize(
+    ("ops", "message"),
+    [
+        ([], "at least 1"),
+        ([{"op": "transpose"}], "exactly one of shift_semitones, interval, to_key"),
+        ([{"op": "transpose", "shift_semitones": 1, "diatonic": True}], "diatonic needs"),
+        ([{"op": "velocity", "scale_ratio": 1, "velocity": 3}], "exactly one of scale_ratio"),
+        ([{"op": "filter"}], "at least one of"),
+        ([{"op": "filter", "pitch_min": 70, "pitch_max": 60}], "above pitch_max"),
+        ([{"op": "quantize", "grid": "1/3"}], "grid"),
+        ([{"op": "arpeggiate", "pattern": "sideways"}], "pattern"),
+        ([{"op": "tempo"}], "op"),
+        ([{"op": "transpose", "shift_semitones": 1.5}], "integer"),
+        ([{"op": "transpose", "shift_semitones": 97}], "less than or equal to 96"),
+        ([{"op": "quantize", "strength_ratio": float("nan")}], "valid number"),
+    ],
+)
+async def test_edit_rejects_bad_ops(call_tool, ops: list, message: str) -> None:
+    data, result = await call_tool("midi_edit", {"source": [_lead(60)], "ops": ops})
+    assert result.is_error is True
+    assert message in data
+
+
+async def test_edit_op_limit(call_tool) -> None:
+    op = {"op": "transpose", "shift_semitones": 0}
+    _, result = await call_tool(
+        "midi_edit", {"source": [_lead(60)], "ops": [op] * 64, "dry_run": True}
+    )
+    assert result.is_error is False
+    data, result = await call_tool("midi_edit", {"source": [_lead(60)], "ops": [op] * 65})
+    assert result.is_error is True and "at most 64" in data
+
+
+async def test_edit_output_extension_follows_the_source(call_tool, fx) -> None:
+    ops = [{"op": "transpose", "shift_semitones": 1}]
     data, result = await call_tool(
-        "midi_render", {"source": src, "instruments": {"bas": "gm"}, "dry_run": False}
+        "midi_edit", {"source": [_lead(60)], "ops": ops, "output": "x.sonare.json"}
     )
-    assert result.is_error and "bass" in data
+    assert result.is_error is True and "must end in .mid" in data
     data, result = await call_tool(
-        "midi_render", {"source": src, "instruments": {"*": "warm-padd"}}
+        "midi_edit", {"source": str(fx.project_song), "ops": ops, "output": "x.mid"}
     )
-    assert result.is_error and "warm-pad" in data
+    assert result.is_error is True and ".sonare.json" in data
+
+
+@refusal_only
+async def test_edit_of_a_file_names_the_missing_entry(call_tool, fx) -> None:
+    ops = [{"op": "transpose", "shift_semitones": 1}]
+    for source in (fx.smf_two_tracks, fx.project_song):
+        data, result = await call_tool("midi_edit", {"source": str(source), "ops": ops})
+        assert result.is_error is True
+        assert "needs libsonare Project.midi_events" in data
+
+
+@needs_midi_events
+async def test_edit_project_rewrites_one_track_in_place(call_tool, fx, tmp_path) -> None:
+    target = tmp_path / "song.sonare.json"
+    target.write_bytes(Path(fx.project_song).read_bytes())
     data, result = await call_tool(
-        "midi_render", {"source": src, "soundfont": str(tmp_path / "none.sf2")}
+        "midi_edit",
+        {
+            "source": str(target),
+            "track": "bass",
+            "ops": [{"op": "transpose", "shift_semitones": 12}],
+        },
     )
-    assert result.is_error and "no such file" in data
-    data, result = await call_tool("midi_render", {"source": {"tracks": []}})
-    assert result.is_error and "no notes" in data
-    for bad in (
-        {"source": src, "tail_seconds": -1},
-        {"source": src, "tail_seconds": 61},
-        {"source": src, "sample_rate": 100},
-        {"source": src, "sample_rate": 44100.5},
-        {"source": src, "format": "opus", "sample_rate": 44100},
-    ):
-        _, result = await call_tool("midi_render", bad)
-        assert result.is_error, bad
-
-
-# --- budget ------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("tool", midi.tools(), ids=lambda t: t.name)
-async def test_budget_probe_stays_inside_the_budget(call_tool, fx, tool: ToolDef) -> None:
-    data, result = await call_tool(tool.name, tool.budget_probe(fx))
     assert result.is_error is False, data
-    text = next(b.text for b in result.content if b.type == "text")
-    assert len(text) <= 20000
+    assert data["files"][0]["path"] == str(target)
+    after, _ = await call_tool("midi_read", {"source": str(target), "track": "bass"})
+    assert after["tracks"][0]["pitch_low"] == 41 + 12
 
 
-async def test_read_probe_truncates_with_a_cursor(call_tool, fx) -> None:
-    tool = next(t for t in midi.tools() if t.name == "midi_read")
-    data, _ = await call_tool("midi_read", tool.budget_probe(fx))
-    cut = next(t for t in data["truncated"] if t["field"] == "notes")
-    assert cut["returned"] == len(data["notes"]) < cut["total"]
-    assert cut["next_offset"] == len(data["notes"])
+@needs_midi_events
+async def test_edit_smf_keeps_tempo_and_meter(call_tool, fx, tmp_path) -> None:
+    out = tmp_path / "edited.mid"
+    _, result = await call_tool(
+        "midi_edit",
+        {
+            "source": str(fx.smf_two_tracks),
+            "ops": [{"op": "transpose", "shift_semitones": 2}],
+            "output": str(out),
+        },
+    )
+    assert result.is_error is False
+    project = libsonare.Project()
+    project.import_smf(out.read_bytes())
+    assert [round(s["bpm"], 3) for s in project.tempo_segments()] == [120.0, 90.0]

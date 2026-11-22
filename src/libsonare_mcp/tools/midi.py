@@ -1,378 +1,704 @@
-"""MIDI tools: midi_read, midi_write, midi_edit and midi_render.
+"""MIDI tools: midi_read, midi_write and midi_edit.
 
-Thin tool surface over ``core.score``: sources load through ``load_source``, edits are
-the pure note transforms there plus libcantus (humanize, groove, key-aware shifts, range
-folding), and writing goes through ``write_score_outputs`` / ``write_audio_output``.
-Times are quarter-note beats. A track selector (``tracks``) takes names or 0-based
-indices; an op without one applies to every track, and drum tracks are left alone by the
-ops that make no sense on them. Libcantus and libsonare calls run in worker threads.
+Notes are read from, and written back to, a libsonare Project: a .mid file is imported into a
+scratch Project, a project file is loaded as it is, and inline tracks are plain data. Reading
+the notes of a file needs ``Project.midi_events``; where this libsonare lacks it the call is
+refused naming the entry. Positions are quarter notes (PPQ); ``*_sec`` twins appear when this
+libsonare converts PPQ to seconds. A note is ``{pitch, start_ppq, length_ppq, velocity,
+channel}`` and the edit ops are pure transforms over those rows (libcantus for humanize,
+groove, key-aware shifts and range folding). Editing a project rewrites one MIDI clip per
+track in place (or into ``output``); editing a .mid or inline tracks writes a new .mid.
 """
 
 from __future__ import annotations
 
 import math
+import re
+from collections import defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import libcantus
 import libsonare
-import numpy as np
 from pydantic import Field, model_validator
 
-from ..core import jobs
-from ..core.audio_io import (
-    MAX_SAMPLE_RATE,
-    MIN_SAMPLE_RATE,
-    AudioWriteArgs,
-    max_heavy_seconds,
-    output_tag,
-    plan_audio_output,
-    write_audio_output,
-)
+from ..core import jobs, paths
 from ..core.catalog import PLAYABILITY_PROFILES, cantus, instrument_profile
-from ..core.errors import ToolError, is_library_error
-from ..core.paths import resolve_input
-from ..core.schema import (
-    DETAIL_FIELD,
-    Detail,
-    Fixtures,
-    StrictModel,
-    ToolContext,
-    ToolDef,
-    ToolResult,
+from ..core.errors import ToolError, unknown_name_message
+from ..core.project import (
+    PROJECT_SUFFIX,
+    LoadedProject,
+    load,
+    notes,
+    read_tempo,
+    read_time_signatures,
+    reference_kind,
+    replace_notes,
+    save,
+    summary,
 )
-from ..core.score import (
-    GM,
-    GRID_HELP,
-    SOURCE_HELP,
-    Note,
-    Score,
-    SymbolicWriteArgs,
-    Track,
-    arpeggiate,
-    beats_to_seconds,
-    load_source,
-    merge_tracks,
-    parse_grid,
-    quantize,
-    render_audio,
-    retime,
-    select_tracks,
-    split_by_pitch,
-    transform,
-    velocity,
-    write_score_outputs,
-)
+from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
 
-SourceArg = str | dict[str, Any] | list[dict[str, Any]]
-TrackRef = str | int
+READ = "midi_read"
+WRITE = "midi_write"
+EDIT = "midi_edit"
 
 MAX_OFFSET = 2**31 - 1
 MAX_LIMIT = 1000
 MAX_SEED = 0xFFFFFFFF
-MAX_TAIL_SECONDS = 60.0
+MAX_OPS = 64
+MAX_NOTES = 100000
+MAX_TRACKS = 64
+DEFAULT_LIMIT = 200
+DEFAULT_VELOCITY = 96
+DEFAULT_TEMPO_BPM = 120.0
+DRUM_CHANNEL = 9
+TICKS_PER_QUARTER = 480
 GRID_PATTERN = r"^1/(1|2|4|8|16|32|64)[t.]?$"
 GROOVE_PATTERN = r"^1/(4|8|16|32|64)$|^1/(8|16|32)t$"
 INTERVAL_PATTERN = r"^-?(?:P|M|m|AA|A|dd|d)[1-9][0-9]*$"
 FOLD_INSTRUMENTS = tuple(n for n in PLAYABILITY_PROFILES if n != "drums")
 _PC_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _LETTER_PC = (0, 2, 4, 5, 7, 9, 11)
+_GRID = re.compile(r"^1/(1|2|4|8|16|32|64)([t.]?)$")
+_PITCHED_OPS = ("transpose", "transform", "arpeggiate", "foldToRange")
+MINOR_MASK = 1453
 
-_SOURCE_FIELD = Field(description=SOURCE_HELP)
-_TRACKS_READ_HELP = (
-    "Track names or 0-based indices to include (default: every track); an unknown name "
-    "is an error with suggestions."
+NAMING_ALLOW: dict[str, str] = {
+    "pitch_min": "lowest MIDI note number to keep",
+    "pitch_max": "highest MIDI note number to keep",
+    "pivot": "MIDI note number the inversion mirrors around",
+    "bar": "1-based bar number, a position index",
+    "beat": "1-based beat number inside the bar, a position index",
+    "pitch_low": "lowest MIDI note number of a track",
+    "pitch_high": "highest MIDI note number of a track",
+    "velocity_min": "lowest MIDI velocity of a track",
+    "velocity_max": "highest MIDI velocity of a track",
+    "velocity_mean": "mean MIDI velocity of a track",
+}
+
+SOURCE_HELP = (
+    "A .mid/.midi file path, a project file path (.sonare.json) or inline tracks "
+    "[{name?, program?, channel?, is_drum?, notes: [{pitch, start_ppq, length_ppq, "
+    "velocity}]}]. Track ids of a file are the core's (1, 2, ...); inline tracks count from 1."
 )
+TRACK_HELP = "Track to use: its id (integer from 1) or its unique name. Omit for every track."
+
+
+# --- inline notes -----------------------------------------------------------------------
+
+
+class InlineNote(StrictModel):
+    """One note of an inline track."""
+
+    pitch: int = Field(ge=0, le=127, description="MIDI pitch 0-127 (60 = middle C).")
+    start_ppq: float = Field(ge=0, description="Start in quarter notes.")
+    length_ppq: float = Field(gt=0, description="Length in quarter notes.")
+    velocity: int = Field(
+        default=DEFAULT_VELOCITY,
+        ge=1,
+        le=127,
+        description="Velocity 1-127 (default 96); 0 is refused because MIDI 1.0 reads it as a "
+        "note-off.",
+    )
+
+
+class InlineTrack(StrictModel):
+    """An inline track: notes with the instrument they play."""
+
+    name: str | None = Field(default=None, description="Track name (default 'track N').")
+    program: int = Field(default=0, ge=0, le=127, description="General MIDI program 0-127.")
+    channel: int | None = Field(
+        default=None,
+        ge=0,
+        le=15,
+        description="MIDI channel 0-15; 9 for drums. Default: 9 for drum tracks, else the "
+        "lowest free channel.",
+    )
+    is_drum: bool = Field(default=False, description="A drum track (channel 9).")
+    notes: list[InlineNote] = Field(max_length=MAX_NOTES, description="The track's notes.")
+
+    @model_validator(mode="after")
+    def _channel(self) -> InlineTrack:
+        if self.is_drum and self.channel not in (None, DRUM_CHANNEL):
+            raise ValueError(f"a drum track plays on channel 9, not {self.channel}")
+        if not self.is_drum and self.channel == DRUM_CHANNEL:
+            raise ValueError("channel 9 is the drum channel; set is_drum: true on the track")
+        return self
+
+
+Source = str | Annotated[list[InlineTrack], Field(min_length=1, max_length=MAX_TRACKS)]
+TrackRef = int | str
+
+
+class PpqRange(StrictModel):
+    """A half-open window in quarter notes."""
+
+    start_ppq: float = Field(ge=0, description="Window start in quarter notes.")
+    end_ppq: float = Field(gt=0, description="Window end in quarter notes; after start_ppq.")
+
+    @model_validator(mode="after")
+    def _ordered(self) -> PpqRange:
+        if self.end_ppq <= self.start_ppq:
+            raise ValueError(
+                f"end_ppq ({self.end_ppq}) must be greater than start_ppq ({self.start_ppq})"
+            )
+        return self
+
+
+class TempoSegment(StrictModel):
+    """One tempo segment."""
+
+    start_ppq: float = Field(ge=0, description="Start in quarter notes; the first must be 0.")
+    tempo_bpm: float = Field(gt=0, le=1000, description="Quarter notes per minute.")
+    end_tempo_bpm: float | None = Field(
+        default=None, gt=0, le=1000, description="Tempo at the segment end for a ramp."
+    )
+
+
+class MeterSegment(StrictModel):
+    """One time-signature segment."""
+
+    start_ppq: float = Field(ge=0, description="Start in quarter notes; the first must be 0.")
+    numerator: int = Field(ge=1, le=32, description="Beats per bar (1-32).")
+    denominator: int = Field(description="Beat unit: 1, 2, 4, 8, 16 or 32.")
+
+    @model_validator(mode="after")
+    def _unit(self) -> MeterSegment:
+        if self.denominator not in (1, 2, 4, 8, 16, 32):
+            raise ValueError(f"denominator {self.denominator} must be 1, 2, 4, 8, 16 or 32")
+        return self
+
+
+# --- the in-memory piece ----------------------------------------------------------------
+
+
+@dataclass
+class Part:
+    """One track's notes; ``id`` is the core track id (inline tracks count from 1)."""
+
+    id: int
+    name: str
+    program: int | None
+    notes: list[dict[str, Any]]
+
+    @property
+    def channel(self) -> int:
+        return int(self.notes[0]["channel"]) if self.notes else 0
+
+    @property
+    def is_drum(self) -> bool:
+        return bool(self.notes) and all(n["channel"] == DRUM_CHANNEL for n in self.notes)
+
+
+@dataclass
+class Piece:
+    """A source's tracks, maps and (for files) the Project holding them."""
+
+    kind: Literal["inline", "midi", "project"]
+    stem: str
+    parts: list[Part]
+    tempo: list[dict[str, float]]
+    meter: list[dict[str, float | int]]
+    project: libsonare.Project | None = None
+    loaded: LoadedProject | None = None
+    warnings: list[str] = field(default_factory=list)
+
+    def pick(self, tool: str, ref: TrackRef | None) -> list[Part]:
+        """The parts ``ref`` names (all parts for ``None``)."""
+        if ref is None:
+            return list(self.parts)
+        if isinstance(ref, int):
+            hits = [p for p in self.parts if p.id == ref]
+            if not hits:
+                ids = ", ".join(str(p.id) for p in self.parts)
+                raise ToolError(
+                    f"{tool}: there is no track with id {ref}. Pass one of the ids {ids}, or a "
+                    "track name."
+                )
+            return hits
+        hits = [p for p in self.parts if p.name == ref]
+        if not hits:
+            raise ToolError(
+                f"{tool}: "
+                + unknown_name_message("track", ref, [p.name for p in self.parts])
+                + ". Pass a name from the file or a track id."
+            )
+        if len(hits) > 1:
+            ids = ", ".join(str(p.id) for p in hits)
+            raise ToolError(
+                f"{tool}: the name '{ref}' matches several tracks (ids {ids}). Pass the id."
+            )
+        return hits
+
+
+def _inline_parts(tracks: Sequence[InlineTrack]) -> list[Part]:
+    used = {t.channel for t in tracks if t.channel is not None}
+    parts: list[Part] = []
+    for index, track in enumerate(tracks, start=1):
+        if track.is_drum:
+            channel = DRUM_CHANNEL
+        elif track.channel is not None:
+            channel = track.channel
+        else:
+            channel = next(c for c in range(16) if c != DRUM_CHANNEL and c not in used)
+            used.add(channel)
+        rows = [
+            {
+                "pitch": n.pitch,
+                "start_ppq": n.start_ppq,
+                "length_ppq": n.length_ppq,
+                "velocity": n.velocity,
+                "channel": channel,
+            }
+            for n in sorted(track.notes, key=lambda n: (n.start_ppq, n.pitch))
+        ]
+        parts.append(Part(index, track.name or f"track {index}", track.program, rows))
+    if sum(len(p.notes) for p in parts) > MAX_NOTES:
+        raise ToolError(
+            f"inline tracks hold more than {MAX_NOTES} notes. Pass a .mid file or a project file."
+        )
+    return parts
+
+
+def _project_parts(tool: str, project: libsonare.Project) -> list[Part]:
+    midi_clips = {c.track_id for c in project.clips() if c.source_kind == "midi"}
+    wanted = [t for t in project.tracks() if t.kind == "midi" or t.id in midi_clips]
+    programs: dict[int, int | None] = {}
+    if wanted:
+        rows = summary(project)["tracks"]
+        programs = {r["id"]: r.get("instrument", {}).get("program") for r in rows}
+    return [
+        Part(
+            t.id,
+            t.name or f"track {t.id}",
+            programs.get(t.id),
+            [dict(n) for n in notes(tool, project, t.id)],
+        )
+        for t in wanted
+    ]
+
+
+def load_piece(tool: str, source: Source) -> Piece:
+    """Read ``source`` (file path or inline tracks) into a :class:`Piece`."""
+    if not isinstance(source, str):
+        parts = _inline_parts(source)
+        tempo = [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
+        meter: list[dict[str, float | int]] = [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]
+        return Piece("inline", "inline", parts, tempo, meter)
+    kind, path = reference_kind(tool, source)
+    if kind == "audio":
+        raise ToolError(
+            f"{tool}: {path.name} is an audio file. Pass a .mid file, a project file or inline "
+            "tracks; audio_transcribe turns audio into a .mid."
+        )
+    loaded: LoadedProject | None = None
+    if kind == "midi":
+        project = libsonare.Project()
+        project.import_smf(path.read_bytes())
+        stem, warnings = path.stem, []
+    else:
+        loaded = load(tool, path)
+        project, warnings = loaded.project, list(loaded.warnings)
+        stem = path.name.removesuffix(PROJECT_SUFFIX)
+    parts = _project_parts(tool, project)
+    tempo, meter = read_tempo(project), read_time_signatures(project)
+    if not tempo:
+        tempo = [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
+    if not meter:
+        meter = [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]
+    return Piece(kind, stem, parts, tempo, meter, project, loaded, warnings)
+
+
+def _core_tempo(rows: Sequence[dict[str, float]]) -> list[dict[str, float]]:
+    return [
+        {"start_ppq": r["start_ppq"], "bpm": r["tempo_bpm"], "end_bpm": r.get("end_tempo_bpm", 0.0)}
+        for r in rows
+    ]
+
+
+def _tick(ppq: float) -> int:
+    return round(ppq * TICKS_PER_QUARTER)
+
+
+def smf_bytes(
+    parts: Sequence[Part],
+    tempo: Sequence[dict[str, float]],
+    meter: Sequence[dict[str, float | int]],
+) -> bytes:
+    """A Standard MIDI File with one MIDI clip per part."""
+    project = libsonare.Project()
+    project.set_tempo_segments(_core_tempo(tempo))
+    project.set_time_signatures([dict(m) for m in meter])
+    for part in parts:
+        marked: list[tuple[int, int, libsonare.ProjectMidiEvent]] = []
+        if part.program is not None:
+            marked.append(
+                (0, 0, libsonare.Project.midi_program(0.0, 0, part.channel, part.program))
+            )
+        last = 0
+        for n in part.notes:
+            on = _tick(n["start_ppq"])
+            off = max(on + 1, _tick(n["start_ppq"] + n["length_ppq"]))
+            last = max(last, off)
+            channel, pitch = int(n["channel"]), int(n["pitch"])
+            note_on = libsonare.Project.midi_note_on(
+                on / TICKS_PER_QUARTER, 0, channel, pitch, int(n["velocity"])
+            )
+            note_off = libsonare.Project.midi_note_off(off / TICKS_PER_QUARTER, 0, channel, pitch)
+            marked.append((on, 2, note_on))
+            marked.append((off, 1, note_off))
+        marked.sort(key=lambda m: (m[0], m[1]))
+        made = project.add_midi_clip(0.0, (last + 1) / TICKS_PER_QUARTER)
+        project.rename_track(made.track_id, part.name)
+        project.set_midi_events(made.clip_id, [m[2] for m in marked])
+    return project.export_smf()
+
+
+# --- shared summaries -------------------------------------------------------------------
 
 
 def _pitch_name(pitch: int) -> str:
     return f"{_PC_NAMES[pitch % 12]}{pitch // 12 - 1}"
 
 
-def _stem(source: Any) -> str:
-    return Path(source).stem if isinstance(source, str) and source else "score"
-
-
-def _is_midi_path(source: Any) -> bool:
-    return isinstance(source, str) and Path(source).suffix.lower() in (".mid", ".midi")
-
-
 def _fmt(x: float) -> str:
     return f"{x:.3f}".rstrip("0").rstrip(".")
 
 
-class BeatRange(StrictModel):
-    """A half-open window in quarter-note beats."""
+def _seconds_fn(tempo: Sequence[dict[str, float]]) -> Callable[[float], float] | None:
+    """PPQ to seconds through the tempo map, or ``None`` where this libsonare cannot."""
+    scratch = libsonare.Project()
+    convert = getattr(scratch, "ppq_to_seconds", None)
+    if convert is None:
+        return None
+    scratch.set_tempo_segments(_core_tempo(tempo))
+    return convert
 
-    start_beat: float = Field(
-        ge=0, allow_inf_nan=False, description="Window start in quarter-note beats."
-    )
-    end_beat: float = Field(
-        gt=0,
-        allow_inf_nan=False,
-        description="Window end in quarter-note beats; must be after start_beat.",
-    )
 
-    @model_validator(mode="after")
-    def _ordered(self) -> BeatRange:
-        if self.end_beat <= self.start_beat:
-            raise ValueError(
-                f"end_beat ({self.end_beat}) must be greater than start_beat ({self.start_beat})"
+def _bar_beat(meter: Sequence[dict[str, float | int]], ppq: float) -> tuple[int, float]:
+    """1-based bar and 1-based beat in the meter's own unit (the 3 of 6/8 is an eighth)."""
+    bars_before = 0.0
+    for k, sig in enumerate(meter):
+        bar = float(sig["numerator"]) * 4.0 / float(sig["denominator"])
+        nxt = float(meter[k + 1]["start_ppq"]) if k + 1 < len(meter) else math.inf
+        if ppq < nxt - 1e-9:
+            into = (ppq - float(sig["start_ppq"])) / bar
+            whole = math.floor(into + 1e-9)
+            rest = (into - whole) * bar
+            return int(bars_before + whole) + 1, round(
+                1.0 + rest * float(sig["denominator"]) / 4.0, 4
             )
-        return self
+        bars_before += (nxt - float(sig["start_ppq"])) / bar
+    return 1, 1.0
 
 
-def _tracks_field(what: str = "the op applies to") -> Any:
-    return Field(
-        default=None,
-        min_length=1,
-        description=f"Track names or 0-based indices {what} (default: every track).",
-    )
-
-
-# --- shared score summaries ------------------------------------------------------------
-
-
-def _gm_name(track: Track) -> str:
-    if track.is_drum:
+def _gm_name(part: Part) -> str | None:
+    if part.is_drum:
         return "GM drum kit"
-    return libsonare.Project.gm_instrument_name(track.program) or f"program {track.program}"
+    if part.program is None:
+        return None
+    return libsonare.Project.gm_instrument_name(part.program) or f"program {part.program}"
 
 
-def _track_rows(score: Score, indices: list[int], detail: Detail) -> list[dict[str, Any]]:
-    rows = []
-    for i in indices:
-        t = score.tracks[i]
+def _track_rows(parts: Sequence[Part], full: bool) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for p in parts:
         row: dict[str, Any] = {
-            "index": i,
-            "name": t.name,
-            "channel": t.channel,
-            "program": t.program,
-            "program_name": _gm_name(t),
-            "is_drum": t.is_drum,
-            "note_count": len(t.notes),
+            "id": p.id,
+            "name": p.name,
+            "channel": p.channel,
+            "program": p.program,
+            "program_name": _gm_name(p),
+            "is_drum": p.is_drum,
+            "n_notes": len(p.notes),
         }
-        if t.notes:
-            pitches = [n.pitch for n in t.notes]
-            row["pitch_range"] = {
-                "low": min(pitches),
-                "high": max(pitches),
-                "low_name": _pitch_name(min(pitches)),
-                "high_name": _pitch_name(max(pitches)),
-            }
-            row["start_beat"] = min(n.start_beat for n in t.notes)
-            row["end_beat"] = max(n.end_beat for n in t.notes)
-            if detail == "full":
-                vel = [n.velocity for n in t.notes]
-                row["velocity"] = {
-                    "min": min(vel),
-                    "max": max(vel),
-                    "mean": round(sum(vel) / len(vel), 1),
-                }
+        if p.notes:
+            pitches = [n["pitch"] for n in p.notes]
+            row["pitch_low"], row["pitch_high"] = min(pitches), max(pitches)
+            row["start_ppq"] = min(n["start_ppq"] for n in p.notes)
+            row["end_ppq"] = max(n["start_ppq"] + n["length_ppq"] for n in p.notes)
+            if full:
+                vel = [n["velocity"] for n in p.notes]
+                row["velocity_min"], row["velocity_max"] = min(vel), max(vel)
+                row["velocity_mean"] = round(sum(vel) / len(vel), 1)
         rows.append(row)
     return rows
 
 
-def _tempo_rows(score: Score) -> list[dict[str, Any]]:
-    return [
-        {
-            "start_beat": p.start_beat,
-            "start_seconds": round(float(beats_to_seconds(score.tempo, p.start_beat)), 4),
-            "bpm": p.bpm,
-        }
-        for p in score.tempo
-    ]
+def _end_ppq(parts: Sequence[Part]) -> float:
+    return max((n["start_ppq"] + n["length_ppq"] for p in parts for n in p.notes), default=0.0)
 
 
-def _meter_rows(score: Score) -> list[dict[str, Any]]:
-    return [
-        {"start_beat": m.start_beat, "numerator": m.numerator, "denominator": m.denominator}
-        for m in score.time_signatures
-    ]
+def _describe(parts: Sequence[Part]) -> str:
+    n = sum(len(p.notes) for p in parts)
+    return f"{len(parts)} tracks, {n} notes, {_fmt(_end_ppq(parts))} quarter notes"
 
 
-def _bar_beat(score: Score, beat: float) -> tuple[int, float]:
-    """1-based bar and 1-based beat in the meter's own unit (the 3 of 6/8 is an eighth)."""
-    bars_before = 0.0
-    sigs = score.time_signatures
-    for k, m in enumerate(sigs):
-        bar_len = m.numerator * 4.0 / m.denominator
-        nxt = sigs[k + 1].start_beat if k + 1 < len(sigs) else math.inf
-        if beat < nxt - 1e-9:
-            into = (beat - m.start_beat) / bar_len
-            whole = math.floor(into + 1e-9)
-            rem = (into - whole) * bar_len
-            return int(bars_before + whole) + 1, round(1.0 + rem * m.denominator / 4.0, 4)
-        bars_before += (nxt - m.start_beat) / bar_len
-    return 1, 1.0
+def _page(
+    items: list[Any], offset: int, limit: int, field_name: str, truncated: list[dict[str, Any]]
+) -> list[Any]:
+    """The ``offset``/``limit`` slice, recording a cursor or the total when it is partial."""
+    page = items[offset : offset + limit]
+    record: dict[str, Any] = {"field": field_name, "returned": len(page), "total": len(items)}
+    if offset + len(page) < len(items):
+        truncated.append({**record, "next_offset": offset + len(page)})
+    elif offset > 0 and not page:
+        truncated.append(record)
+    return page
 
 
-def _length(score: Score) -> tuple[float, float]:
-    beats = score.end_beat
-    return beats, float(beats_to_seconds(score.tempo, beats))
+def _summary_first(data: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
+    out = {"summary": data.pop("summary"), **data}
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
-def _describe(score: Score) -> str:
-    beats, seconds = _length(score)
-    notes = sum(len(t.notes) for t in score.tracks)
-    return f"{len(score.tracks)} tracks, {notes} notes, {_fmt(beats)} beats ({seconds:.2f} s)"
+# --- midi_read --------------------------------------------------------------------------
 
 
-# --- midi_read -------------------------------------------------------------------------
-
-
-class MidiReadInput(StrictModel):
+class MidiReadInput(DetailArgs):
     """Arguments of midi_read."""
 
-    source: SourceArg = _SOURCE_FIELD
-    tracks: list[TrackRef] | None = Field(default=None, min_length=1, description=_TRACKS_READ_HELP)
-    range_beats: BeatRange | None = Field(
+    source: Source = Field(description=SOURCE_HELP)
+    track: TrackRef | None = Field(default=None, description=TRACK_HELP)
+    range: PpqRange | None = Field(
         default=None,
-        description="Only list notes starting inside this beat window (default: all notes).",
+        description="Only list notes starting inside this window (quarter notes). Omit for all.",
     )
     offset: int = Field(
         default=0, ge=0, le=MAX_OFFSET, description="Index of the first note row to return."
     )
     limit: int = Field(
-        default=200,
+        default=DEFAULT_LIMIT,
         ge=1,
         le=MAX_LIMIT,
         description="Maximum number of note rows to return (1-1000, default 200).",
     )
-    detail: Detail = DETAIL_FIELD
 
 
 async def _read(args: MidiReadInput, ctx: ToolContext) -> ToolResult:
-    ctx.stem = _stem(args.source)
-    score = await jobs.run_blocking(load_source, ctx.tool, args.source, ctx=ctx)
-    picked = select_tracks(ctx.tool, score, args.tracks)
+    piece = await jobs.run_blocking(load_piece, ctx.tool, args.source, ctx=ctx)
+    if isinstance(args.source, str):
+        ctx.stem = piece.stem
+    picked = piece.pick(ctx.tool, args.track)
     full = args.detail == "full"
-    lo, hi = (
-        (args.range_beats.start_beat, args.range_beats.end_beat)
-        if args.range_beats
-        else (0.0, math.inf)
-    )
+    low, high = (args.range.start_ppq, args.range.end_ppq) if args.range else (0.0, math.inf)
     rows = sorted(
-        (
-            (n.start_beat, i, n.pitch, n)
-            for i in picked
-            for n in score.tracks[i].notes
-            if lo <= n.start_beat < hi
-        ),
-        key=lambda r: r[:3],
+        ({"track": p.id, **n} for p in picked for n in p.notes if low <= n["start_ppq"] < high),
+        key=lambda r: (r["start_ppq"], r["track"], r["pitch"]),
     )
-    page = rows[args.offset : args.offset + args.limit]
-    seconds = (
-        beats_to_seconds(score.tempo, np.array([r[0] for r in page], dtype=np.float64))
-        if page and full
-        else []
-    )
-    notes: list[dict[str, Any]] = []
-    for k, (start, i, pitch, n) in enumerate(page):
-        row: dict[str, Any] = {
-            "track": i,
-            "pitch": pitch,
-            "start_beat": start,
-            "duration_beat": n.duration_beat,
-            "velocity": n.velocity,
-        }
+    warnings = list(piece.warnings)
+    truncated: list[dict[str, Any]] = []
+    page = _page(rows, args.offset, args.limit, "notes", truncated)
+    to_sec = _seconds_fn(piece.tempo)
+    if to_sec is None:
+        warnings.append(
+            "*_sec positions omitted: needs libsonare Project.ppq_to_seconds, which this "
+            "libsonare does not provide"
+        )
+    drums = {p.id for p in picked if p.is_drum}
+    for row in page:
         if full:
-            track = score.tracks[i]
-            bar, beat = _bar_beat(score, start)
+            bar, beat = _bar_beat(piece.meter, row["start_ppq"])
             row["name"] = (
-                libsonare.Project.gm_drum_name(pitch) if track.is_drum else None
-            ) or _pitch_name(pitch)
-            row["bar"] = bar
-            row["beat"] = beat
-            row["start_seconds"] = round(float(seconds[k]), 4)
-        notes.append(row)
-
-    beats, secs = _length(score)
-    parts = [f"Score with {_describe(score)}"]
-    if score.key:
-        parts.append(f"key {score.key}")
-    bpms = sorted({p.bpm for p in score.tempo})
-    parts.append(
-        "tempo " + (_fmt(bpms[0]) if len(bpms) == 1 else f"{_fmt(bpms[0])}-{_fmt(bpms[-1])}")
+                libsonare.Project.gm_drum_name(row["pitch"]) if row["track"] in drums else None
+            ) or _pitch_name(row["pitch"])
+            row["bar"], row["beat"] = bar, beat
+        if to_sec is not None and full:
+            row["start_sec"] = round(float(to_sec(row["start_ppq"])), 4)
+    end = _end_ppq(picked)
+    tempo = [dict(t) for t in piece.tempo]
+    meter = [dict(m) for m in piece.meter]
+    if to_sec is not None:
+        for row in [*tempo, *meter]:
+            row["start_sec"] = round(float(to_sec(row["start_ppq"])), 4)
+    bpms = sorted({t["tempo_bpm"] for t in piece.tempo})
+    text = (
+        f"{piece.kind.capitalize()} with {_describe(picked)}, tempo "
+        + (_fmt(bpms[0]) if len(bpms) == 1 else f"{_fmt(bpms[0])}-{_fmt(bpms[-1])}")
+        + " BPM, meter "
+        + ", ".join(f"{m['numerator']}/{m['denominator']}" for m in piece.meter)
+        + "."
     )
-    parts.append(
-        "meter " + ", ".join(f"{m.numerator}/{m.denominator}" for m in score.time_signatures)
-    )
-    summary = ", ".join(parts) + "."
-    if args.range_beats or args.offset or len(rows) > len(page):
-        summary += f" Listing {len(page)} of {len(rows)} matching notes from row {args.offset}."
+    if args.range or args.offset or truncated:
+        text += f" Listing {len(page)} of {len(rows)} matching notes from row {args.offset}."
     data: dict[str, Any] = {
-        "summary": summary,
-        "length_beats": beats,
-        "length_seconds": round(secs, 4),
-        "key": score.key,
-        "tracks": _track_rows(score, picked, args.detail),
-        "tempo": _tempo_rows(score),
-        "time_signatures": _meter_rows(score),
-        "notes_total": len(rows),
-        "offset": args.offset,
-        "notes": notes,
+        "summary": text,
+        "source_kind": piece.kind,
+        "length_ppq": end,
+        "tracks": _track_rows(picked, full),
+        "tempo": tempo,
+        "time_signatures": meter,
+        "n_notes_total": len(rows),
+        "notes": page,
     }
-    if args.offset + len(page) < len(rows):
-        data["next_offset"] = args.offset + len(page)
-    if full and score.chords:
-        data["chords"] = [c.model_dump(by_alias=True) for c in score.chords]
-    return ToolResult(data)
+    if to_sec is not None:
+        data["length_sec"] = round(float(to_sec(end)), 4)
+    if truncated:
+        data["truncated"] = truncated
+    return ToolResult(_summary_first(data, warnings))
 
 
 def _probe_notes(count: int) -> list[dict[str, Any]]:
     return [
         {
             "pitch": 36 + (i * 7) % 48,
-            "startBeat": i * 0.25,
-            "durationBeat": 0.25,
+            "start_ppq": i * 0.25,
+            "length_ppq": 0.25,
             "velocity": 60 + i % 60,
         }
         for i in range(count)
     ]
 
 
-# --- midi_write ------------------------------------------------------------------------
+def _read_probe(fx: Fixtures) -> dict[str, Any]:
+    tracks = [{"name": "lead", "program": 80, "notes": _probe_notes(1500)}]
+    return {"source": tracks, "detail": "full", "limit": MAX_LIMIT}
 
 
-class MidiWriteInput(SymbolicWriteArgs):
+# --- midi_write -------------------------------------------------------------------------
+
+
+class _OutputArgs(DetailArgs):
+    """Output arguments shared by the tools that write a .mid file."""
+
+    output: str | None = Field(
+        default=None,
+        description="Output .mid path. Omit to auto-name a file in the output directory.",
+    )
+    overwrite: bool = Field(
+        default=False, description="Replace an existing file at 'output' (default false)."
+    )
+    dry_run: bool = Field(
+        default=False, description="Report what would be written, with the planned path, only."
+    )
+
+
+def _check_mid_name(output: str | None) -> None:
+    if output is not None and Path(output).suffix.lower() not in (".mid", ".midi"):
+        raise ValueError(f"output '{output}' must end in .mid; change the extension")
+
+
+class MidiWriteInput(_OutputArgs):
     """Arguments of midi_write."""
 
-    score: str | dict[str, Any] = Field(
-        description="The score to write: an inline score JSON object, or the path of a score "
-        "'.json' file. The output extension ('.mid' or '.json') picks the format."
+    source: Source = Field(
+        description="What to write: inline tracks, or a project file (its tracks and tempo map "
+        "are exported). " + SOURCE_HELP
     )
+    tempo_segments: list[TempoSegment] | None = Field(
+        default=None,
+        min_length=1,
+        description="Tempo map for inline tracks (default: constant 120 BPM). Not for a project "
+        "source, which carries its own.",
+    )
+    time_signatures: list[MeterSegment] | None = Field(
+        default=None,
+        min_length=1,
+        description="Time signatures for inline tracks (default: 4/4). Not for a project source.",
+    )
+
+    @model_validator(mode="after")
+    def _maps(self) -> MidiWriteInput:
+        _check_mid_name(self.output)
+        for name in ("tempo_segments", "time_signatures"):
+            rows = getattr(self, name)
+            if rows is not None and rows[0].start_ppq != 0:
+                raise ValueError(f"the first of {name} must start at start_ppq 0")
+        return self
+
+
+def _write_target(tool: str, args: _OutputArgs, stem: str, tag: str) -> paths.OutputPath:
+    return paths.resolve_output(
+        tool,
+        args.output,
+        stem=stem,
+        tag=tag,
+        ext="mid",
+        overwrite=args.overwrite,
+        reserve=not args.dry_run,
+    )
+
+
+def _write_bytes(tool: str, target: paths.OutputPath, data: bytes) -> None:
+    def write(tmp: Path) -> None:
+        tmp.write_bytes(data)
+
+    paths.atomic_write(tool, target, write)
+
+
+def _validate_maps(args: MidiWriteInput) -> None:
+    if not isinstance(args.source, list):
+        if args.tempo_segments is not None or args.time_signatures is not None:
+            raise ToolError(
+                f"{WRITE}: tempo_segments and time_signatures apply to inline tracks only; a "
+                "project source carries its own maps. Drop them, or change the tempo with "
+                "project_edit first."
+            )
+        if reference_kind(WRITE, args.source)[0] != "project":
+            raise ToolError(
+                f"{WRITE}: a path source must be a project file (.sonare.json). To change a "
+                ".mid file use midi_edit; to write notes pass them inline."
+            )
+
+
+def _write_blocking(args: MidiWriteInput) -> tuple[bytes, str, list[dict[str, Any]]]:
+    """The file bytes, a description of what they hold, and its track rows."""
+    if isinstance(args.source, list):
+        parts = _inline_parts(args.source)
+        tempo = (
+            [t.model_dump(exclude_none=True) for t in args.tempo_segments]
+            if args.tempo_segments
+            else [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
+        )
+        meter: list[dict[str, float | int]] = (
+            [m.model_dump() for m in args.time_signatures]
+            if args.time_signatures
+            else [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]
+        )
+        return smf_bytes(parts, tempo, meter), _describe(parts), _track_rows(parts, False)
+    project = load(WRITE, args.source).project
+    rows = [
+        {"id": t.id, "name": t.name or f"track {t.id}", "kind": t.kind} for t in project.tracks()
+    ]
+    return project.export_smf(), f"{len(rows)} tracks and the tempo map", rows
 
 
 async def _write(args: MidiWriteInput, ctx: ToolContext) -> ToolResult:
-    ctx.stem = _stem(args.score)
-    if isinstance(args.score, str) and Path(args.score).suffix.lower() != ".json":
-        raise ToolError(
-            f"{ctx.tool}: 'score' path '{args.score}' is not a score .json file. Pass an inline "
-            "score object or a .json path; use midi_edit with ops [] to convert a .mid file."
-        )
-    score = await jobs.run_blocking(load_source, ctx.tool, args.score, ctx=ctx)
-    files = await jobs.run_blocking(
-        write_score_outputs, ctx.tool, score, args, stem=ctx.stem, tag="write", ctx=ctx
-    )
+    _validate_maps(args)
+    data, described, rows = await jobs.run_blocking(_write_blocking, args, ctx=ctx)
+    stem = "inline" if isinstance(args.source, list) else Path(args.source).name.split(".")[0]
+    ctx.stem = stem
+    target = _write_target(ctx.tool, args, stem, "write")
+    if not args.dry_run:
+        _write_bytes(ctx.tool, target, data)
     verb = "Would write" if args.dry_run else "Wrote"
     return ToolResult(
         {
-            "summary": f"{verb} {files[0]['path']} ({files[0]['format']}): {_describe(score)}.",
-            "files": files,
-            "tracks": _track_rows(score, list(range(len(score.tracks))), "concise"),
+            "summary": f"{verb} {target.path}: {described}.",
+            "files": [{"path": str(target.path), "kind": "midi", "format": "mid"}],
+            "tracks": rows,
         }
     )
 
 
-# --- midi_edit -------------------------------------------------------------------------
+def _write_probe(fx: Fixtures) -> dict[str, Any]:
+    tracks = [{"name": "lead", "program": 80, "notes": _probe_notes(64)}]
+    return {"source": tracks, "dry_run": True}
+
+
+# --- midi_edit --------------------------------------------------------------------------
 
 
 class TransposeOp(StrictModel):
     """Shift pitches by semitones, a named interval, or to a target key."""
 
     op: Literal["transpose"] = Field(description="Operation name: 'transpose'.")
-    semitones: int | None = Field(
+    shift_semitones: int | None = Field(
         default=None, ge=-96, le=96, description="Shift by this many semitones (negative = down)."
     )
     interval: str | None = Field(
@@ -382,27 +708,28 @@ class TransposeOp(StrictModel):
     )
     to_key: str | None = Field(
         default=None,
-        description="Move the score's key to this key name (e.g. 'D major', 'F# minor') by the "
-        "shortest distance, at most a tritone. A score without a key is detected first.",
+        description="Move the key to this key name (e.g. 'D major', 'F# minor') by the shortest "
+        "distance, at most a tritone. The source key is detected from the notes.",
     )
     diatonic: bool = Field(
         default=False,
-        description="With 'interval': move by scale degrees inside the score's key (a 'M3' "
+        description="With 'interval': move by scale degrees inside the detected key (a 'M3' "
         "becomes two degrees up) instead of by fixed semitones.",
     )
-    tracks: list[TrackRef] | None = _tracks_field()
 
     @model_validator(mode="after")
     def _one_amount(self) -> TransposeOp:
-        given = [k for k in ("semitones", "interval", "to_key") if getattr(self, k) is not None]
+        given = [
+            k for k in ("shift_semitones", "interval", "to_key") if getattr(self, k) is not None
+        ]
         if len(given) != 1:
             raise ValueError(
-                "pass exactly one of semitones, interval, to_key (received "
+                "pass exactly one of shift_semitones, interval, to_key (received "
                 f"{', '.join(given) if given else 'none'})"
             )
         if self.diatonic and self.interval is None:
             raise ValueError(
-                "diatonic needs 'interval' (e.g. 'M3'); semitones and to_key are fixed"
+                "diatonic needs 'interval' (e.g. 'M3'); shift_semitones and to_key are fixed"
             )
         return self
 
@@ -411,34 +738,35 @@ class QuantizeOp(StrictModel):
     """Pull note starts and ends toward a grid."""
 
     op: Literal["quantize"] = Field(description="Operation name: 'quantize'.")
-    grid: str = Field(default="1/16", pattern=GRID_PATTERN, description=f"The {GRID_HELP}.")
-    strength: float = Field(
+    grid: str = Field(
+        default="1/16",
+        pattern=GRID_PATTERN,
+        description="Note grid '1/N' (N = 1, 2, 4, 8, 16, 32 or 64) with an optional 't' "
+        "(triplet) or '.' (dotted); '1/4' is one quarter note (default '1/16').",
+    )
+    strength_ratio: float = Field(
         default=1.0,
         ge=0,
         le=1,
-        allow_inf_nan=False,
         description="How far notes move to the grid, 0 (not at all) to 1 (exactly; default).",
     )
-    swing: float = Field(
+    swing_ratio: float = Field(
         default=0.0,
         ge=0,
         le=1,
-        allow_inf_nan=False,
         description="Delay of odd grid lines as a fraction of half a grid step, 0-1 (default 0).",
     )
-    tracks: list[TrackRef] | None = _tracks_field()
 
 
 class HumanizeOp(StrictModel):
     """Add small random timing and velocity deviations (libcantus humanize)."""
 
     op: Literal["humanize"] = Field(description="Operation name: 'humanize'.")
-    timing: float = Field(
+    timing_ppq: float = Field(
         default=0.02,
         ge=0,
         le=1,
-        allow_inf_nan=False,
-        description="Maximum onset jitter in beats, applied as plus or minus (default 0.02).",
+        description="Maximum onset jitter in quarter notes, plus or minus (default 0.02).",
     )
     velocity: int = Field(
         default=8, ge=0, le=127, description="Maximum velocity jitter, plus or minus (default 8)."
@@ -447,33 +775,7 @@ class HumanizeOp(StrictModel):
         default=0,
         ge=0,
         le=MAX_SEED,
-        description="Random seed; the same seed gives the same result.",
-    )
-    tracks: list[TrackRef] | None = _tracks_field()
-
-
-class RetimeOp(StrictModel):
-    """Stretch the whole score in time (notes, tempo map, meters and chords)."""
-
-    op: Literal["retime"] = Field(description="Operation name: 'retime'.")
-    factor: float = Field(
-        ge=0.0625,
-        le=16,
-        allow_inf_nan=False,
-        description="Multiplier for every beat position and length: 2 doubles them (twice as "
-        "long in beats), 0.5 halves them.",
-    )
-
-
-class SetTempoOp(StrictModel):
-    """Replace the tempo map with one constant tempo."""
-
-    op: Literal["set_tempo"] = Field(description="Operation name: 'set_tempo'.")
-    bpm: float = Field(
-        gt=0,
-        le=1000,
-        allow_inf_nan=False,
-        description="Quarter notes per minute for the whole score.",
+        description="Random seed; the same seed gives the same result (default 0).",
     )
 
 
@@ -481,34 +783,34 @@ class VelocityOp(StrictModel):
     """Scale, set or compress note velocities."""
 
     op: Literal["velocity"] = Field(description="Operation name: 'velocity'.")
-    scale: float | None = Field(
-        default=None, gt=0, le=4, allow_inf_nan=False, description="Multiply every velocity."
+    scale_ratio: float | None = Field(
+        default=None, gt=0, le=4, description="Multiply every velocity by this."
     )
-    set: int | None = Field(
+    velocity: int | None = Field(
         default=None, ge=1, le=127, description="Give every note this velocity (1-127)."
     )
-    compress: float | None = Field(
+    compress_ratio: float | None = Field(
         default=None,
         ge=0,
         le=1,
-        allow_inf_nan=False,
         description="Pull velocities toward their mean: 0 = unchanged, 1 = all equal.",
     )
-    tracks: list[TrackRef] | None = _tracks_field()
 
     @model_validator(mode="after")
     def _one_mode(self) -> VelocityOp:
-        given = [k for k in ("scale", "set", "compress") if getattr(self, k) is not None]
+        given = [
+            k for k in ("scale_ratio", "velocity", "compress_ratio") if getattr(self, k) is not None
+        ]
         if len(given) != 1:
             raise ValueError(
-                "pass exactly one of scale, set, compress (received "
+                "pass exactly one of scale_ratio, velocity, compress_ratio (received "
                 f"{', '.join(given) if given else 'none'})"
             )
         return self
 
 
 class FilterOp(StrictModel):
-    """Keep only notes inside a pitch and/or beat window, and optionally only some tracks."""
+    """Keep only notes inside a pitch and/or position window."""
 
     op: Literal["filter"] = Field(description="Operation name: 'filter'.")
     pitch_min: int | None = Field(
@@ -517,14 +819,8 @@ class FilterOp(StrictModel):
     pitch_max: int | None = Field(
         default=None, ge=0, le=127, description="Drop notes above this MIDI pitch."
     )
-    range_beats: BeatRange | None = Field(
-        default=None, description="Keep only notes starting inside this beat window."
-    )
-    tracks: list[TrackRef] | None = Field(
-        default=None,
-        min_length=1,
-        description="Keep only these tracks (names or 0-based indices); the others are removed "
-        "(default: keep every track and only filter notes).",
+    range: PpqRange | None = Field(
+        default=None, description="Keep only notes starting inside this window (quarter notes)."
     )
 
     @model_validator(mode="after")
@@ -535,58 +831,17 @@ class FilterOp(StrictModel):
             and self.pitch_min > self.pitch_max
         ):
             raise ValueError(f"pitch_min ({self.pitch_min}) is above pitch_max ({self.pitch_max})")
-        if (
-            self.pitch_min is None
-            and self.pitch_max is None
-            and self.range_beats is None
-            and self.tracks is None
-        ):
-            raise ValueError("pass at least one of pitch_min, pitch_max, range_beats, tracks")
+        if self.pitch_min is None and self.pitch_max is None and self.range is None:
+            raise ValueError("pass at least one of pitch_min, pitch_max, range")
         return self
 
 
 class FoldToRangeOp(StrictModel):
     """Move notes by octaves into an instrument's playable range (libcantus fold_into_range)."""
 
-    op: Literal["fold_to_range"] = Field(description="Operation name: 'fold_to_range'.")
+    op: Literal["foldToRange"] = Field(description="Operation name: 'foldToRange'.")
     instrument: str = Field(
-        json_schema_extra={"enum": list(FOLD_INSTRUMENTS)},
-        description="Instrument whose range to fold into: " + ", ".join(FOLD_INSTRUMENTS) + ".",
-    )
-    tracks: list[TrackRef] | None = _tracks_field()
-
-
-class MergeTracksOp(StrictModel):
-    """Merge tracks into the first selected one."""
-
-    op: Literal["merge_tracks"] = Field(description="Operation name: 'merge_tracks'.")
-    tracks: list[TrackRef] | None = Field(
-        default=None,
-        min_length=2,
-        description="Tracks to merge, at least two, all drum or all pitched; the result keeps the "
-        "first one's name, channel and program (default: every pitched track).",
-    )
-
-
-class SplitByPitchOp(StrictModel):
-    """Split one track into '<name> high' and '<name> low' at a pitch."""
-
-    op: Literal["split_by_pitch"] = Field(description="Operation name: 'split_by_pitch'.")
-    track: TrackRef = Field(description="The track to split: a name or a 0-based index.")
-    split_pitch: int = Field(
-        ge=1, le=127, description="Notes at or above this MIDI pitch go to the high part."
-    )
-
-
-class SetProgramOp(StrictModel):
-    """Change a track's General MIDI program."""
-
-    op: Literal["set_program"] = Field(description="Operation name: 'set_program'.")
-    track: TrackRef = Field(description="The track to change: a name or a 0-based index.")
-    program: int = Field(
-        ge=0,
-        le=127,
-        description="General MIDI program 0-127 (0 = acoustic piano; see music_catalog).",
+        description="Instrument whose range to fold into: " + ", ".join(FOLD_INSTRUMENTS) + "."
     )
 
 
@@ -594,9 +849,9 @@ class TransformOp(StrictModel):
     """Melodic inversion and/or retrograde."""
 
     op: Literal["transform"] = Field(description="Operation name: 'transform'.")
-    kind: Literal["invert", "retrograde", "retrograde_invert"] = Field(
+    kind: Literal["invert", "retrograde", "retrogradeInvert"] = Field(
         description="'invert' mirrors pitches around the pivot, 'retrograde' reverses time, "
-        "'retrograde_invert' does both."
+        "'retrogradeInvert' does both."
     )
     pivot: int | None = Field(
         default=None,
@@ -604,50 +859,43 @@ class TransformOp(StrictModel):
         le=127,
         description="MIDI pitch to mirror around (default: the track's first note).",
     )
-    tracks: list[TrackRef] | None = _tracks_field()
 
 
 class ArpeggiateOp(StrictModel):
     """Turn each chord into an arpeggio."""
 
     op: Literal["arpeggiate"] = Field(description="Operation name: 'arpeggiate'.")
-    pattern: Literal["up", "down", "updown"] = Field(description="Order of the chord tones.")
+    pattern: Literal["up", "down", "upDown"] = Field(description="Order of the chord tones.")
     rate: str = Field(
-        default="1/16", pattern=GRID_PATTERN, description=f"Step length, a {GRID_HELP}."
+        default="1/16",
+        pattern=GRID_PATTERN,
+        description="Step length as a note grid such as '1/16' or '1/8t' (default '1/16').",
     )
-    tracks: list[TrackRef] | None = _tracks_field()
 
 
 class GrooveOp(StrictModel):
     """Impose the timing and velocity feel of another source (libcantus groove template)."""
 
     op: Literal["groove"] = Field(description="Operation name: 'groove'.")
-    from_: SourceArg = Field(
-        alias="from",
-        description="Where the feel comes from: " + SOURCE_HELP + " Its time signature must "
-        "match the edited score's.",
+    reference: Source = Field(
+        description="Where the feel comes from: " + SOURCE_HELP + " Its first time signature "
+        "must match the edited one."
     )
     subdivision: str = Field(
         default="1/16",
         pattern=GROOVE_PATTERN,
-        description="Grid the feel is read on: '1/4', '1/8', '1/16', '1/32', '1/64' or a triplet "
-        "'1/8t', '1/16t', '1/32t' (default '1/16').",
+        description="Grid the feel is read on: '1/4', '1/8', '1/16', '1/32', '1/64' or a "
+        "triplet '1/8t', '1/16t', '1/32t' (default '1/16').",
     )
-    tracks: list[TrackRef] | None = _tracks_field()
 
 
 MidiOp = Annotated[
     TransposeOp
     | QuantizeOp
     | HumanizeOp
-    | RetimeOp
-    | SetTempoOp
     | VelocityOp
     | FilterOp
     | FoldToRangeOp
-    | MergeTracksOp
-    | SplitByPitchOp
-    | SetProgramOp
     | TransformOp
     | ArpeggiateOp
     | GrooveOp,
@@ -655,587 +903,519 @@ MidiOp = Annotated[
 ]
 
 
-class MidiEditInput(SymbolicWriteArgs):
+class MidiEditInput(_OutputArgs):
     """Arguments of midi_edit."""
 
-    source: SourceArg = _SOURCE_FIELD
+    source: Source = Field(
+        description="What to edit. A .mid file or inline tracks give a new .mid; a project file "
+        "is rewritten in place (or into 'output', a .sonare.json) and each edited track must "
+        "have one MIDI clip. " + SOURCE_HELP
+    )
+    track: TrackRef | None = Field(
+        default=None,
+        description="Edit only this track: its id (integer from 1) or its unique name. Omit to "
+        "edit every track.",
+    )
     ops: list[MidiOp] = Field(
+        min_length=1,
+        max_length=MAX_OPS,
         description="Operations applied in order, each an object with an 'op' name plus its "
-        "fields. An empty list only converts the source to the output format."
+        "fields (1-64). Drum tracks are skipped by transpose, transform, arpeggiate and "
+        "foldToRange.",
+    )
+
+    @model_validator(mode="after")
+    def _output_kind(self) -> MidiEditInput:
+        is_project = isinstance(self.source, str) and self.source.endswith(PROJECT_SUFFIX)
+        if is_project:
+            if self.output is not None and not self.output.endswith(PROJECT_SUFFIX):
+                raise ValueError(
+                    f"output '{self.output}' must end in {PROJECT_SUFFIX} for a project source"
+                )
+        else:
+            _check_mid_name(self.output)
+        return self
+
+
+# --- edit engine ------------------------------------------------------------------------
+
+Note = dict[str, Any]
+
+
+def _clean(value: float) -> float:
+    return max(0.0, round(value, 9))
+
+
+def _sorted(rows: list[Note]) -> list[Note]:
+    return sorted(rows, key=lambda n: (n["start_ppq"], n["pitch"]))
+
+
+def _grid_ppq(text: str) -> float:
+    """Length in quarter notes of a grid such as ``1/16``, ``1/8t`` or ``1/4.``."""
+    match = _GRID.match(text)
+    assert match is not None  # the schema pattern guarantees it
+    return 4.0 / int(match.group(1)) * {"": 1.0, "t": 2.0 / 3.0, ".": 1.5}[match.group(2)]
+
+
+def _events(rows: list[Note]) -> list[dict[str, Any]]:
+    return [
+        {
+            "pitch": n["pitch"],
+            "startBeat": n["start_ppq"],
+            "durationBeat": n["length_ppq"],
+            "velocity": n["velocity"],
+        }
+        for n in rows
+    ]
+
+
+def _from_events(events: list[dict[str, Any]], channel: int) -> list[Note]:
+    return _sorted(
+        [
+            {
+                "pitch": int(e["pitch"]),
+                "start_ppq": _clean(float(e["startBeat"])),
+                "length_ppq": float(e["durationBeat"]),
+                "velocity": min(127, max(1, round(e.get("velocity") or DEFAULT_VELOCITY))),
+                "channel": channel,
+            }
+            for e in events
+        ]
+    )
+
+
+def _per_channel(rows: list[Note], fn: Callable[[list[Note], int], list[Note]]) -> list[Note]:
+    """Apply ``fn(notes, channel)`` to each channel's notes so every note keeps its channel."""
+    groups: dict[int, list[Note]] = defaultdict(list)
+    for n in rows:
+        groups[n["channel"]].append(n)
+    return _sorted([n for channel, group in sorted(groups.items()) for n in fn(group, channel)])
+
+
+def _shift(where: str, rows: list[Note], fn: Callable[[int], int]) -> list[Note]:
+    out: list[Note] = []
+    for n in rows:
+        pitch = int(fn(n["pitch"]))
+        if not 0 <= pitch <= 127:
+            raise ToolError(
+                f"{EDIT}: {where}: pitch {n['pitch']} would become {pitch}, outside 0-127. Use a "
+                "smaller shift or select fewer tracks."
+            )
+        out.append({**n, "pitch": pitch})
+    return out
+
+
+def _quantize(rows: list[Note], grid: float, strength: float, swing: float) -> list[Note]:
+    def snap(x: float) -> float:
+        index = math.floor(x / grid + 0.5)
+        target = index * grid + (swing * grid / 2.0 if index % 2 == 1 else 0.0)
+        return x + strength * (target - x)
+
+    out: list[Note] = []
+    for n in rows:
+        start = snap(n["start_ppq"])
+        length = snap(n["start_ppq"] + n["length_ppq"]) - start
+        out.append(
+            {
+                **n,
+                "start_ppq": _clean(start),
+                "length_ppq": _clean(length) if length > 1e-9 else grid,
+            }
+        )
+    return _sorted(out)
+
+
+def _velocity(rows: list[Note], op: VelocityOp) -> list[Note]:
+    if not rows:
+        return []
+    values = [float(n["velocity"]) for n in rows]
+    mean = sum(values) / len(values)
+    if op.scale_ratio is not None:
+        new = [v * op.scale_ratio for v in values]
+    elif op.velocity is not None:
+        new = [float(op.velocity)] * len(values)
+    else:
+        assert op.compress_ratio is not None
+        new = [mean + (v - mean) * (1.0 - op.compress_ratio) for v in values]
+    return [{**n, "velocity": min(127, max(1, round(v)))} for n, v in zip(rows, new, strict=True)]
+
+
+def _transform(where: str, rows: list[Note], op: TransformOp) -> list[Note]:
+    if not rows:
+        return []
+    out = [dict(n) for n in rows]
+    if op.kind in ("invert", "retrogradeInvert"):
+        first = min(rows, key=lambda n: (n["start_ppq"], n["pitch"]))
+        axis = op.pivot if op.pivot is not None else first["pitch"]
+        low, high = (
+            2 * axis - max(n["pitch"] for n in rows),
+            2 * axis - min(n["pitch"] for n in rows),
+        )
+        if low < 0 or high > 127:
+            raise ToolError(
+                f"{EDIT}: {where}: inverting around pitch {axis} gives pitches {low}..{high}, "
+                "outside 0-127. Pass a 'pivot' nearer the middle of the notes' range."
+            )
+        for n in out:
+            n["pitch"] = 2 * axis - n["pitch"]
+    if op.kind in ("retrograde", "retrogradeInvert"):
+        low = min(n["start_ppq"] for n in rows)
+        high = max(n["start_ppq"] + n["length_ppq"] for n in rows)
+        for n in out:
+            n["start_ppq"] = _clean(low + high - (n["start_ppq"] + n["length_ppq"]))
+    return _sorted(out)
+
+
+def _arpeggiate(rows: list[Note], pattern: str, rate: float) -> list[Note]:
+    groups: dict[float, list[Note]] = defaultdict(list)
+    for n in rows:
+        groups[_clean(n["start_ppq"])].append(n)
+    out: list[Note] = []
+    for start, group in groups.items():
+        if len(group) < 2:
+            out.extend(group)
+            continue
+        velocity = {n["pitch"]: n["velocity"] for n in group}
+        up = sorted(velocity)
+        sequence = {"up": up, "down": up[::-1], "upDown": up + up[-2:0:-1]}[pattern]
+        end = start + max(n["length_ppq"] for n in group)
+        steps = max(1, math.ceil((end - start) / rate - 1e-9))
+        for k in range(steps):
+            at = start + k * rate
+            pitch = sequence[k % len(sequence)]
+            out.append(
+                {
+                    "pitch": pitch,
+                    "start_ppq": _clean(at),
+                    "length_ppq": _clean(min(rate, end - at)),
+                    "velocity": velocity[pitch],
+                    "channel": group[0]["channel"],
+                }
+            )
+    return _sorted(out)
+
+
+def _key_pc(name: str, where: str) -> tuple[int, str]:
+    try:
+        parsed = cantus().parse_key_name(name)
+    except libcantus.CantusError as exc:
+        raise _lib_error(where, exc) from exc
+    tonic = parsed["tonic"]
+    return (_LETTER_PC[tonic["letter"]] + tonic["alter"]) % 12, parsed["mode"]
+
+
+def _lib_error(where: str, exc: libcantus.CantusError) -> ToolError:
+    return ToolError(
+        f"{EDIT}: {where}: libcantus rejected the request ({exc}). Check the value against the "
+        "op's description."
     )
 
 
 @dataclass
 class _State:
-    """The score being edited plus what the ops report."""
+    """The parts being edited plus what the ops report."""
 
-    score: Score
+    piece: Piece
+    selected: list[Part]
     warnings: list[str] = field(default_factory=list)
     applied: list[dict[str, Any]] = field(default_factory=list)
 
-    def tracks_of(self, tool: str, selectors: list[TrackRef] | None, op: str) -> list[int]:
-        """Resolved track indices, minus drum tracks for ops that do not apply to them."""
-        picked = select_tracks(tool, self.score, selectors)
-        if op in ("transpose", "transform", "arpeggiate", "fold_to_range"):
-            drums = [i for i in picked if self.score.tracks[i].is_drum]
-            if drums:
-                names = ", ".join(f"'{self.score.tracks[i].name}'" for i in drums)
-                self.warnings.append(f"{op} skipped the drum track {names}")
-            picked = [i for i in picked if i not in drums]
-        return picked
+    def parts_for(self, op: str) -> list[Part]:
+        """The selected parts, minus drum tracks for ops that make no sense on them."""
+        if op not in _PITCHED_OPS:
+            return list(self.selected)
+        drums = [p for p in self.selected if p.is_drum]
+        if drums:
+            names = ", ".join(f"'{p.name}'" for p in drums)
+            self.warnings.append(f"{op} skipped the drum track {names}")
+        return [p for p in self.selected if not p.is_drum]
 
-    def replace(self, new_notes: dict[int, list[Note]]) -> None:
-        self.score = self.score.model_copy(
-            update={
-                "tracks": [
-                    t.model_copy(update={"notes": new_notes[i]}) if i in new_notes else t
-                    for i, t in enumerate(self.score.tracks)
-                ]
-            }
+    def meter(self) -> dict[str, int]:
+        first = self.piece.meter[0]
+        return {"numerator": int(first["numerator"]), "denominator": int(first["denominator"])}
+
+    def detected_key(self, where: str) -> dict[str, Any]:
+        """The key of the selected pitched notes, estimated by libcantus."""
+        rows = [n for p in self.selected if not p.is_drum for n in p.notes]
+        if not rows:
+            raise ToolError(f"{EDIT}: {where}: there are no pitched notes to detect a key from.")
+        best = cantus().detect_key_from_notes(_events(_sorted(rows)))[0]["key"]
+        minor = best["modeMask12"] == MINOR_MASK
+        self.warnings.append(
+            f"{where}: no key is stored with the notes; used the key estimated from them "
+            f"({_PC_NAMES[best['rootPc']]} {'minor' if minor else 'major'}), which can be wrong."
         )
+        return dict(best)
 
-    def record(self, op: str, indices: list[int] | None = None, **detail: Any) -> None:
-        entry: dict[str, Any] = {"op": op}
-        if indices is not None:
-            entry["tracks"] = [self.score.tracks[i].name for i in indices]
-        self.applied.append({**entry, **detail})
-
-
-def _events(notes: list[Note]) -> list[dict[str, Any]]:
-    return [n.model_dump(by_alias=True) for n in notes]
-
-
-def _from_events(events: list[dict[str, Any]]) -> list[Note]:
-    return sorted(
-        (
-            Note(
-                pitch=int(e["pitch"]),
-                start_beat=max(0.0, round(float(e["startBeat"]), 9)),
-                duration_beat=float(e["durationBeat"]),
-                velocity=min(127, max(1, round(e.get("velocity") or 96))),
-            )
-            for e in events
-        ),
-        key=lambda n: (n.start_beat, n.pitch),
-    )
+    def record(self, n: int, op: str, parts: list[Part] | None = None, detail: str = "") -> None:
+        row: dict[str, Any] = {"op_index": n, "op": op}
+        if parts is not None:
+            row["tracks"] = [p.name for p in parts]
+        if detail:
+            row["detail"] = detail
+        self.applied.append(row)
 
 
-def _meter(score: Score) -> dict[str, int]:
-    first = score.time_signatures[0]
-    return {"numerator": first.numerator, "denominator": first.denominator}
-
-
-def _library_error(where: str, exc: Exception) -> ToolError:
-    return ToolError(f"midi_edit: {where}: {exc}. Check the value against the op's description.")
-
-
-def _key_root(name: str, where: str) -> tuple[int, str]:
-    try:
-        parsed = cantus().parse_key_name(name)
-    except Exception as exc:
-        if not is_library_error(exc):
-            raise
-        raise _library_error(where, exc) from exc
-    tonic = parsed["tonic"]
-    return (_LETTER_PC[tonic["letter"]] + tonic["alter"]) % 12, parsed["mode"]
-
-
-def _score_key(st: _State, where: str) -> dict[str, Any]:
-    """The score's key as a libcantus key object, detected from its notes when it has none."""
+def _transpose(op: TransposeOp, st: _State, parts: list[Part], where: str) -> str:
     lc = cantus()
-    if st.score.key:
-        root, mode = _key_root(st.score.key, where)
-        return dict(lc.major_key(root) if mode == "major" else lc.minor_key(root))
-    events = [e for t in st.score.tracks if not t.is_drum for e in _events(t.notes)]
-    if not events:
-        raise ToolError(f"midi_edit: {where}: the score has no pitched notes to detect a key from.")
-    best = lc.detect_key_from_notes(events)[0]["key"]
-    st.warnings.append(
-        f"{where}: the score has no key; used the key estimated from its notes "
-        f"({_PC_NAMES[best['rootPc']]} {'minor' if best['modeMask12'] == 1453 else 'major'}), "
-        "which can be wrong. Set 'key' in the score to be certain."
-    )
-    return dict(best)
-
-
-def _shift_notes(where: str, notes: list[Note], shift: Any) -> list[Note]:
-    out = []
-    for n in notes:
-        pitch = int(shift(n.pitch))
-        if not 0 <= pitch <= 127:
-            raise ToolError(
-                f"midi_edit: {where}: pitch {n.pitch} would become {pitch}, outside 0-127. "
-                "Use a smaller shift or select fewer tracks."
-            )
-        out.append(n.model_copy(update={"pitch": pitch}))
-    return out
-
-
-def _do_transpose(op: TransposeOp, st: _State, where: str) -> None:
-    lc = cantus()
-    idx = st.tracks_of("midi_edit", op.tracks, "transpose")
-    steps: int | None = None
     if op.to_key is not None:
-        target, _ = _key_root(op.to_key, where)
-        source = _score_key(st, where)["rootPc"]
-        shortest = (target - source) % 12
+        target, _ = _key_pc(op.to_key, where)
+        shortest = (target - int(st.detected_key(where)["rootPc"])) % 12
         steps = shortest - 12 if shortest > 6 else shortest
         label = f"to {op.to_key} ({steps:+d} semitones)"
     elif op.interval is not None:
         try:
             interval = lc.parse_interval(op.interval)
-        except Exception as exc:
-            if not is_library_error(exc):
-                raise
-            raise _library_error(where, exc) from exc
+        except libcantus.CantusError as exc:
+            raise _lib_error(where, exc) from exc
         if op.diatonic:
-            sign = -1 if interval["descending"] else 1
-            degrees = sign * (interval["number"] - 1)
-            key = _score_key(st, where)
-            new = {
-                i: _shift_notes(
+            degrees = (-1 if interval["descending"] else 1) * (interval["number"] - 1)
+            key = st.detected_key(where)
+            for p in parts:
+                p.notes = _shift(
                     where,
-                    st.score.tracks[i].notes,
-                    lambda p, d=degrees, k=key: lc.shift_by_scale_degrees(p, d, k),
+                    p.notes,
+                    lambda pitch, d=degrees: lc.shift_by_scale_degrees(pitch, d, key),
                 )
-                for i in idx
-            }
-            st.replace(new)
-            if op.tracks is None and (st.score.key or st.score.chords):
-                st.warnings.append(
-                    f"{where}: diatonic shifts leave the key and chord labels unchanged"
-                )
-            st.record("transpose", idx, detail=f"{op.interval} diatonic ({degrees:+d} degrees)")
-            return
+            return f"{op.interval} diatonic ({degrees:+d} degrees)"
         steps = interval["semitones"]
         label = f"{op.interval} ({steps:+d} semitones)"
     else:
-        steps = op.semitones
+        assert op.shift_semitones is not None
+        steps = op.shift_semitones
         label = f"{steps:+d} semitones"
-    assert steps is not None
-    st.replace({i: _shift_notes(where, st.score.tracks[i].notes, lambda p: p + steps) for i in idx})
-    # Key and chord labels follow only a whole-score shift.
-    if op.tracks is None and steps != 0:
-        update: dict[str, Any] = {}
-        if op.to_key is not None:
-            update["key"] = lc.format_key_name(lc.parse_key_name(op.to_key))
-        elif st.score.key:
-            parsed = lc.parse_key_name(st.score.key)
-            update["key"] = lc.format_key_name(
-                {"tonic": lc.transpose_note(parsed["tonic"], steps), "mode": parsed["mode"]}
-            )
-        if st.score.chords:
-            update["chords"] = [
-                c.model_copy(update={"symbol": lc.transpose_chord_symbol(c.symbol, steps)})
-                for c in st.score.chords
-            ]
-        st.score = st.score.model_copy(update=update)
-    st.record("transpose", idx, detail=label)
+    for p in parts:
+        p.notes = _shift(where, p.notes, lambda pitch, s=steps: pitch + s)
+    return label
 
 
-def _do_filter(op: FilterOp, st: _State, where: str) -> None:
-    keep = select_tracks("midi_edit", st.score, op.tracks)
-    lo = op.pitch_min if op.pitch_min is not None else 0
-    hi = op.pitch_max if op.pitch_max is not None else 127
-    start, end = (
-        (op.range_beats.start_beat, op.range_beats.end_beat) if op.range_beats else (0.0, math.inf)
-    )
-    before = sum(len(st.score.tracks[i].notes) for i in keep)
-    tracks = [
-        st.score.tracks[i].model_copy(
-            update={
-                "notes": [
-                    n
-                    for n in st.score.tracks[i].notes
-                    if lo <= n.pitch <= hi and start <= n.start_beat < end
-                ]
-            }
-        )
-        for i in keep
-    ]
-    st.score = st.score.model_copy(update={"tracks": tracks})
-    after = sum(len(t.notes) for t in tracks)
-    st.record("filter", keep, detail=f"kept {after} of {before} notes")
-
-
-def _single_track(st: _State, ref: TrackRef, where: str) -> int:
-    hits = select_tracks("midi_edit", st.score, [ref])
-    if len(hits) != 1:
-        raise ToolError(
-            f"midi_edit: {where}: the name '{ref}' matches {len(hits)} tracks. Pass the 0-based "
-            "index of the one you mean."
-        )
-    return hits[0]
-
-
-def _do_groove(op: GrooveOp, st: _State, where: str) -> None:
+def _humanize(op: HumanizeOp, st: _State, parts: list[Part]) -> str:
     lc = cantus()
-    donor = load_source("midi_edit", op.from_)
-    ts, donor_ts = _meter(st.score), _meter(donor)
-    if ts != donor_ts:
-        raise ToolError(
-            f"midi_edit: {where}: the groove source is in {donor_ts['numerator']}/"
-            f"{donor_ts['denominator']} but the score is in {ts['numerator']}/{ts['denominator']}. "
-            "Use a groove source in the same time signature."
-        )
-    donor_events = [e for t in donor.tracks for e in _events(t.notes)]
-    if not donor_events:
-        raise ToolError(f"midi_edit: {where}: the groove source has no notes. Pass one with notes.")
-    steps = round(1.0 / parse_grid("midi_edit", op.subdivision))
-    template = lc.extract_groove_template(donor_events, ts, steps)
-    idx = st.tracks_of("midi_edit", op.tracks, "groove")
-    st.replace(
-        {
-            i: _from_events(
-                lc.apply_groove_template(_events(st.score.tracks[i].notes), template, ts)
-            )
-            for i in idx
-        }
-    )
-    st.record("groove", idx, detail=f"feel of the source on a {op.subdivision} grid")
+    meter = st.meter()
+    for p in parts:
 
-
-def _apply(op: Any, st: _State, where: str) -> None:
-    """Apply one op to ``st.score``."""
-    lc = cantus()
-    if isinstance(op, TransposeOp):
-        _do_transpose(op, st, where)
-    elif isinstance(op, QuantizeOp):
-        grid = parse_grid("midi_edit", op.grid)
-        idx = st.tracks_of("midi_edit", op.tracks, "quantize")
-        st.replace(
-            {i: quantize(st.score.tracks[i].notes, grid, op.strength, op.swing) for i in idx}
-        )
-        st.record("quantize", idx, detail=f"grid {op.grid}, strength {_fmt(op.strength)}")
-    elif isinstance(op, HumanizeOp):
-        ts = _meter(st.score)
-        idx = st.tracks_of("midi_edit", op.tracks, "humanize")
-        out: dict[int, list[Note]] = {}
-        for i in idx:
-            track = st.score.tracks[i]
+        def run(group: list[Note], channel: int, part: Part = p) -> list[Note]:
             moved = lc.humanize(
-                _events(track.notes),
-                ts=ts,
-                timing=op.timing,
+                _events(group),
+                ts=meter,
+                timing=op.timing_ppq,
                 velocity=op.velocity,
                 ctx={"seed": op.seed},
-                part=f"{track.name}#{i}",
+                part=f"{part.name}#{part.id}",
             )
-            out[i] = _from_events(moved)
-        st.replace(out)
-        st.record("humanize", idx, detail=f"timing +-{_fmt(op.timing)} beat, seed {op.seed}")
-    elif isinstance(op, RetimeOp):
-        st.score = retime(st.score, op.factor)
-        st.record("retime", detail=f"x{_fmt(op.factor)}")
-    elif isinstance(op, SetTempoOp):
-        st.score = st.score.model_copy(
-            update={"tempo": [st.score.tempo[0].model_copy(update={"bpm": op.bpm})]}
+            return _from_events(moved, channel)
+
+        p.notes = _per_channel(p.notes, run)
+    return f"timing +-{_fmt(op.timing_ppq)} quarter notes, seed {op.seed}"
+
+
+def _groove(op: GrooveOp, st: _State, parts: list[Part], where: str) -> str:
+    lc = cantus()
+    donor = load_piece(EDIT, op.reference)
+    own, theirs = st.meter(), donor.meter[0]
+    if (theirs["numerator"], theirs["denominator"]) != (own["numerator"], own["denominator"]):
+        raise ToolError(
+            f"{EDIT}: {where}: the groove source is in {theirs['numerator']}/"
+            f"{theirs['denominator']} but the notes are in {own['numerator']}/"
+            f"{own['denominator']}. Use a groove source in the same time signature."
         )
-        st.record("set_tempo", detail=f"{_fmt(op.bpm)} BPM")
+    donor_events = _events(_sorted([n for p in donor.parts for n in p.notes]))
+    if not donor_events:
+        raise ToolError(f"{EDIT}: {where}: the groove source has no notes. Pass one with notes.")
+    steps = round(1.0 / _grid_ppq(op.subdivision))
+    template = lc.extract_groove_template(donor_events, own, steps)
+    for p in parts:
+        p.notes = _per_channel(
+            p.notes,
+            lambda group, channel: _from_events(
+                lc.apply_groove_template(_events(group), template, own), channel
+            ),
+        )
+    return f"feel of the source on a {op.subdivision} grid"
+
+
+def _apply(n: int, op: Any, st: _State) -> None:
+    """Apply op number ``n`` to the selected parts of ``st``."""
+    where = f"ops[{n}] ({op.op})"
+    parts = st.parts_for(op.op)
+    if isinstance(op, TransposeOp):
+        detail = _transpose(op, st, parts, where)
+    elif isinstance(op, QuantizeOp):
+        for p in parts:
+            p.notes = _quantize(p.notes, _grid_ppq(op.grid), op.strength_ratio, op.swing_ratio)
+        detail = f"grid {op.grid}, strength {_fmt(op.strength_ratio)}"
+    elif isinstance(op, HumanizeOp):
+        detail = _humanize(op, st, parts)
     elif isinstance(op, VelocityOp):
-        mode, value = (
-            ("scale", op.scale)
-            if op.scale is not None
-            else ("set", op.set)
-            if op.set is not None
-            else ("compress", op.compress)
-        )
-        assert value is not None
-        idx = st.tracks_of("midi_edit", op.tracks, "velocity")
-        st.replace({i: velocity(st.score.tracks[i].notes, mode, float(value)) for i in idx})  # type: ignore[arg-type]
-        st.record("velocity", idx, detail=f"{mode} {_fmt(float(value))}")
+        for p in parts:
+            p.notes = _velocity(p.notes, op)
+        detail = "scale" if op.scale_ratio is not None else "set" if op.velocity else "compress"
     elif isinstance(op, FilterOp):
-        _do_filter(op, st, where)
+        low = op.pitch_min if op.pitch_min is not None else 0
+        high = op.pitch_max if op.pitch_max is not None else 127
+        start, end = (op.range.start_ppq, op.range.end_ppq) if op.range else (0.0, math.inf)
+        before = sum(len(p.notes) for p in parts)
+        for p in parts:
+            p.notes = [
+                x for x in p.notes if low <= x["pitch"] <= high and start <= x["start_ppq"] < end
+            ]
+        detail = f"kept {sum(len(p.notes) for p in parts)} of {before} notes"
     elif isinstance(op, FoldToRangeOp):
         if op.instrument not in FOLD_INSTRUMENTS:
             raise ToolError(
-                f"midi_edit: {where}: unknown instrument '{op.instrument}'; use one of "
+                f"{EDIT}: {where}: unknown instrument '{op.instrument}'; use one of "
                 f"{', '.join(FOLD_INSTRUMENTS)}."
             )
-        profile = instrument_profile("midi_edit", op.instrument)
-        idx = st.tracks_of("midi_edit", op.tracks, "fold_to_range")
-        st.replace(
-            {
-                i: _shift_notes(
-                    where,
-                    st.score.tracks[i].notes,
-                    lambda p: lc.fold_into_range(p, profile),
-                )
-                for i in idx
-            }
-        )
-        st.record("fold_to_range", idx, detail=f"into the {op.instrument} range")
-    elif isinstance(op, MergeTracksOp):
-        picked = None if op.tracks is None else select_tracks("midi_edit", st.score, op.tracks)
-        st.score = merge_tracks("midi_edit", st.score, picked)
-        st.record("merge_tracks", picked)
-    elif isinstance(op, SplitByPitchOp):
-        i = _single_track(st, op.track, where)
-        st.score = split_by_pitch("midi_edit", st.score, i, op.split_pitch)
-        st.record("split_by_pitch", [i], detail=f"at pitch {op.split_pitch}")
-    elif isinstance(op, SetProgramOp):
-        i = _single_track(st, op.track, where)
-        tracks = list(st.score.tracks)
-        tracks[i] = tracks[i].model_copy(update={"program": op.program})
-        st.score = st.score.model_copy(update={"tracks": tracks})
-        st.record(
-            "set_program",
-            [i],
-            detail=f"{op.program} ({libsonare.Project.gm_instrument_name(op.program)})",
-        )
+        profile = instrument_profile(EDIT, op.instrument)
+        lc = cantus()
+        for p in parts:
+            p.notes = _shift(where, p.notes, lambda pitch: lc.fold_into_range(pitch, profile))
+        detail = f"into the {op.instrument} range"
     elif isinstance(op, TransformOp):
-        idx = st.tracks_of("midi_edit", op.tracks, "transform")
-        st.replace(
-            {i: transform("midi_edit", st.score.tracks[i].notes, op.kind, op.pivot) for i in idx}
-        )
-        st.record("transform", idx, detail=op.kind)
+        for p in parts:
+            p.notes = _transform(where, p.notes, op)
+        detail = op.kind
     elif isinstance(op, ArpeggiateOp):
-        rate = parse_grid("midi_edit", op.rate)
-        idx = st.tracks_of("midi_edit", op.tracks, "arpeggiate")
-        st.replace({i: arpeggiate(st.score.tracks[i].notes, op.pattern, rate) for i in idx})
-        st.record("arpeggiate", idx, detail=f"{op.pattern} at {op.rate}")
-    elif isinstance(op, GrooveOp):
-        _do_groove(op, st, where)
+        for p in parts:
+            p.notes = _arpeggiate(p.notes, op.pattern, _grid_ppq(op.rate))
+        detail = f"{op.pattern} at {op.rate}"
+    else:
+        assert isinstance(op, GrooveOp)
+        detail = _groove(op, st, parts, where)
+    st.record(n, op.op, parts, detail)
 
 
-def _apply_all(score: Score, ops: list[Any], ctx: ToolContext) -> _State:
-    st = _State(score)
+def _apply_all(piece: Piece, selected: list[Part], ops: list[Any], ctx: ToolContext) -> _State:
+    st = _State(piece, selected)
     report = jobs.thread_progress(ctx, 0.1, 0.8)
     for n, op in enumerate(ops):
         if ctx.cancelled():
             break
         report(n / max(len(ops), 1), op.op)
-        where = f"ops[{n}] ({op.op})"
         try:
-            _apply(op, st, where)
-        except ToolError:
-            raise
-        except Exception as exc:
-            if not is_library_error(exc):
-                raise
-            raise _library_error(where, exc) from exc
+            _apply(n, op, st)
+        except libcantus.CantusError as exc:
+            raise _lib_error(f"ops[{n}] ({op.op})", exc) from exc
     return st
 
 
+def _edit_blocking(
+    args: MidiEditInput, ctx: ToolContext
+) -> tuple[Piece, _State, list[Part], dict[int, list[Note]]]:
+    piece = load_piece(ctx.tool, args.source)
+    selected = piece.pick(ctx.tool, args.track)
+    before = {p.id: [dict(n) for n in p.notes] for p in piece.parts}
+    state = _apply_all(piece, selected, list(args.ops), ctx)
+    return piece, state, selected, before
+
+
 async def _edit(args: MidiEditInput, ctx: ToolContext) -> ToolResult:
-    ctx.stem = _stem(args.source)
     await ctx.progress(0.0, "loading")
-    score = await jobs.run_blocking(load_source, ctx.tool, args.source, ctx=ctx)
-    notes_before = sum(len(t.notes) for t in score.tracks)
-    st = await jobs.run_blocking(_apply_all, score, list(args.ops), ctx, ctx=ctx)
+    piece, st, _, before = await jobs.run_blocking(_edit_blocking, args, ctx, ctx=ctx)
+    if isinstance(args.source, str):
+        ctx.stem = piece.stem
+    changed = [p for p in piece.parts if p.notes != before[p.id]]
+    n_before = sum(len(v) for v in before.values())
+    n_after = sum(len(p.notes) for p in piece.parts)
     await ctx.progress(0.85, "writing")
-    names = list(dict.fromkeys(a["op"] for a in st.applied))[:3]
-    files = await jobs.run_blocking(
-        write_score_outputs,
-        ctx.tool,
-        st.score,
-        args,
-        stem=ctx.stem,
-        tag=output_tag(ctx.tool, *names),
-        default_kind="midi" if _is_midi_path(args.source) else "score",
-        ctx=ctx,
-    )
-    notes_after = sum(len(t.notes) for t in st.score.tracks)
+    if piece.kind == "project":
+        assert piece.loaded is not None
+        project = piece.loaded.project
+        for p in changed:
+            replace_notes(ctx.tool, project, p.id, p.notes)
+        if args.dry_run:
+            target = args.output or str(piece.loaded.path)
+        else:
+            target = str(save(ctx.tool, piece.loaded, output=args.output, overwrite=args.overwrite))
+        files = [{"path": target, "kind": "project", "format": "sonare.json"}]
+    else:
+        if piece.kind == "midi":
+            assert piece.project is not None
+            for p in changed:
+                replace_notes(ctx.tool, piece.project, p.id, p.notes)
+            data = piece.project.export_smf()
+        else:
+            data = smf_bytes(piece.parts, piece.tempo, piece.meter)
+        out = _write_target(ctx.tool, args, piece.stem, "edit")
+        if not args.dry_run:
+            _write_bytes(ctx.tool, out, data)
+        files = [{"path": str(out.path), "kind": "midi", "format": "mid"}]
+    warnings = [*piece.warnings, *st.warnings]
+    if not changed:
+        warnings.append("the ops changed no notes")
+    if n_after == 0:
+        warnings.append("the edited notes are empty")
     verb = "would write" if args.dry_run else "wrote"
-    done = ", ".join(a["op"] for a in st.applied) or "no ops (format conversion only)"
-    data: dict[str, Any] = {
+    done = ", ".join(dict.fromkeys(a["op"] for a in st.applied))
+    data_out: dict[str, Any] = {
         "summary": (
-            f"Applied {done}; {verb} {files[0]['path']} with {_describe(st.score)} "
-            f"(notes {notes_before} -> {notes_after})."
+            f"Applied {done}; {verb} {files[0]['path']} with {_describe(piece.parts)} "
+            f"(notes {n_before} -> {n_after})."
         ),
         "applied": st.applied,
-        "notes_before": notes_before,
-        "notes_after": notes_after,
-        "tracks": _track_rows(st.score, list(range(len(st.score.tracks))), "concise"),
+        "n_notes_before": n_before,
+        "n_notes_after": n_after,
+        "tracks": _track_rows(piece.parts, args.detail == "full"),
         "files": files,
     }
-    if notes_after == 0:
-        st.warnings.append("the edited score has no notes")
-    if st.warnings:
-        data["warnings"] = st.warnings
-    return ToolResult(data)
-
-
-# --- midi_render -----------------------------------------------------------------------
-
-
-class MidiRenderInput(AudioWriteArgs):
-    """Arguments of midi_render."""
-
-    source: SourceArg = _SOURCE_FIELD
-    instruments: dict[str, str] = Field(
-        default_factory=lambda: {"*": GM},
-        description="Instrument per track: a map from track name (or '*' for all other tracks) "
-        "to 'gm' (the track's General MIDI program; GM drum kit on channel 10) or a synth "
-        "preset name (see music_catalog kind 'synth_presets'). Default: every track 'gm'.",
-    )
-    soundfont: str | None = Field(
-        default=None,
-        description="Path of an .sf2 SoundFont played by every track instead of the built-in "
-        "synth (cannot be combined with synth presets in 'instruments').",
-    )
-    sample_rate: int | None = Field(
-        default=48000,
-        ge=MIN_SAMPLE_RATE,
-        le=MAX_SAMPLE_RATE,
-        description="Render and output sample rate in Hz (default 48000; opus is always 48000).",
-    )
-    tail_seconds: float = Field(
-        default=2.0,
-        ge=0,
-        le=MAX_TAIL_SECONDS,
-        allow_inf_nan=False,
-        description="Silence-padded decay time after the last note ends, in seconds (default 2).",
-    )
-
-
-def _resolve_instruments(score: Score, chosen: dict[str, str]) -> list[dict[str, str]]:
-    return [
-        {"track": t.name, "instrument": chosen.get(t.name, chosen.get("*", GM))}
-        for t in score.tracks
-    ]
-
-
-async def _render(args: MidiRenderInput, ctx: ToolContext) -> ToolResult:
-    ctx.stem = _stem(args.source)
-    rate = args.sample_rate or 48000
-    score = await jobs.run_blocking(load_source, ctx.tool, args.source, ctx=ctx)
-    soundfont = resolve_input(ctx.tool, args.soundfont) if args.soundfont else None
-    if score.end_beat <= 0:
-        raise ToolError(f"{ctx.tool}: the score has no notes to render. Pass a score with notes.")
-    seconds = float(beats_to_seconds(score.tempo, score.end_beat)) + args.tail_seconds
-    if seconds > max_heavy_seconds():
-        raise ToolError(
-            f"{ctx.tool}: the score renders to {seconds:.0f} s, over the "
-            f"{max_heavy_seconds():.0f} s limit. "
-            "Edit it shorter first (midi_edit filter with range_beats)."
-        )
-    tag = output_tag(ctx.tool)
-    used = _resolve_instruments(score, args.instruments)
-    warnings: list[str] = []
-    if args.dry_run:
-        plan = plan_audio_output(
-            ctx.tool,
-            args,
-            sample_rate=rate,
-            channels=2,
-            frames=math.ceil(seconds * rate),
-            source=None,
-            stem=ctx.stem,
-            tag=tag,
-        )
-        warnings.extend(plan.pop("warnings"))
-        entry = plan
-    else:
-        await ctx.progress(0.05, "rendering")
-        audio = await jobs.run_blocking(
-            render_audio,
-            ctx.tool,
-            score,
-            args.instruments,
-            rate,
-            args.tail_seconds,
-            soundfont,
-            ctx=ctx,
-        )
-        await ctx.progress(0.8, "encoding")
-        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
-        if peak < 1e-4:
-            warnings.append(
-                "the rendered audio is silent; check that the instruments can play these notes"
-            )
-        elif peak > 1.0:
-            warnings.append(f"the render peaks at {20 * math.log10(peak):.1f} dBFS and will clip")
-        entry = await jobs.run_blocking(
-            write_audio_output,
-            ctx.tool,
-            args,
-            audio,
-            rate,
-            source=None,
-            stem=ctx.stem,
-            tag=tag,
-            warnings=warnings,
-            ctx=ctx,
-        )
-    verb = "Would render" if args.dry_run else "Rendered"
-    data: dict[str, Any] = {
-        "summary": (
-            f"{verb} {_describe(score)} to {entry['path']} ({seconds:.2f} s at {rate} Hz, "
-            f"{'SoundFont ' + Path(args.soundfont).name if args.soundfont else 'built-in synth'})."
-        ),
-        "duration_seconds": round(seconds, 3),
-        "sample_rate": rate,
-        "instruments": used,
-        "files": [entry],
-    }
-    if warnings:
-        data["warnings"] = warnings
-    return ToolResult(data)
-
-
-# --- registry --------------------------------------------------------------------------
-
-
-def _read_probe(fx: Fixtures) -> dict[str, Any]:
-    return {"source": _probe_notes(1500), "detail": "full", "limit": MAX_LIMIT}
-
-
-def _write_probe(fx: Fixtures) -> dict[str, Any]:
-    score = {"tracks": [{"name": "lead", "program": 80, "notes": _probe_notes(64)}]}
-    return {"score": score, "dry_run": True}
+    return ToolResult(_summary_first(data_out, warnings))
 
 
 def _edit_probe(fx: Fixtures) -> dict[str, Any]:
+    tracks = [
+        {"name": "lead", "program": 80, "notes": _probe_notes(64)},
+        {"name": "kick", "is_drum": True, "notes": _probe_notes(8)},
+    ]
     return {
-        "source": str(fx.smf_two_tracks),
+        "source": tracks,
         "ops": [
-            {"op": "transpose", "semitones": 2},
+            {"op": "transpose", "shift_semitones": 2},
             {"op": "quantize", "grid": "1/8"},
             {"op": "humanize", "seed": 1},
-            {"op": "velocity", "scale": 0.9},
+            {"op": "velocity", "scale_ratio": 0.9},
         ],
         "dry_run": True,
     }
 
 
-def _render_probe(fx: Fixtures) -> dict[str, Any]:
-    return {"source": str(fx.smf_two_tracks), "dry_run": True}
+# --- tool table -------------------------------------------------------------------------
 
 
 def tools() -> list[ToolDef]:
     """Tools defined by this module."""
     return [
         ToolDef(
-            name="midi_read",
-            title="Read a MIDI file or score",
+            name=READ,
+            title="Read a MIDI file or project",
             description=(
-                "Lists what is inside a Standard MIDI File or score JSON: tracks with channel, "
-                "General MIDI instrument, note count and pitch range, the tempo (BPM) map, time "
-                "signatures, key, length in beats and seconds, and a paged piano-roll note table. "
-                "Use it to inspect a .mid file before editing, transposing or rendering it, or to "
-                "check what another tool wrote. Not for audio files (use audio_analyze or "
-                "audio_transcribe) and not for changing the music (use midi_edit). Example: "
-                '{"source": "song.mid", "detail": "full", "range_beats": {"start_beat": 0, '
-                '"end_beat": 16}}.'
+                "Lists what is inside a Standard MIDI File, a project file's MIDI tracks or "
+                "inline tracks: tracks with channel, General MIDI instrument, note count and "
+                "pitch range, the tempo (BPM) map, time signatures, length in quarter notes "
+                "(PPQ), and a paged piano-roll note table. Use it to inspect a .mid file before "
+                "editing or placing it on a project track, or to check what another tool "
+                "wrote. Not for audio files (use audio_analyze or audio_transcribe) and not for "
+                "changing the music (use midi_edit). Example: "
+                '{"source": "song.mid", "detail": "full", "range": {"start_ppq": 0, '
+                '"end_ppq": 16}}.'
             ),
             input_model=MidiReadInput,
             handler=_read,
             read_only=True,
-            truncatable=("notes", "chords"),
+            truncatable=("notes", "tracks"),
             budget_probe=_read_probe,
         ),
         ToolDef(
-            name="midi_write",
-            title="Write a score to MIDI or JSON",
+            name=WRITE,
+            title="Write notes to a MIDI file",
             description=(
-                "Writes a score JSON (inline or from a .json file) as a Standard MIDI File or as a "
-                "normalized score JSON, chosen by the output extension (.mid or .json). Use it to "
-                "turn notes you composed or received as JSON into a playable .mid file. Not for "
-                "changing the music (use midi_edit) and not for generating music (use "
-                "midi_compose); to convert an existing .mid to JSON call midi_edit with ops []. "
-                'Example: {"score": {"tracks": [{"name": "lead", "program": 80, "notes": '
-                '[{"pitch": 60, "startBeat": 0, "durationBeat": 1}]}]}, "output": "lead.mid"}.'
+                "Writes inline tracks (with an optional tempo map and time signatures), or a "
+                "project file's tracks and tempo map, as a Standard MIDI File. Use it to turn "
+                "notes you composed as JSON into a playable .mid file, or to export a project "
+                "for another program. Not for changing the music (use midi_edit) and not for "
+                "generating music (use midi_compose); to hear it, put the .mid on a project "
+                "track with project_edit addMidiClip and call project_render. Example: "
+                '{"source": [{"name": "lead", "program": 80, "notes": [{"pitch": 60, '
+                '"start_ppq": 0, "length_ppq": 1}]}], "output": "lead.mid"}.'
             ),
             input_model=MidiWriteInput,
             handler=_write,
@@ -1244,43 +1424,25 @@ def tools() -> list[ToolDef]:
             budget_probe=_write_probe,
         ),
         ToolDef(
-            name="midi_edit",
-            title="Edit MIDI notes and tempo",
+            name=EDIT,
+            title="Edit MIDI notes",
             description=(
-                "Transforms a MIDI file or score with an ordered list of operations: transpose "
-                "(semitones, interval, or to a key), quantize with swing, humanize, retime, set "
-                "tempo (BPM), change velocity, filter notes, fold into an instrument range, merge "
-                "or split tracks, set the GM program, invert or reverse, arpeggiate, and apply the "
-                "groove of another file. Use it for any change to existing notes; operations "
-                "without a 'tracks' selector apply to every track and drums are skipped by "
-                "transpose, transform and arpeggiate. Not for reading (use midi_read) or for "
-                "making audio (use midi_render). Example: "
-                '{"source": "song.mid", "ops": [{"op": "transpose", "semitones": -2}, '
-                '{"op": "quantize", "grid": "1/16", "strength": 0.8}]}.'
+                "Transforms notes with an ordered list of operations: transpose (semitones, "
+                "interval, or to a key), quantize with swing, humanize, change velocity, filter "
+                "notes, fold into an instrument range, invert or reverse, arpeggiate, and apply "
+                "the groove of another file. A project file is rewritten in place (or into "
+                "'output'); a .mid file or inline tracks give a new .mid. Use it for any change "
+                "to existing notes; pass 'track' to touch one track, and drums are skipped by "
+                "transpose, transform, arpeggiate and foldToRange. Tempo and instrument changes "
+                "belong to project_edit (setTempoSegments, setProgram). Not for reading (use "
+                "midi_read). Example: "
+                '{"source": "song.mid", "ops": [{"op": "transpose", "shift_semitones": -2}, '
+                '{"op": "quantize", "grid": "1/16", "strength_ratio": 0.8}]}.'
             ),
             input_model=MidiEditInput,
             handler=_edit,
             read_only=False,
-            truncatable=("tracks",),
+            truncatable=("tracks", "applied"),
             budget_probe=_edit_probe,
-        ),
-        ToolDef(
-            name="midi_render",
-            title="Render MIDI to audio",
-            description=(
-                "Renders a MIDI file or score to an audio file with the built-in General MIDI "
-                "synth, a synth preset per track, or an .sf2 SoundFont, including a decay tail "
-                "after the last note. Use it to hear a MIDI arrangement as wav, flac or mp3, or to "
-                "get audio that audio_analyze, audio_master or audio_mix can process. Not for "
-                "reading the notes (use midi_read) and not for editing them (use midi_edit); "
-                "audio_play plays an existing file. Example: "
-                '{"source": "song.mid", "instruments": {"*": "gm", "lead": "warm-pad"}, '
-                '"format": "wav"}.'
-            ),
-            input_model=MidiRenderInput,
-            handler=_render,
-            read_only=False,
-            truncatable=("instruments",),
-            budget_probe=_render_probe,
         ),
     ]

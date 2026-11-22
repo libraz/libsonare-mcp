@@ -1,37 +1,39 @@
-"""Seeing tools: audio_visualize and midi_visualize (#11-#12), both read-only.
+"""Seeing tools: audio_visualize and midi_visualize, both read-only.
 
 Both return one PNG drawn by ``core.render`` plus the numbers the picture shows (axis
-ranges, value range, seconds or beats per pixel) so exact values come from the numeric
-tools. audio_visualize analyses the mono downmix at the file's own sample rate; the
+ranges, value range, seconds or quarter notes per pixel) so exact values come from the
+numeric tools. audio_visualize analyses the mono downmix at the file's own sample rate; the
 spectrogram resamples linear STFT rows onto log-spaced rows (area-weighted, in dB) so the
 bass is readable, and mel rows are HTK mel as ``render`` expects. Long audio is sampled
 with a larger hop so a matrix never exceeds ``MAX_FRAMES`` columns. ``save`` writes the PNG
-as a new file in the output directory.
+as a new file in the output directory. midi_visualize reads notes the way midi_read does
+(``Project.midi_events``; refused where this libsonare lacks it) or takes inline tracks.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
-from pathlib import Path
-from typing import Any, Literal, cast
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal, cast
 
+import libcantus
 import libsonare
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from ..core import audio_io, cache, jobs, paths, render
 from ..core.catalog import cantus
-from ..core.errors import ToolError, is_library_error
-from ..core.schema import Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
-from ..core.score import (
-    SOURCE_HELP,
-    Score,
-    beats_to_seconds,
-    load_source,
-    select_tracks,
-    timeline_to_json,
+from ..core.errors import ToolError, unknown_name_message
+from ..core.project import (
+    PROJECT_SUFFIX,
+    load,
+    notes,
+    read_tempo,
+    read_time_signatures,
+    reference_kind,
 )
+from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange, format_time
 
 VISUALIZE = "audio_visualize"
@@ -56,6 +58,20 @@ MOMENTARY_SECONDS = 0.4
 SHORT_TERM_SECONDS = 3.0
 METER_HOP_SECONDS = 0.1
 MAX_BAR_LINES = 20000
+MAX_NOTES = 100000
+MAX_TRACKS = 64
+DEFAULT_VELOCITY = 96
+DRUM_CHANNEL = 9
+DEFAULT_TEMPO_BPM = 120.0
+
+NAMING_ALLOW: dict[str, str] = {
+    "width": "image width in pixels",
+    "height": "image height in pixels",
+    "bytes": "encoded image size; the unit list has no byte unit",
+    "peak": "linear sample peak",
+    "n_fft": "FFT size in samples, a count",
+    "hop_samples": "hop in samples",
+}
 
 AudioKind = Literal[
     "waveform",
@@ -66,10 +82,10 @@ AudioKind = Literal[
     "pitch",
     "loudness",
     "tempogram",
-    "self_similarity",
+    "selfSimilarity",
     "onsets",
 ]
-HEAVY_KINDS = ("cqt", "pitch", "self_similarity")
+HEAVY_KINDS = ("cqt", "pitch", "selfSimilarity")
 
 # The numeric tools that give the exact values behind each picture.
 _NEXT = {
@@ -81,13 +97,13 @@ _NEXT = {
     "pitch": "audio_pitch",
     "loudness": "audio_loudness",
     "tempogram": "audio_analyze (tempo)",
-    "self_similarity": "audio_analyze (sections)",
+    "selfSimilarity": "audio_analyze (sections)",
     "onsets": "audio_analyze (aspect onsets)",
 }
 _LABEL = {
     "mel": "mel spectrogram",
     "cqt": "constant-Q transform",
-    "self_similarity": "self-similarity matrix",
+    "selfSimilarity": "self-similarity matrix",
     "onsets": "onset strength",
 }
 
@@ -143,23 +159,23 @@ _SAVE_FIELD: Any = Field(
 )
 
 
-# --- #11 audio_visualize ----------------------------------------------------------------
+# --- audio_visualize ----------------------------------------------------------------
 
 
-class VisualizeArgs(StrictModel):
+class VisualizeArgs(DetailArgs):
     path: str = Field(description="Audio file to draw.")
     kind: AudioKind = Field(
         description=(
             "What to draw: waveform (amplitude), spectrogram (log-frequency dB), mel (mel "
             "spectrogram), cqt (constant-Q, note axis), chroma (12 pitch classes), pitch "
             "(f0 curve), loudness (momentary and short-term LUFS), tempogram (tempo over "
-            "time), self_similarity (time-by-time chroma similarity), onsets (onset "
+            "time), selfSimilarity (time-by-time chroma similarity), onsets (onset "
             "strength with detected onsets marked)."
         )
     )
     range: TimeRange | None = Field(
         default=None,
-        description="Draw only this window ({start, end}, seconds or 'm:ss'). Omit for the "
+        description="Draw only this window ({start_sec, end_sec}, in seconds). Omit for the "
         "whole file; a window of a few seconds to a minute reads best.",
     )
     width: int = _WIDTH_FIELD
@@ -217,8 +233,8 @@ class _View:
 
 def _stft_db(view: _View, hop: int) -> np.ndarray:
     def compute() -> np.ndarray:
-        rows, cols, flat = libsonare.stft_db(_vec(view.mono), view.sr, N_FFT, hop)
-        return np.asarray(flat, dtype=np.float32).reshape(rows, cols)
+        result = libsonare.stft(_vec(view.mono), view.sr, N_FFT, hop, db=True)
+        return np.asarray(result.db, dtype=np.float32)
 
     return view.cached("stft_db", {"hop": hop}, compute)
 
@@ -247,7 +263,7 @@ def _waveform(view: _View) -> tuple[bytes, dict[str, Any], str]:
         view.t0,
         title=view.title("waveform"),
     )
-    return png, meta, f"peak {meta['peak']:.3f}, {meta['channels']} channel(s)"
+    return png, meta, f"peak {meta['peak']:.3f}, {meta['n_channels']} channel(s)"
 
 
 def _spectrogram(view: _View) -> tuple[bytes, dict[str, Any], str]:
@@ -263,7 +279,11 @@ def _spectrogram(view: _View) -> tuple[bytes, dict[str, Any], str]:
         y_axis=axis,
         title=view.title(f"spectrogram (n_fft {N_FFT}, hop {hop})"),
     )
-    meta["analysis"] = {"n_fft": N_FFT, "hop": hop, "rows": "log-spaced from linear STFT bins"}
+    meta["analysis"] = {
+        "n_fft": N_FFT,
+        "hop_samples": hop,
+        "rows": "log-spaced from linear STFT bins",
+    }
     return png, meta, f"{LOG_FMIN_HZ:g} Hz-{hi / 1000:g} kHz on a log axis"
 
 
@@ -275,7 +295,7 @@ def _mel(view: _View) -> tuple[bytes, dict[str, Any], str]:
         res = libsonare.mel_spectrogram(
             _vec(view.mono), view.sr, N_FFT, hop, MEL_BINS, MEL_FMIN_HZ, hi, True
         )
-        return np.asarray(res.db, dtype=np.float32).reshape(res.n_mels, res.n_frames)
+        return np.asarray(res.db, dtype=np.float32)
 
     db = view.cached("mel", {"hop": hop}, compute)
     axis = render.YAxis("mel", MEL_FMIN_HZ, hi, "frequency (Hz, mel scale)")
@@ -286,7 +306,7 @@ def _mel(view: _View) -> tuple[bytes, dict[str, Any], str]:
         y_axis=axis,
         title=view.title(f"mel spectrogram ({MEL_BINS} bands, hop {hop})"),
     )
-    meta["analysis"] = {"n_fft": N_FFT, "hop": hop, "n_mels": MEL_BINS}
+    meta["analysis"] = {"n_fft": N_FFT, "hop_samples": hop, "n_mels": MEL_BINS}
     return png, meta, f"{MEL_BINS} HTK mel bands, {MEL_FMIN_HZ:g} Hz-{hi / 1000:g} kHz"
 
 
@@ -302,7 +322,7 @@ def _cqt(view: _View) -> tuple[bytes, dict[str, Any], str]:
 
     def compute() -> tuple[np.ndarray, list[float]]:
         res = libsonare.cqt(_vec(view.mono), view.sr, hop, CQT_FMIN_HZ, bins, CQT_BINS_PER_OCTAVE)
-        mag = np.asarray(res.magnitude, dtype=np.float32).reshape(res.n_bins, res.n_frames)
+        mag = np.asarray(res.magnitude, dtype=np.float32)
         return 20.0 * np.log10(np.maximum(mag, 1e-6)), list(res.frequencies)
 
     db, freqs = view.cached("cqt", {"hop": hop, "bins": bins}, compute)
@@ -314,14 +334,14 @@ def _cqt(view: _View) -> tuple[bytes, dict[str, Any], str]:
         y_axis=axis,
         title=view.title(f"constant-Q ({CQT_BINS_PER_OCTAVE} bins/octave, hop {hop})"),
     )
-    meta["analysis"] = {"hop": hop, "bins": bins, "bins_per_octave": CQT_BINS_PER_OCTAVE}
+    meta["analysis"] = {"hop_samples": hop, "n_bins": bins, "bins_per_octave": CQT_BINS_PER_OCTAVE}
     return png, meta, f"{freqs[0]:.1f}-{freqs[-1]:.0f} Hz, {bins} bins"
 
 
 def _chroma_features(view: _View, hop: int) -> np.ndarray:
     def compute() -> np.ndarray:
         res = libsonare.chroma(_vec(view.mono), view.sr, N_FFT, hop)
-        return np.asarray(res.features, dtype=np.float32).reshape(res.n_chroma, res.n_frames)
+        return np.asarray(res.features, dtype=np.float32)
 
     return view.cached("chroma", {"hop": hop}, compute)
 
@@ -339,7 +359,7 @@ def _chroma(view: _View) -> tuple[bytes, dict[str, Any], str]:
         value_range=(0.0, top),
         value_label="energy",
     )
-    meta["analysis"] = {"n_fft": N_FFT, "hop": hop}
+    meta["analysis"] = {"n_fft": N_FFT, "hop_samples": hop}
     return png, meta, "12 pitch classes, C at the bottom"
 
 
@@ -369,7 +389,7 @@ def _pitch(view: _View) -> tuple[bytes, dict[str, Any], str]:
         x_range=view.span,
         y_scale="notes",
     )
-    meta["analysis"] = {"hop": hop, "voiced_share": round(float(ok.mean()), 3)}
+    meta["analysis"] = {"hop_samples": hop, "voiced_ratio": round(float(ok.mean()), 3)}
     return png, meta, f"{float(ok.mean()):.0%} of frames pitched"
 
 
@@ -383,8 +403,11 @@ def _loudness(view: _View) -> tuple[bytes, dict[str, Any], str]:
 
     def compute() -> tuple[np.ndarray, np.ndarray]:
         inter = _vec(channels.T.reshape(-1))
-        momentary, short = libsonare.lufs_series_interleaved(inter, channels.shape[0], view.sr)
-        return np.asarray(momentary, dtype=np.float64), np.asarray(short, dtype=np.float64)
+        series = libsonare.lufs_series_interleaved(inter, channels.shape[0], view.sr)
+        return (
+            np.asarray(series.momentary_lufs, dtype=np.float64),
+            np.asarray(series.short_term_lufs, dtype=np.float64),
+        )
 
     momentary, short = view.cached("loudness", {}, compute)
     # curves() takes one time base, so resample each series onto the momentary grid.
@@ -415,8 +438,8 @@ def _loudness(view: _View) -> tuple[bytes, dict[str, Any], str]:
         x_range=view.span,
     )
     meta["analysis"] = {
-        "momentary_blocks": int(momentary.size),
-        "short_term_blocks": int(short.size),
+        "n_momentary_blocks": int(momentary.size),
+        "n_short_term_blocks": int(short.size),
     }
     return png, meta, f"{float(finite.min()):.1f} to {float(finite.max()):.1f} LUFS"
 
@@ -430,9 +453,8 @@ def _tempogram(view: _View) -> tuple[bytes, dict[str, Any], str]:
     hop = _base_hop(view.sr)
 
     def compute() -> np.ndarray:
-        env = libsonare.onset_envelope(_vec(view.mono), view.sr, N_FFT, hop, MEL_BINS)
-        cols, flat = libsonare.tempogram(env, view.sr, hop, TEMPOGRAM_WIN)
-        return np.asarray(flat, dtype=np.float32).reshape(-1, cols)
+        env = libsonare.onset_strength(_vec(view.mono), view.sr, N_FFT, hop, MEL_BINS)
+        return np.asarray(libsonare.tempogram(env, view.sr, hop, TEMPOGRAM_WIN), dtype=np.float32)
 
     lags = view.cached("tempogram", {"hop": hop}, compute)
     # Rows are autocorrelation lags in frames; re-sample them onto linear BPM rows.
@@ -450,7 +472,7 @@ def _tempogram(view: _View) -> tuple[bytes, dict[str, Any], str]:
         value_range=(0.0, 1.0),
         value_label="strength",
     )
-    meta["analysis"] = {"hop": hop, "lag_window_frames": TEMPOGRAM_WIN}
+    meta["analysis"] = {"hop_samples": hop, "lag_window_frames": TEMPOGRAM_WIN}
     return png, meta, f"{TEMPO_BPM[0]:g}-{TEMPO_BPM[1]:g} BPM"
 
 
@@ -460,16 +482,10 @@ def _self_similarity(view: _View) -> tuple[bytes, dict[str, Any], str]:
     feats = _chroma_features(view, hop)
 
     def compute() -> np.ndarray:
-        res = libsonare.recurrence_matrix(
-            cast(Any, feats.reshape(-1)),
-            feats.shape[0],
-            feats.shape[1],
-            k=max(1, feats.shape[1] // 4),
-            metric="cosine",
-            mode="affinity",
-            sym=True,
+        res = libsonare.segment_recurrence_matrix(
+            feats, k=max(1, feats.shape[1] // 4), sym=True, metric="cosine", mode="affinity"
         )
-        matrix = np.asarray(res.values, dtype=np.float32).reshape(res.rows, res.cols)
+        matrix = np.array(res, dtype=np.float32)
         np.fill_diagonal(matrix, 1.0)
         return matrix
 
@@ -480,7 +496,7 @@ def _self_similarity(view: _View) -> tuple[bytes, dict[str, Any], str]:
         x_range=view.span,
         title=view.title(f"self-similarity of chroma (hop {hop})"),
     )
-    meta["analysis"] = {"hop": hop, "features": "chroma", "frames": int(matrix.shape[0])}
+    meta["analysis"] = {"hop_samples": hop, "features": "chroma", "n_frames": int(matrix.shape[0])}
     return png, meta, f"{matrix.shape[0]} x {matrix.shape[1]} frames"
 
 
@@ -489,7 +505,7 @@ def _onsets(view: _View) -> tuple[bytes, dict[str, Any], str]:
 
     def compute() -> tuple[np.ndarray, np.ndarray]:
         x = _vec(view.mono)
-        env = libsonare.onset_envelope(x, view.sr, N_FFT, hop, MEL_BINS)
+        env = libsonare.onset_strength(x, view.sr, N_FFT, hop, MEL_BINS)
         found = libsonare.detect_onsets(x, view.sr, n_fft=N_FFT, hop_length=hop)
         return np.asarray(env, dtype=np.float64), np.asarray(found, dtype=np.float64)
 
@@ -504,7 +520,7 @@ def _onsets(view: _View) -> tuple[bytes, dict[str, Any], str]:
         x_range=view.span,
         markers=view.t0 + found,
     )
-    meta["analysis"] = {"hop": hop, "onsets": int(found.size)}
+    meta["analysis"] = {"hop_samples": hop, "n_onsets": int(found.size)}
     return png, meta, f"{found.size} onsets marked"
 
 
@@ -517,9 +533,16 @@ _KINDS: dict[str, Callable[[_View], tuple[bytes, dict[str, Any], str]]] = {
     "pitch": _pitch,
     "loudness": _loudness,
     "tempogram": _tempogram,
-    "self_similarity": _self_similarity,
+    "selfSimilarity": _self_similarity,
     "onsets": _onsets,
 }
+
+
+def _view(meta: dict[str, Any], detail: str) -> dict[str, Any]:
+    """The numbers behind the picture; 'concise' leaves out the analysis parameters."""
+    if detail == "full":
+        return meta
+    return {k: v for k, v in meta.items() if k not in ("analysis", "matrix_shape", "plot_px")}
 
 
 def _image_note(meta: dict[str, Any]) -> str:
@@ -531,7 +554,10 @@ def _image_note(meta: dict[str, Any]) -> str:
 
 
 async def _visualize(args: VisualizeArgs, ctx: ToolContext) -> ToolResult:
-    buffer = await jobs.run_blocking(audio_io.load_range, ctx.tool, args.path, args.range, ctx=ctx)
+    warnings: list[str] = []
+    buffer = await jobs.run_blocking(
+        audio_io.load_range, ctx.tool, args.path, args.range, warnings, ctx=ctx
+    )
     audio_io.require_channels(ctx.tool, buffer)
     name = buffer.info.path.name if buffer.info.path is not None else "audio"
     ctx.stem = buffer.info.path.stem if buffer.info.path is not None else "audio"
@@ -543,6 +569,7 @@ async def _visualize(args: VisualizeArgs, ctx: ToolContext) -> ToolResult:
             f"at least {MIN_SECONDS * 1000:.0f} ms. Pass a longer 'range' or kind waveform."
         )
     view = _View(buffer, args, name)
+    view.warnings = warnings
     await ctx.progress(0.1, f"drawing {args.kind}")
     png, meta, detail = await jobs.run_blocking(_KINDS[args.kind], view, ctx=ctx)
     await ctx.progress(0.9, "encoding")
@@ -555,17 +582,18 @@ async def _visualize(args: VisualizeArgs, ctx: ToolContext) -> ToolResult:
     data: dict[str, Any] = {
         "summary": (
             f"Drew the {shown} of {name} ({where}, {detail}; {_image_note(meta)}, "
-            f"{meta.get('seconds_per_pixel', 0):g} s per pixel). This is a picture: get exact "
+            f"{meta.get('pixel_width_sec', 0):g} s per pixel). This is a picture: get exact "
             f"values from {_NEXT[args.kind]}."
         ),
         "kind": args.kind,
         "sample_rate": buffer.sample_rate,
-        "window": {"start": round(view.t0, 3), "end": round(view.t1, 3)},
-        "view": meta,
+        "window": {"start_sec": round(view.t0, 3), "end_sec": round(view.t1, 3)},
+        "view": _view(meta, args.detail),
     }
     if files:
         data["files"] = files
-    data["warnings"] = view.warnings
+    if view.warnings:
+        data["warnings"] = view.warnings
     return ToolResult(data, image=png)
 
 
@@ -573,175 +601,308 @@ def _visualize_probe(fx: Fixtures) -> dict[str, Any]:
     return {"path": str(fx.song_3min), "kind": "spectrogram", "width": 1400, "height": 1400}
 
 
-# --- #12 midi_visualize -----------------------------------------------------------------
+# --- midi_visualize ---------------------------------------------------------------------
 
 
-class MidiBeatRange(StrictModel):
-    start_beat: float = Field(
-        ge=0, allow_inf_nan=False, description="Window start in quarter-note beats."
+class InlineNote(StrictModel):
+    """One note of an inline track."""
+
+    pitch: int = Field(ge=0, le=127, description="MIDI pitch 0-127 (60 = middle C).")
+    start_ppq: float = Field(ge=0, description="Start in quarter notes.")
+    length_ppq: float = Field(gt=0, description="Length in quarter notes.")
+    velocity: int = Field(
+        default=DEFAULT_VELOCITY, ge=1, le=127, description="Velocity 1-127 (default 96)."
     )
-    end_beat: float = Field(
-        gt=0,
-        allow_inf_nan=False,
-        description="Window end in quarter-note beats; must be after start_beat.",
+
+
+class InlineTrack(StrictModel):
+    """An inline track."""
+
+    name: str | None = Field(default=None, description="Track name (default 'track N').")
+    is_drum: bool = Field(default=False, description="A drum track.")
+    notes: list[InlineNote] = Field(max_length=MAX_NOTES, description="The track's notes.")
+
+
+class PpqRange(StrictModel):
+    """A half-open window in quarter notes."""
+
+    start_ppq: float = Field(ge=0, description="Window start in quarter notes.")
+    end_ppq: float = Field(gt=0, description="Window end in quarter notes; after start_ppq.")
+
+    @model_validator(mode="after")
+    def _ordered(self) -> PpqRange:
+        if self.end_ppq <= self.start_ppq:
+            raise ValueError(
+                f"end_ppq ({self.end_ppq}) must be greater than start_ppq ({self.start_ppq})"
+            )
+        return self
+
+
+class MidiVisualizeArgs(DetailArgs):
+    source: str | Annotated[list[InlineTrack], Field(min_length=1, max_length=MAX_TRACKS)] = Field(
+        description="A .mid/.midi file, a project file (.sonare.json) or inline tracks "
+        "[{name?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. Track ids "
+        "are the core's (1, 2, ...); inline tracks count from 1."
     )
-
-
-class MidiVisualizeArgs(StrictModel):
-    source: str | dict[str, Any] | list[dict[str, Any]] = Field(description=SOURCE_HELP)
-    range_beats: MidiBeatRange | None = Field(
+    track: int | str | None = Field(
         default=None,
-        description="Draw only this beat window ({start_beat, end_beat}). Omit for the whole "
-        "piece; a few bars to a few dozen bars read best.",
+        description="Draw only this track: its id (integer from 1) or its unique name. Omit "
+        "to draw every track.",
     )
-    tracks: list[str | int] | None = Field(
+    range: PpqRange | None = Field(
         default=None,
-        min_length=1,
-        description="Track names or 0-based indices to draw (default: every track).",
+        description="Draw only this window ({start_ppq, end_ppq}, quarter notes). Omit for "
+        "the whole piece; a few bars to a few dozen bars read best.",
     )
     show_chords: bool = Field(
         default=True,
-        description="Draw a chord strip above the roll: the score's own chords, else chords "
-        "read from the drawn tracks' notes.",
+        description="Draw a chord strip above the roll, read from the drawn tracks' notes.",
     )
     width: int = _WIDTH_FIELD
     height: int = _HEIGHT_FIELD
     save: bool = _SAVE_FIELD
 
 
-def bar_lines(score: Score, end: float) -> list[float] | None:
-    """Beat positions of bar starts up to ``end`` from the time signatures (None if too many)."""
-    sigs = score.time_signatures
+@dataclass
+class _Track:
+    id: int
+    name: str
+    is_drum: bool
+    notes: list[dict[str, Any]]
+
+
+@dataclass
+class _Score:
+    stem: str
+    tracks: list[_Track]
+    tempo: list[dict[str, float]]
+    meter: list[dict[str, float | int]]
+
+
+def _read_score(source: str | Sequence[InlineTrack]) -> _Score:
+    """Tracks, tempo map and meter of ``source``."""
+    if not isinstance(source, str):
+        tracks = [
+            _Track(
+                i,
+                t.name or f"track {i}",
+                t.is_drum,
+                [n.model_dump() for n in sorted(t.notes, key=lambda n: (n.start_ppq, n.pitch))],
+            )
+            for i, t in enumerate(source, start=1)
+        ]
+        if sum(len(t.notes) for t in tracks) > MAX_NOTES:
+            raise ToolError(
+                f"{MIDI_VISUALIZE}: the inline tracks hold more than {MAX_NOTES} notes. Pass a "
+                ".mid file or a project file."
+            )
+        tempo = [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
+        return _Score(
+            "inline", tracks, tempo, [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]
+        )
+    kind, path = reference_kind(MIDI_VISUALIZE, source)
+    if kind == "audio":
+        raise ToolError(
+            f"{MIDI_VISUALIZE}: {path.name} is an audio file; use audio_visualize. Pass a .mid "
+            "file, a project file or inline tracks here."
+        )
+    if kind == "midi":
+        project = libsonare.Project()
+        project.import_smf(path.read_bytes())
+        stem = path.stem
+    else:
+        project = load(MIDI_VISUALIZE, path).project
+        stem = path.name.removesuffix(PROJECT_SUFFIX)
+    midi_clips = {c.track_id for c in project.clips() if c.source_kind == "midi"}
+    tracks = []
+    for t in project.tracks():
+        if t.kind != "midi" and t.id not in midi_clips:
+            continue
+        rows = notes(MIDI_VISUALIZE, project, t.id)
+        drum = bool(rows) and all(n["channel"] == DRUM_CHANNEL for n in rows)
+        tracks.append(_Track(t.id, t.name or f"track {t.id}", drum, [dict(n) for n in rows]))
+    tempo = read_tempo(project) or [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
+    meter = read_time_signatures(project) or [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]
+    return _Score(stem, tracks, tempo, meter)
+
+
+def _pick(score: _Score, ref: int | str | None) -> list[_Track]:
+    if ref is None:
+        return list(score.tracks)
+    if isinstance(ref, int):
+        hits = [t for t in score.tracks if t.id == ref]
+        if not hits:
+            ids = ", ".join(str(t.id) for t in score.tracks)
+            raise ToolError(
+                f"{MIDI_VISUALIZE}: there is no track with id {ref}. Pass one of the ids {ids}, "
+                "or a track name."
+            )
+        return hits
+    hits = [t for t in score.tracks if t.name == ref]
+    if not hits:
+        raise ToolError(
+            f"{MIDI_VISUALIZE}: "
+            + unknown_name_message("track", ref, [t.name for t in score.tracks])
+            + ". Pass a name from the file or a track id."
+        )
+    if len(hits) > 1:
+        ids = ", ".join(str(t.id) for t in hits)
+        raise ToolError(
+            f"{MIDI_VISUALIZE}: the name '{ref}' matches several tracks (ids {ids}). Pass the id."
+        )
+    return hits
+
+
+def bar_lines(meter: Sequence[dict[str, float | int]], end: float) -> list[float] | None:
+    """PPQ positions of bar starts up to ``end`` from the time signatures (None if too many)."""
     out: list[float] = []
-    for k, sig in enumerate(sigs):
-        stop = min(sigs[k + 1].start_beat if k + 1 < len(sigs) else math.inf, end + 1e-9)
-        bar = sig.numerator * 4.0 / sig.denominator
-        count = math.ceil((stop - sig.start_beat) / bar - 1e-9)
+    for k, sig in enumerate(meter):
+        nxt = float(meter[k + 1]["start_ppq"]) if k + 1 < len(meter) else math.inf
+        stop = min(nxt, end + 1e-9)
+        bar = float(sig["numerator"]) * 4.0 / float(sig["denominator"])
+        count = math.ceil((stop - float(sig["start_ppq"])) / bar - 1e-9)
         if len(out) + count > MAX_BAR_LINES:
             return None
-        out.extend(sig.start_beat + i * bar for i in range(max(count, 0)))
+        out.extend(float(sig["start_ppq"]) + i * bar for i in range(max(count, 0)))
     return out
 
 
-def _detect_chords(score: Score, picked: list[int], warnings: list[str]) -> list[render.Chord]:
+def _detect_chords(score: _Score, picked: list[_Track], warnings: list[str]) -> list[render.Chord]:
     rows = sorted(
         (
             {
-                "pitch": n.pitch,
-                "startBeat": n.start_beat,
-                "durationBeat": n.duration_beat,
-                "velocity": n.velocity,
+                "pitch": n["pitch"],
+                "startBeat": n["start_ppq"],
+                "durationBeat": n["length_ppq"],
+                "velocity": n["velocity"],
             }
-            for i in picked
-            if not score.tracks[i].is_drum
-            for n in score.tracks[i].notes
+            for t in picked
+            if not t.is_drum
+            for n in t.notes
         ),
         key=lambda r: (r["startBeat"], r["pitch"]),
     )
     if not rows:
         return []
-    first = score.time_signatures[0]
+    first = score.meter[0]
     try:
         found = cantus().chord_timeline_from_notes(
-            rows, ts=f"{first.numerator}/{first.denominator}"
+            rows, ts=f"{first['numerator']}/{first['denominator']}"
         )
-    except Exception as exc:
-        if not is_library_error(exc):
-            raise
+    except libcantus.CantusError as exc:
         warnings.append(f"Chords could not be read from the notes ({exc}); none are drawn.")
         return []
-    return [(s["symbol"], s["startBeat"], s["endBeat"]) for s in timeline_to_json(found)]
-
-
-_CHORD_FROM = {"score": "from the score", "detected": "read from the notes"}
-
-
-def _stem_of(source: Any) -> str:
-    return Path(source).stem if isinstance(source, str) and source else "score"
+    return [
+        (libcantus.format_chord_symbol(seg["chord"]), seg["startBeat"], seg["endBeat"])
+        for seg in found["timeline"].segments
+    ]
 
 
 def _roll(
-    args: MidiVisualizeArgs, score: Score, picked: list[int]
+    args: MidiVisualizeArgs, score: _Score, picked: list[_Track]
 ) -> tuple[bytes, dict[str, Any], list[str]]:
     warnings: list[str] = []
-    notes: list[render.Note] = [
-        (n.pitch, n.start_beat, n.duration_beat, n.velocity, i)
-        for i in picked
-        for n in score.tracks[i].notes
+    drawn: list[render.Note] = [
+        (n["pitch"], n["start_ppq"], n["length_ppq"], n["velocity"], t.id)
+        for t in picked
+        for n in t.notes
     ]
-    if not notes:
+    if not drawn:
         raise ToolError(
             f"{MIDI_VISUALIZE}: the selected tracks have no notes. Pass a source with notes or "
-            "other 'tracks'."
+            "another 'track'."
         )
-    window = (args.range_beats.start_beat, args.range_beats.end_beat) if args.range_beats else None
-    end = window[1] if window else max(n[1] + n[2] for n in notes)
-    chords: list[render.Chord] | None = None
-    chord_source: str | None = None
-    if args.show_chords:
-        if score.chords:
-            chords = [(c.symbol, c.start_beat, c.end_beat) for c in score.chords]
-            chord_source = "score"
-        else:
-            chords = _detect_chords(score, picked, warnings)
-            chord_source = "detected" if chords else None
-    bars = bar_lines(score, end)
+    window = (args.range.start_ppq, args.range.end_ppq) if args.range else None
+    end = window[1] if window else max(n[1] + n[2] for n in drawn)
+    chords = _detect_chords(score, picked, warnings) if args.show_chords else []
+    bars = bar_lines(score.meter, end)
     if bars is None:
-        warnings.append("Too many bars to mark; the axis is in beats.")
+        warnings.append("Too many bars to mark; the axis is in quarter notes.")
     png, meta = _draw(
         MIDI_VISUALIZE,
         render.piano_roll,
-        notes,
-        title=f"piano roll  {len(picked)} track(s)  {score.key or ''}".rstrip(),
-        beat_range=window,
+        drawn,
+        title=f"piano roll  {len(picked)} track(s)",
+        range_ppq=window,
         chords=chords or None,
         bar_lines=bars,
-        track_names=[t.name for t in score.tracks],
+        track_names={t.id: t.name for t in picked},
         width=args.width,
         height=args.height,
     )
-    meta["chords_source"] = chord_source
+    meta["chords_source"] = "detected" if chords else None
     return png, meta, warnings
 
 
+def _seconds_fn(tempo: Sequence[dict[str, float]]) -> Callable[[float], float] | None:
+    """PPQ to seconds through the tempo map, or ``None`` where this libsonare cannot."""
+    scratch = libsonare.Project()
+    convert = getattr(scratch, "ppq_to_seconds", None)
+    if convert is None:
+        return None
+    scratch.set_tempo_segments(
+        [
+            {
+                "start_ppq": t["start_ppq"],
+                "bpm": t["tempo_bpm"],
+                "end_bpm": t.get("end_tempo_bpm", 0.0),
+            }
+            for t in tempo
+        ]
+    )
+    return convert
+
+
 async def _midi_visualize(args: MidiVisualizeArgs, ctx: ToolContext) -> ToolResult:
-    ctx.stem = _stem_of(args.source)
-    score = await jobs.run_blocking(load_source, ctx.tool, args.source, ctx=ctx)
-    picked = select_tracks(ctx.tool, score, args.tracks)
+    score = await jobs.run_blocking(_read_score, args.source, ctx=ctx)
+    ctx.stem = score.stem
+    picked = _pick(score, args.track)
     await ctx.progress(0.2, "drawing piano roll")
     png, meta, warnings = await jobs.run_blocking(_roll, args, score, picked, ctx=ctx)
     files: list[dict[str, Any]] = []
     if args.save:
         files.append(_save_png(ctx.tool, ctx.stem, audio_io.output_tag(ctx.tool), png))
-    b0, b1 = meta["beat_range"]
-    seconds = beats_to_seconds(score.tempo, np.array([b0, b1], dtype=np.float64))
+    b0, b1 = meta["range_ppq"]
+    to_sec = _seconds_fn(score.tempo)
+    where = f"PPQ {b0:g}-{b1:g}"
+    seconds: dict[str, Any] = {}
+    if to_sec is not None:
+        sec0, sec1 = round(float(to_sec(b0)), 4), round(float(to_sec(b1)), 4)
+        seconds["range_sec"] = [sec0, sec1]
+        where += f" ({sec0:.2f}-{sec1:.2f} s)"
     chords = (
-        f"{meta['chords_drawn']} chord(s) {_CHORD_FROM[meta['chords_source']]}"
+        f"{meta['n_chords_drawn']} chord(s) read from the notes"
         if meta["chords_source"]
         else "no chords"
     )
     data: dict[str, Any] = {
         "summary": (
-            f"Drew a piano roll of {meta['notes_drawn']} notes in beats {b0:g}-{b1:g} "
-            f"({seconds[0]:.2f}-{seconds[1]:.2f} s), pitches {meta['pitch_range'][0]}-"
-            f"{meta['pitch_range'][1]}, {chords}; "
-            f"{_image_note(meta)}. This is a picture: get exact notes from midi_read and "
-            "harmony from theory_analyze."
+            f"Drew a piano roll of {meta['n_notes_drawn']} notes in {where}, pitches "
+            f"{meta['pitch_range'][0]}-{meta['pitch_range'][1]}, {chords}; {_image_note(meta)}. "
+            "This is a picture: get exact notes from midi_read and harmony from theory_analyze."
         ),
-        "tracks": [
-            {"index": i, "name": score.tracks[i].name, "drawn": i in meta["tracks"]} for i in picked
-        ],
-        "beat_range_seconds": [round(float(seconds[0]), 4), round(float(seconds[1]), 4)],
-        "view": meta,
+        "tracks": [{"id": t.id, "name": t.name, "drawn": t.id in meta["tracks"]} for t in picked],
+        **seconds,
+        "view": _view(meta, args.detail),
     }
     if files:
         data["files"] = files
-    data["warnings"] = warnings
+    if warnings:
+        data["warnings"] = warnings
     return ToolResult(data, image=png)
 
 
 def _midi_probe(fx: Fixtures) -> dict[str, Any]:
-    return {"source": str(fx.smf_two_tracks), "width": 1400, "height": 1400, "save": True}
+    notes_: list[dict[str, Any]] = [
+        {"pitch": 36 + (i * 7) % 48, "start_ppq": i * 0.25, "length_ppq": 0.25, "velocity": 90}
+        for i in range(400)
+    ]
+    return {
+        "source": [{"name": "lead", "notes": notes_}],
+        "width": 1400,
+        "height": 1400,
+        "save": True,
+    }
 
 
 def tools() -> list[ToolDef]:
@@ -760,7 +921,7 @@ def tools() -> list[ToolDef]:
                 "for exact numbers (audio_info, audio_analyze, audio_loudness, audio_pitch, "
                 "audio_features) or for notes in a MIDI file (midi_visualize). "
                 'Example: {"path": "song.wav", "kind": "spectrogram", '
-                '"range": {"start": 0, "end": 30}}.'
+                '"range": {"start_sec": 0, "end_sec": 30}}.'
             ),
             input_model=VisualizeArgs,
             handler=_visualize,
@@ -772,15 +933,15 @@ def tools() -> list[ToolDef]:
             name=MIDI_VISUALIZE,
             title="Draw MIDI as a piano roll",
             description=(
-                "Draws a MIDI file, score JSON or note list as a piano-roll PNG: notes as "
-                "rectangles (pitch up, beats right) coloured per track and shaded by "
-                "velocity, bar lines from the time signatures and an optional chord strip. "
-                "The reply carries the beat and pitch ranges drawn, and 'save' keeps the PNG "
-                "as a file. Use it to look at an arrangement, a generated part or an edit. "
-                "Do not use it to list exact notes (midi_read), to analyse harmony "
-                "(theory_analyze) or to draw audio (audio_visualize). "
-                'Example: {"source": "song.mid", "range_beats": {"start_beat": 0, '
-                '"end_beat": 32}, "tracks": ["bass"]}.'
+                "Draws a MIDI file, a project file's MIDI tracks or inline tracks as a "
+                "piano-roll PNG: notes as rectangles (pitch up, quarter notes right) coloured "
+                "per track and shaded by velocity, bar lines from the time signatures and an "
+                "optional chord strip. The reply carries the PPQ and pitch ranges drawn, and "
+                "'save' keeps the PNG as a file. Use it to look at an arrangement, a "
+                "generated part or an edit. Do not use it to list exact notes (midi_read), to "
+                "analyse harmony (theory_analyze) or to draw audio (audio_visualize). "
+                'Example: {"source": "song.mid", "range": {"start_ppq": 0, "end_ppq": 32}, '
+                '"track": "bass"}.'
             ),
             input_model=MidiVisualizeArgs,
             handler=_midi_visualize,
