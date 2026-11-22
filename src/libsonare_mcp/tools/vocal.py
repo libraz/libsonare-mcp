@@ -29,6 +29,7 @@ from pydantic import Field, field_validator, model_validator
 from ..core import audio_io, catalog, jobs, leadsheet, paths, project
 from ..core.audio_io import AudioBuffer, AudioWriteArgs, MultiAudioWriteArgs
 from ..core.errors import ToolError
+from ..core.pitch import note_name
 from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange
 
@@ -51,7 +52,6 @@ STFT_HOP = 512
 CORRECTED_MIN_CENTS = 5.0
 CONCISE_ROWS = 20
 FULL_ROWS = 200
-NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 KEY_MODES = ("major", "minor", "dorian", "phrygian", "lydian", "mixolydian", "locrian")
 _KEY = re.compile(r"^([A-Ga-g])([#b]?)\s+(" + "|".join(KEY_MODES) + ")$", re.IGNORECASE)
 _ROOT_PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -77,10 +77,6 @@ def _r(value: float | None, digits: int = 2) -> float | None:
     return None if value is None else round(float(value), digits)
 
 
-def _stem(buffer: AudioBuffer, fallback: str) -> str:
-    return buffer.info.path.stem if buffer.info.path is not None else Path(fallback).stem
-
-
 def _input_json(buffer: AudioBuffer) -> dict[str, Any]:
     return {
         "format": buffer.info.format,
@@ -88,10 +84,6 @@ def _input_json(buffer: AudioBuffer) -> dict[str, Any]:
         "sample_rate": buffer.sample_rate,
         "channel_count": buffer.n_channels,
     }
-
-
-def _note_name(pitch: int) -> str:
-    return f"{NOTE_NAMES[pitch % 12]}{pitch // 12 - 1}"
 
 
 def _rms_db(data: np.ndarray) -> float | None:
@@ -242,7 +234,7 @@ async def _separate(args: SeparateArgs, ctx: ToolContext) -> ToolResult:
     buffer = await jobs.run_blocking(
         audio_io.load_range, SEPARATE, args.path, args.range, warnings, ctx=ctx
     )
-    stem = _stem(buffer, args.path)
+    stem = audio_io.stem(buffer, args.path)
     ctx.stem = stem
     audio_io.require_channels(SEPARATE, buffer)
     audio_io.check_heavy(SEPARATE, buffer)
@@ -674,7 +666,7 @@ def _note_rows(notes: Sequence[libsonare.VocalNote], sr: int, offset_sec: float)
                 "start_sec": _r(offset_sec + note.source_start_sample / sr, 3),
                 "end_sec": _r(offset_sec + note.source_end_sample / sr, 3),
                 "pitch": _r(pitch),
-                "name": None if pitch is None else _note_name(round(pitch)),
+                "name": None if pitch is None else note_name(round(pitch)),
             }
         )
     return rows
@@ -775,7 +767,7 @@ def _edit_polyphonic_notes(
                     "start_sec": _r(offset_sec + start, 3),
                     "end_sec": _r(offset_sec + end, 3),
                     "pitch": _r(center),
-                    "name": _note_name(round(center)),
+                    "name": note_name(round(center)),
                 }
             )
         facts: dict[str, Any] = {"notes": rows}
@@ -805,7 +797,7 @@ def _autotune(
 ) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
     """Mode 'autotune': to one pitch (``target_midi``) or to the scale of a key."""
     if opts.target_midi is not None:
-        target = {"midi": opts.target_midi, "name": _note_name(round(opts.target_midi))}
+        target = {"midi": opts.target_midi, "name": note_name(round(opts.target_midi))}
         return (
             _retune_to(data, sr, before, opts),
             opts.model_dump(exclude={"key"}),
@@ -864,7 +856,7 @@ def _voice_change_with_notes(
     )
     with libsonare.RealtimeVoiceChanger(sr, num_channels=1, config=config) as changer:
         block, latency = changer.max_block_size, changer.latency_samples
-        padded = np.concatenate([data.astype(np.float32), np.zeros(latency, np.float32)])
+        padded = np.concatenate([data, np.zeros(latency, np.float32)])
         out: list[np.ndarray] = []
         k = 0
         for start in range(0, len(padded), block):
@@ -966,7 +958,7 @@ def _vocal_tag(args: VocalArgs) -> str:
     return audio_io.output_tag(VOCAL, args.mode)
 
 
-def _limit_rows(data: dict[str, Any], args: VocalArgs) -> None:
+def _limit_rows(data: dict[str, Any], args: DetailArgs) -> None:
     rows = data.get("notes")
     limit = FULL_ROWS if args.detail == "full" else CONCISE_ROWS
     if rows is not None and len(rows) > limit:
@@ -987,7 +979,7 @@ async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
     buffer = await jobs.run_blocking(
         audio_io.load_range, VOCAL, args.path, args.range, warnings, ctx=ctx
     )
-    stem = _stem(buffer, args.path)
+    stem = audio_io.stem(buffer, args.path)
     ctx.stem = stem
     audio_io.require_channels(VOCAL, buffer)
     audio_io.check_heavy(VOCAL, buffer)
@@ -1019,12 +1011,12 @@ async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
                 ctx=ctx,
             )
     _mono_warning(VOCAL, buffer, warnings)
-    mono = buffer.channels[:1]
     if args.dry_run:
+        shape_only = buffer.channels[:1]
         entry = audio_io.write_audio_output(
             VOCAL,
             args,
-            mono,
+            shape_only,
             buffer.sample_rate,
             source=buffer.info,
             stem=stem,
@@ -1203,9 +1195,7 @@ def _transcribe_blocking(
     track = project.add_midi_track(scratch, TRANSCRIPTION_TRACK)
     start = _window_start(buffer)
     # Leading silence keeps the notes on the file's timeline.
-    samples = np.concatenate(
-        [np.zeros(round(start * sr), dtype=np.float32), buffer.mono().astype(np.float32)]
-    )
+    samples = np.concatenate([np.zeros(round(start * sr), dtype=np.float32), buffer.mono()])
     fastest = max(max(s["tempo_bpm"], s.get("end_tempo_bpm", 0.0)) for s in segments)
     # An upper bound on the length in PPQ; the exported file ends at its last event.
     length_ppq = len(samples) / sr * fastest / 60.0 + 1.0
@@ -1225,7 +1215,7 @@ def _transcribe_blocking(
     rows = [
         {
             "pitch": round(t.target_midi),
-            "name": _note_name(round(t.target_midi)),
+            "name": note_name(round(t.target_midi)),
             "start_sec": _r(t.start_sec, 3),
             "end_sec": _r(t.end_sec, 3),
         }
@@ -1239,7 +1229,7 @@ async def _transcribe(args: TranscribeArgs, ctx: ToolContext) -> ToolResult:
     buffer = await jobs.run_blocking(
         audio_io.load_range, TRANSCRIBE, args.path, args.range, warnings, ctx=ctx
     )
-    stem = _stem(buffer, args.path)
+    stem = audio_io.stem(buffer, args.path)
     ctx.stem = stem
     audio_io.require_channels(TRANSCRIBE, buffer)
     audio_io.check_heavy(TRANSCRIBE, buffer)
@@ -1274,21 +1264,19 @@ async def _transcribe(args: TranscribeArgs, ctx: ToolContext) -> ToolResult:
         target.release()
         raise
     warnings += notes
-    limit = FULL_ROWS if args.detail == "full" else CONCISE_ROWS
     out: dict[str, Any] = {
         "input": _input_json(buffer),
         "note_count": len(rows),
         "tempo_source": origin,
         "polyphonic": args.polyphonic,
-        "notes": rows[:limit],
+        "notes": rows,
     }
-    if len(rows) > limit:
-        out["truncated"] = [{"field": "notes", "returned": limit, "total": len(rows)}]
+    _limit_rows(out, args)
     if rows:
         low, high = min(r["pitch"] for r in rows), max(r["pitch"] for r in rows)
         out["summary"] = (
-            f"Transcribed {len(rows)} notes from {stem}, {_note_name(low)} to "
-            f"{_note_name(high)}; wrote {target.path}."
+            f"Transcribed {len(rows)} notes from {stem}, {note_name(low)} to "
+            f"{note_name(high)}; wrote {target.path}."
         )
     else:
         out["summary"] = f"No notes were found in {stem}; wrote an empty .mid to {target.path}."

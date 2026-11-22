@@ -29,10 +29,13 @@ from pydantic import Field, model_validator
 from ..core import jobs, paths
 from ..core.catalog import PLAYABILITY_PROFILES, cantus, instrument_profile
 from ..core.errors import ToolError, unknown_name_message
+from ..core.pitch import PITCH_CLASS_NAMES, note_name
 from ..core.project import (
     PROJECT_SUFFIX,
     LoadedProject,
     MidiPart,
+    default_meter,
+    default_tempo,
     inline_parts,
     load,
     notes,
@@ -45,9 +48,12 @@ from ..core.project import (
     summary,
 )
 from ..core.project import smf_bytes as core_smf_bytes
+from ..core.response import page
 from ..core.schema import (
     DEFAULT_VELOCITY,
     DRUM_CHANNEL,
+    MAX_LIMIT,
+    MAX_OFFSET,
     DetailArgs,
     Fixtures,
     InlineSource,
@@ -63,17 +69,13 @@ READ = "midi_read"
 WRITE = "midi_write"
 EDIT = "midi_edit"
 
-MAX_OFFSET = 2**31 - 1
-MAX_LIMIT = 1000
 MAX_SEED = 0xFFFFFFFF
 MAX_OPS = 64
 DEFAULT_LIMIT = 200
-DEFAULT_TEMPO_BPM = 120.0
 GRID_PATTERN = r"^1/(1|2|4|8|16|32|64)[t.]?$"
 GROOVE_PATTERN = r"^1/(4|8|16|32|64)$|^1/(8|16|32)t$"
 INTERVAL_PATTERN = r"^-?(?:P|M|m|AA|A|dd|d)[1-9][0-9]*$"
 FOLD_INSTRUMENTS = tuple(n for n in PLAYABILITY_PROFILES if n != "drums")
-_PC_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _LETTER_PC = (0, 2, 4, 5, 7, 9, 11)
 _GRID = re.compile(r"^1/(1|2|4|8|16|32|64)([t.]?)$")
 _PITCHED_OPS = ("transpose", "transform", "arpeggiate", "foldToRange", "splitByPitch", "setProgram")
@@ -224,8 +226,8 @@ def load_piece(tool: str, source: Source) -> Piece:
     """Read ``source`` (file path or inline tracks) into a :class:`Piece`."""
     if not isinstance(source, str):
         parts = _inline_parts(tool, source)
-        tempo = [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
-        meter: list[dict[str, float | int]] = [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]
+        tempo = default_tempo()
+        meter = default_meter()
         return Piece("inline", "inline", parts, tempo, meter)
     kind, path = reference_kind(tool, source)
     if kind == "audio":
@@ -245,9 +247,9 @@ def load_piece(tool: str, source: Source) -> Piece:
     parts = _project_parts(tool, project)
     tempo, meter = read_tempo(project), read_time_signatures(project)
     if not tempo:
-        tempo = [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
+        tempo = default_tempo()
     if not meter:
-        meter = [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]
+        meter = default_meter()
     return Piece(kind, stem, parts, tempo, meter, project, loaded, warnings)
 
 
@@ -263,10 +265,6 @@ def smf_bytes(
 
 
 # --- shared summaries -------------------------------------------------------------------
-
-
-def _pitch_name(pitch: int) -> str:
-    return f"{_PC_NAMES[pitch % 12]}{pitch // 12 - 1}"
 
 
 def _fmt(x: float) -> str:
@@ -332,19 +330,6 @@ def _describe(parts: Sequence[Part]) -> str:
     return f"{len(parts)} tracks, {n} notes, {_fmt(_end_ppq(parts))} quarter notes"
 
 
-def _page(
-    items: list[Any], offset: int, limit: int, field_name: str, truncated: list[dict[str, Any]]
-) -> list[Any]:
-    """The ``offset``/``limit`` slice, recording a cursor or the total when it is partial."""
-    page = items[offset : offset + limit]
-    record: dict[str, Any] = {"field": field_name, "returned": len(page), "total": len(items)}
-    if offset + len(page) < len(items):
-        truncated.append({**record, "next_offset": offset + len(page)})
-    elif offset > 0 and not page:
-        truncated.append(record)
-    return page
-
-
 def _summary_first(data: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
     out = {"summary": data.pop("summary"), **data}
     if warnings:
@@ -388,17 +373,16 @@ async def _read(args: MidiReadInput, ctx: ToolContext) -> ToolResult:
     )
     warnings = list(piece.warnings)
     truncated: list[dict[str, Any]] = []
-    page = _page(rows, args.offset, args.limit, "notes", truncated)
+    listed = page(rows, args.offset, args.limit, "notes", truncated)
     to_sec = ppq_to_seconds_fn(piece.tempo)
     drums = {p.id for p in picked if p.is_drum}
-    for row in page:
+    for row in listed:
         if full:
             bar, beat = _bar_beat(piece.meter, row["start_ppq"])
             row["name"] = (
                 libsonare.Project.gm_drum_name(row["pitch"]) if row["track"] in drums else None
-            ) or _pitch_name(row["pitch"])
+            ) or note_name(row["pitch"])
             row["bar"], row["beat"] = bar, beat
-        if full:
             row["start_sec"] = round(float(to_sec(row["start_ppq"])), 4)
     end = _end_ppq(picked)
     tempo = [dict(t) for t in piece.tempo]
@@ -414,7 +398,7 @@ async def _read(args: MidiReadInput, ctx: ToolContext) -> ToolResult:
         + "."
     )
     if args.range or args.offset or truncated:
-        text += f" Listing {len(page)} of {len(rows)} matching notes from row {args.offset}."
+        text += f" Listing {len(listed)} of {len(rows)} matching notes from row {args.offset}."
     data: dict[str, Any] = {
         "summary": text,
         "source_kind": piece.kind,
@@ -423,7 +407,7 @@ async def _read(args: MidiReadInput, ctx: ToolContext) -> ToolResult:
         "tempo": tempo,
         "time_signatures": meter,
         "n_notes_total": len(rows),
-        "notes": page,
+        "notes": listed,
     }
     data["length_sec"] = round(float(to_sec(end)), 4)
     if truncated:
@@ -541,12 +525,12 @@ def _write_blocking(args: MidiWriteInput) -> tuple[bytes, str, list[dict[str, An
         tempo = (
             [t.model_dump(exclude_none=True) for t in args.tempo_segments]
             if args.tempo_segments
-            else [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
+            else default_tempo()
         )
         meter: list[dict[str, float | int]] = (
             [m.model_dump() for m in args.time_signatures]
             if args.time_signatures
-            else [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}]
+            else default_meter()
         )
         return smf_bytes(parts, tempo, meter), _describe(parts), _track_rows(parts, False)
     project = load(WRITE, args.source).project
@@ -1049,11 +1033,8 @@ def _arpeggiate(rows: list[Note], pattern: str, rate: float) -> list[Note]:
     return _sorted(out)
 
 
-def _key_pc(name: str, where: str) -> tuple[int, str]:
-    try:
-        parsed = cantus().parse_key_name(name)
-    except libcantus.CantusError as exc:
-        raise _lib_error(where, exc) from exc
+def _key_pc(name: str) -> tuple[int, str]:
+    parsed = cantus().parse_key_name(name)
     tonic = parsed["tonic"]
     return (_LETTER_PC[tonic["letter"]] + tonic["alter"]) % 12, parsed["mode"]
 
@@ -1098,7 +1079,8 @@ class _State:
         minor = best["modeMask12"] == MINOR_MASK
         self.warnings.append(
             f"{where}: no key is stored with the notes; used the key estimated from them "
-            f"({_PC_NAMES[best['rootPc']]} {'minor' if minor else 'major'}), which can be wrong."
+            f"({PITCH_CLASS_NAMES[best['rootPc']]} {'minor' if minor else 'major'}), "
+            "which can be wrong."
         )
         return dict(best)
 
@@ -1114,15 +1096,12 @@ class _State:
 def _transpose(op: TransposeOp, st: _State, parts: list[Part], where: str) -> str:
     lc = cantus()
     if op.to_key is not None:
-        target, _ = _key_pc(op.to_key, where)
+        target, _ = _key_pc(op.to_key)
         shortest = (target - int(st.detected_key(where)["rootPc"])) % 12
         steps = shortest - 12 if shortest > 6 else shortest
         label = f"to {op.to_key} ({steps:+d} semitones)"
     elif op.interval is not None:
-        try:
-            interval = lc.parse_interval(op.interval)
-        except libcantus.CantusError as exc:
-            raise _lib_error(where, exc) from exc
+        interval = lc.parse_interval(op.interval)
         if op.diatonic:
             degrees = (-1 if interval["descending"] else 1) * (interval["number"] - 1)
             key = st.detected_key(where)
@@ -1226,7 +1205,7 @@ def _split(op: SplitByPitchOp, st: _State, parts: list[Part]) -> str:
         p.name, p.notes = f"{p.name} low", [x for x in p.notes if x["pitch"] < op.pitch]
         for rows in (st.piece.parts, st.selected):
             rows.insert(rows.index(p) + 1, high)
-    return f"at {_pitch_name(op.pitch)}"
+    return f"at {note_name(op.pitch)}"
 
 
 def _retime(op: RetimeOp, st: _State, parts: list[Part]) -> str:
@@ -1341,17 +1320,17 @@ def _apply_all(piece: Piece, selected: list[Part], ops: list[Any], ctx: ToolCont
 
 def _edit_blocking(
     args: MidiEditInput, ctx: ToolContext
-) -> tuple[Piece, _State, list[Part], dict[int, list[Note]]]:
+) -> tuple[Piece, _State, dict[int, list[Note]]]:
     piece = load_piece(ctx.tool, args.source)
     selected = piece.pick(ctx.tool, args.track)
     before = {p.id: [dict(n) for n in p.notes] for p in piece.parts}
     state = _apply_all(piece, selected, list(args.ops), ctx)
-    return piece, state, selected, before
+    return piece, state, before
 
 
 async def _edit(args: MidiEditInput, ctx: ToolContext) -> ToolResult:
     await ctx.progress(0.0, "loading")
-    piece, st, _, before = await jobs.run_blocking(_edit_blocking, args, ctx, ctx=ctx)
+    piece, st, before = await jobs.run_blocking(_edit_blocking, args, ctx, ctx=ctx)
     if isinstance(args.source, str):
         ctx.stem = piece.stem
     changed = [p for p in piece.parts if p.notes != before.get(p.id)]
