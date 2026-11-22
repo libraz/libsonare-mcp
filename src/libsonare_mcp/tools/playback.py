@@ -29,7 +29,12 @@ from pydantic import Field, model_validator
 
 from ..core import audio_io, jobs, paths
 from ..core.audio_io import DEFAULT_SAMPLE_RATE
-from ..core.catalog import ChainStep, VoiceChangerChoice, check_voice_changer
+from ..core.catalog import (
+    MAX_CHAIN_STEPS,
+    ChainStep,
+    VoiceChangerChoice,
+    check_voice_changer,
+)
 from ..core.errors import ToolError, not_supported
 from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange
@@ -316,6 +321,7 @@ class DeviceArgs(audio_io.AudioWriteArgs, DetailArgs):
     chain: list[ChainStep] | None = Field(
         default=None,
         min_length=1,
+        max_length=MAX_CHAIN_STEPS,
         description="For liveThrough: insert chain applied to the input, same steps as "
         "audio_process. Give this or voice_change.",
     )

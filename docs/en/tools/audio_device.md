@@ -25,7 +25,7 @@ Works with the audio and MIDI hardware of the machine running this server. Every
 | `input_device_index` | integer (≥ 0) | optional | For record and liveThrough: audio input device index from listDevices. Omit for the system default input. |
 | `output_device_index` | integer (≥ 0) | optional | For liveThrough: audio output device index from listDevices. Omit for the system default output. |
 | `midi_input_index` | integer (≥ 0) | optional | For captureMidi: MIDI input index from listDevices. Omit for the first MIDI input. |
-| `chain` | array of [ChainStep](#chainstep) (≥ 1 items) | optional | For liveThrough: insert chain applied to the input, same steps as audio_process. Give this or voice_change. |
+| `chain` | array of [ChainStep](#chainstep) (1 to 64 items) | optional | For liveThrough: insert chain applied to the input, same steps as audio_process. Give this or voice_change. |
 | `voice_change` | [LiveVoiceChange](#livevoicechange) | optional | For liveThrough: the voice changer to run, a preset or a whole document as in audio_vocal's voice_change. Give this or chain. |
 
 ### ChainStep

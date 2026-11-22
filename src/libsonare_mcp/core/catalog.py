@@ -173,6 +173,9 @@ def instrument_profile(tool: str, name: str) -> dict[str, Any]:
 ParamValue = bool | int | float | str
 
 
+MAX_CHAIN_STEPS = 64
+
+
 class ChainStep(StrictModel):
     """One processor in a chain."""
 

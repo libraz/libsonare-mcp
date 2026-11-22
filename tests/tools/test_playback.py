@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 import soundfile as sf
 
+from libsonare_mcp.core.catalog import MAX_CHAIN_STEPS
 from libsonare_mcp.core.schema import ToolDef
 from libsonare_mcp.tools import playback
 
@@ -356,6 +357,13 @@ async def test_live_through_voice_change_is_checked_before_the_backend(
         call_tool, {"op": "liveThrough", "duration_sec": 1, "voice_change": voice_change}
     )
     assert expected in text and "needs libsonare" not in text
+
+
+async def test_live_through_chain_has_audio_process_step_limit(call_tool, no_backend) -> None:
+    step = {"processor": "eq.parametric"}
+    chain = [step] * (MAX_CHAIN_STEPS + 1)
+    text = await _refused(call_tool, {"op": "liveThrough", "duration_sec": 1, "chain": chain})
+    assert f"at most {MAX_CHAIN_STEPS} items" in text and "needs libsonare" not in text
 
 
 async def test_live_through_write_options_need_an_output(call_tool, no_backend) -> None:

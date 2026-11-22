@@ -27,14 +27,13 @@ from pydantic import Field, field_validator, model_validator
 
 from ..core import audio_io, catalog, jobs, paths, processing
 from ..core.audio_io import AudioWriteArgs
-from ..core.catalog import ChainEntry, ChainStep
+from ..core.catalog import MAX_CHAIN_STEPS, ChainEntry, ChainStep
 from ..core.errors import ToolError
 from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange, TimeValue
 
 PROCESS = "audio_process"
 
-MAX_CHAIN_STEPS = 64
 MAX_AUTOMATION_LANES = 64
 MAX_AUTOMATION_POINTS = 1024
 # The engine's tempo while automating: point times in seconds map to quarter notes at it.
