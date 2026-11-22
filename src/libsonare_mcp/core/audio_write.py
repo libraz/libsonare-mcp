@@ -23,16 +23,16 @@ from pydantic import Field, field_validator, model_validator
 
 from . import audio_io, paths
 from .audio_io import (
-    _SUFFIX_FORMATS,
     FFMPEG_TIMEOUT_ENV,
     MAX_SAMPLE_RATE,
     MIN_SAMPLE_RATE,
+    SUFFIX_FORMATS,
     TAG_FORMATS,
     AudioInfo,
     BitDepth,
-    _ffmpeg_reason,
-    _planes,
+    as_planes,
     check_output_size,
+    ffmpeg_reason,
     ffmpeg_timeout,
     resample_channels,
     tool_short_name,
@@ -239,12 +239,12 @@ def resolve_plan(
     """Resolve format, sample rate, depth and quality against the input's defaults (§2.1)."""
     warnings: list[str] = []
     fmt = args.format
-    suffix_fmt = _SUFFIX_FORMATS.get(Path(output).suffix.lower()) if output else None
+    suffix_fmt = SUFFIX_FORMATS.get(Path(output).suffix.lower()) if output else None
     if fmt is None and output is not None:
         if suffix_fmt is None:
             raise ToolError(
                 f"{tool}: cannot tell the format of output {output!r} from its extension. "
-                f"Use one of {', '.join(sorted(_SUFFIX_FORMATS))} or pass 'format'."
+                f"Use one of {', '.join(sorted(SUFFIX_FORMATS))} or pass 'format'."
             )
         fmt = suffix_fmt
     elif fmt is not None and suffix_fmt is not None and suffix_fmt != fmt:
@@ -330,7 +330,7 @@ def _encode_m4a(tool: str, path: Path, data: np.ndarray, sample_rate: int) -> No
             ) from exc
     if done.returncode != 0:
         raise ToolError(
-            f"{tool}: ffmpeg failed to encode m4a ({_ffmpeg_reason(done)}). Choose another format."
+            f"{tool}: ffmpeg failed to encode m4a ({ffmpeg_reason(done)}). Choose another format."
         )
 
 
@@ -353,7 +353,7 @@ def _verify(tool: str, path: Path, plan: WritePlan, frames: int) -> None:
 
 def encode(tool: str, path: Path, channels: np.ndarray, plan: WritePlan) -> None:
     """Encode ``(ch, n)`` audio already at ``plan.sample_rate`` to ``path`` and verify it."""
-    data = _planes(channels)
+    data = as_planes(channels)
     if plan.format == "m4a":
         _encode_m4a(tool, path, data, plan.sample_rate)
     else:
@@ -477,7 +477,7 @@ def write_audio_output(
     :func:`output_tag`. Plan warnings are appended to ``warnings``. With ``args.dry_run``
     this returns :func:`plan_audio_output` instead.
     """
-    data = _planes(channels)
+    data = as_planes(channels)
     if args.dry_run:
         dry = plan_audio_output(
             tool,
@@ -543,7 +543,7 @@ def write_audio_outputs(
     """
     if not parts:
         raise ToolError(f"{tool}: there is nothing to write (no output parts).")
-    datas = [_planes(d) for _, d in parts]
+    datas = [as_planes(d) for _, d in parts]
     plan = resolve_plan(
         tool, args, sample_rate=sample_rate, channels=datas[0].shape[0], source=source
     )

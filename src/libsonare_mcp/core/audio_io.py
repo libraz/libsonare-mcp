@@ -55,7 +55,7 @@ _SNIFF_BYTES = 96
 
 _SONARE_FORMATS = frozenset({"wav", "mp3"})
 _SOUNDFILE_FORMATS = frozenset({"flac", "ogg", "opus", "aiff"})
-_SUFFIX_FORMATS = {
+SUFFIX_FORMATS = {
     ".wav": "wav",
     ".wave": "wav",
     ".mp3": "mp3",
@@ -265,7 +265,7 @@ def sniff_format(head: bytes, suffix: str) -> str:
     if head[4:8] == b"ftyp":
         return "m4a"
     suffix = suffix.lower()
-    return _SUFFIX_FORMATS.get(suffix, suffix.lstrip(".") or "unknown")
+    return SUFFIX_FORMATS.get(suffix, suffix.lstrip(".") or "unknown")
 
 
 def decode_route(fmt: str) -> Route:
@@ -305,7 +305,7 @@ def _decode_soundfile(tool: str, path: Path) -> tuple[np.ndarray, int]:
     return np.ascontiguousarray(data.T), int(sr)
 
 
-def _ffmpeg_reason(done: subprocess.CompletedProcess[bytes]) -> str:
+def ffmpeg_reason(done: subprocess.CompletedProcess[bytes]) -> str:
     """The last line ffmpeg printed to stderr, for an error message."""
     why = done.stderr.decode("utf-8", "replace").strip().splitlines()
     return why[-1] if why else "no output"
@@ -331,7 +331,7 @@ def _decode_ffmpeg(tool: str, path: Path) -> tuple[np.ndarray, int]:
                 f"Convert it to WAV or FLAC first, or raise {FFMPEG_TIMEOUT_ENV}."
             ) from exc
         if done.returncode != 0 or not out.exists():
-            raise _cannot_read(tool, path, f"ffmpeg failed ({_ffmpeg_reason(done)})")
+            raise _cannot_read(tool, path, f"ffmpeg failed ({ffmpeg_reason(done)})")
         return _decode_soundfile(tool, out)
 
 
@@ -471,14 +471,14 @@ def require_channels(tool: str, buffer: AudioBuffer, *, allow_multichannel: bool
         )
 
 
-def _planes(channels: Any) -> np.ndarray:
+def as_planes(channels: Any) -> np.ndarray:
     """``(ch, n)`` float32 planes from a vector or matrix of samples."""
     return np.atleast_2d(np.asarray(channels, dtype=np.float32))
 
 
 def resample_channels(channels: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
     """Resample each channel independently with libsonare (no inter-channel phase lock)."""
-    data = _planes(channels)
+    data = as_planes(channels)
     if src_rate == dst_rate:
         return data
     rows = [
