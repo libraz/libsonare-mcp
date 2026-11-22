@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import functools
+import sys
 import threading
 import time
 
@@ -26,26 +28,35 @@ def _resample(samples: np.ndarray) -> int:
 
 
 async def test_native_calls_overlap() -> None:
-    samples = (np.random.default_rng(0).standard_normal(48000 * 240) * 0.1).astype(np.float32)
+    """Short native calls complete while a long one is in flight, so the GIL is released."""
+    long_samples = (np.random.default_rng(0).standard_normal(48000 * 240) * 0.1).astype(np.float32)
+    short_samples = long_samples[:4800].copy()
     ctx = ToolContext(tool="t")
-    await jobs.run_blocking(_resample, samples, ctx=ctx)  # warm-up
-    start = time.perf_counter()
-    await jobs.run_blocking(_resample, samples, ctx=ctx)
-    single = time.perf_counter() - start
+    ready = threading.Barrier(2, timeout=30)
+    long_done = threading.Event()
+    span: list[tuple[float, float]] = []
+    finished: list[float] = []
 
-    results: list[int] = []
+    def long_call() -> None:
+        ready.wait()
+        entered = time.perf_counter()
+        _resample(long_samples)
+        span.append((entered, time.perf_counter()))
+        long_done.set()
 
-    async def one() -> None:
-        results.append(await jobs.run_blocking(_resample, samples, ctx=ctx))
+    def short_calls() -> None:
+        ready.wait()
+        while not long_done.is_set():
+            _resample(short_samples)
+            finished.append(time.perf_counter())
 
-    start = time.perf_counter()
     async with anyio.create_task_group() as tg:
-        tg.start_soon(one)
-        tg.start_soon(one)
-    both = time.perf_counter() - start
-    assert len(results) == 2
-    # Serial execution would take ~2x a single call.
-    assert both < 1.5 * single, (single, both)
+        tg.start_soon(functools.partial(jobs.run_blocking, long_call, ctx=ctx))
+        tg.start_soon(functools.partial(jobs.run_blocking, short_calls, ctx=ctx))
+    # The margin excludes the thread switches at either end of the long call.
+    (entered, left), margin = span[0], 2 * sys.getswitchinterval()
+    inside = [t for t in finished if entered + margin < t < left - margin]
+    assert inside, (span, len(finished))
 
 
 async def test_limiter_caps_concurrency(monkeypatch: pytest.MonkeyPatch) -> None:
