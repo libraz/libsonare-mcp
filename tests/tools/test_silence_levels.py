@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from libsonare_mcp.core import audio_io
+from libsonare_mcp.core import audio_io, processing
 from libsonare_mcp.tools import diagnose
 
 pytestmark = pytest.mark.anyio
@@ -121,3 +121,9 @@ async def test_silence_is_analyzed_not_refused(call_tool, tmp_path, tool, extra)
     path = _write(tmp_path / "silence.wav", *SIGNALS["silence"](_tone()))
     data, result = await call_tool(tool, {"path": str(path), **extra})
     assert result.is_error is False, data
+
+
+def test_a_silent_report_states_silence() -> None:
+    silent = processing.measure(np.zeros((2, SR * 2), np.float32), SR)
+    sentence = processing.loudness_sentence(processing.report(silent, silent))
+    assert sentence.startswith("Loudness silent -> silent,") and "None" not in sentence

@@ -17,6 +17,7 @@ from pydantic import Field
 
 from . import audio_io, metering
 from .audio_io import AudioBuffer, AudioWriteArgs
+from .response import num
 from .schema import ToolContext
 from .timefmt import TimeRange
 
@@ -43,10 +44,6 @@ def stack(rows: Sequence[Sequence[float] | np.ndarray]) -> np.ndarray:
     return np.stack([np.asarray(row, dtype=np.float32) for row in rows])
 
 
-def r(value: float | None, digits: int = 2) -> float | None:
-    return None if value is None else round(float(value), digits)
-
-
 def measure(data: np.ndarray, sample_rate: int) -> dict[str, Any]:
     """Integrated LUFS (BS.1770 channel sum), true peak, LRA and band balance."""
     data = np.atleast_2d(np.asarray(data, dtype=np.float32))
@@ -54,9 +51,9 @@ def measure(data: np.ndarray, sample_rate: int) -> dict[str, Any]:
     loud = libsonare.lufs_interleaved(interleaved, data.shape[0], sample_rate)
     peak = max(libsonare.metering_true_peak_dbtp(row, sample_rate) for row in planes(data))
     return {
-        "integrated_lufs": r(loud.integrated_lufs),
-        "true_peak_dbtp": r(peak),
-        "loudness_range_lu": r(loud.loudness_range_lu),
+        "integrated_lufs": num(loud.integrated_lufs, 2),
+        "true_peak_dbtp": num(peak, 2),
+        "loudness_range_lu": num(loud.loudness_range_lu, 2),
         "band_balance": metering.band_balance(audio_io.mono(data), sample_rate),
     }
 
@@ -78,9 +75,15 @@ def report(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
 def loudness_sentence(report: dict[str, Any]) -> str:
     b, a = report["before"], report["after"]
     return (
-        f"Loudness {b['integrated_lufs']} -> {a['integrated_lufs']} LUFS, true peak "
-        f"{b['true_peak_dbtp']} -> {a['true_peak_dbtp']} dBTP."
+        f"Loudness {_level(b['integrated_lufs'], 'LUFS')} -> "
+        f"{_level(a['integrated_lufs'], 'LUFS')}, true peak "
+        f"{_level(b['true_peak_dbtp'], 'dBTP')} -> {_level(a['true_peak_dbtp'], 'dBTP')}."
     )
+
+
+def _level(value: float | None, unit: str) -> str:
+    """A reported level for a sentence; null means the audio has no energy."""
+    return "silent" if value is None else f"{value} {unit}"
 
 
 def load(

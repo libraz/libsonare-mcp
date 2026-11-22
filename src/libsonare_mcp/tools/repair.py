@@ -23,6 +23,7 @@ from ..core import acoustics, audio_io, catalog, jobs, processing
 from ..core.audio_io import AudioBuffer, AudioWriteArgs
 from ..core.catalog import ChainStep
 from ..core.errors import ToolError
+from ..core.response import num
 from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange
 
@@ -220,9 +221,9 @@ def _room_dereverb(
             )
             stage = libsonare.DereverbStage(**config)
             room = {
-                "t60_sec": processing.r(config["t60_sec"], 3),
-                "late_delay_ms": processing.r(config["late_delay_ms"], 1),
-                "confidence": processing.r(estimate.confidence),
+                "t60_sec": num(config["t60_sec"], 3),
+                "late_delay_ms": num(config["late_delay_ms"], 1),
+                "confidence": num(estimate.confidence, 2),
             }
         out.append(stage)
     return out, room
@@ -282,7 +283,7 @@ async def _repair(args: RepairArgs, ctx: ToolContext) -> ToolResult:
             stages = list(analysis.recommended)
             out["analysis"] = {
                 "reasons": list(analysis.explanation),
-                "integrated_lufs": processing.r(analysis.integrated_lufs),
+                "integrated_lufs": num(analysis.integrated_lufs, 2),
             }
         if stages is not None and args.dereverb_from_room:
             stages, room = _room_dereverb(stages, buffer, warnings)

@@ -29,6 +29,7 @@ from ..core import audio_io, catalog, jobs, paths, processing
 from ..core.audio_io import AudioWriteArgs
 from ..core.catalog import MAX_CHAIN_STEPS, ChainEntry, ChainStep
 from ..core.errors import ToolError
+from ..core.response import num
 from ..core.schema import DetailArgs, Fixtures, StrictModel, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange, TimeValue
 
@@ -95,7 +96,7 @@ def _apply_chain(
             {
                 "processor": name,
                 "params": params,
-                "applied_gain_db": processing.r(res.applied_gain_db),
+                "applied_gain_db": num(res.applied_gain_db, 2),
             }
         )
     return processing.stack(planes), steps
@@ -344,7 +345,7 @@ def _eq_response(entries: Sequence[ChainEntry], sample_rate: int) -> dict[str, A
     return {
         "steps": steps,
         "points": [
-            {"frequency_hz": hz, "gain_db": processing.r(float(db))}
+            {"frequency_hz": hz, "gain_db": num(float(db), 2)}
             for hz, db in zip(frequencies, total, strict=True)
         ],
     }

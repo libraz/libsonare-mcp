@@ -233,7 +233,3 @@ def summary_first(data: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
 
 def round_to(value: float, digits: int = 3) -> float:
     return round(float(value), digits)
-
-
-def round_or_none(value: float | None, digits: int = 2) -> float | None:
-    return None if value is None else round(float(value), digits)

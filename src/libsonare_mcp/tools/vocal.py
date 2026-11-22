@@ -28,7 +28,7 @@ from ..core.audio_io import (
 from ..core.errors import ToolError, library_message
 from ..core.piece import TrackRef, smf_track_index
 from ..core.pitch import note_name
-from ..core.response import round_or_none
+from ..core.response import num
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -356,10 +356,10 @@ def _pitch_change_stats(before: Any, after: Any) -> dict[str, Any]:
     return {
         "voiced_frames": int(voiced.sum()),
         "corrected_frames": int((np.abs(cents) >= CORRECTED_MIN_CENTS).sum()),
-        "median_cents": round_or_none(np.median(cents)),
-        "mean_abs_cents": round_or_none(np.mean(np.abs(cents))),
-        "p95_abs_cents": round_or_none(np.percentile(np.abs(cents), 95)),
-        "max_abs_cents": round_or_none(np.max(np.abs(cents))),
+        "median_cents": num(np.median(cents), 2),
+        "mean_abs_cents": num(np.mean(np.abs(cents)), 2),
+        "p95_abs_cents": num(np.percentile(np.abs(cents), 95), 2),
+        "max_abs_cents": num(np.max(np.abs(cents)), 2),
     }
 
 
@@ -402,9 +402,9 @@ def _note_rows(notes: Sequence[libsonare.VocalNote], sr: int, offset_sec: float)
         rows.append(
             {
                 "note_index": index,
-                "start_sec": round_or_none(offset_sec + note.source_start_sample / sr, 3),
-                "end_sec": round_or_none(offset_sec + note.source_end_sample / sr, 3),
-                "pitch": round_or_none(pitch),
+                "start_sec": num(offset_sec + note.source_start_sample / sr, 3),
+                "end_sec": num(offset_sec + note.source_end_sample / sr, 3),
+                "pitch": num(pitch, 2),
                 "name": None if pitch is None else note_name(round(pitch)),
             }
         )
@@ -503,9 +503,9 @@ def _edit_polyphonic_notes(
             rows.append(
                 {
                     "note_index": index,
-                    "start_sec": round_or_none(offset_sec + start, 3),
-                    "end_sec": round_or_none(offset_sec + end, 3),
-                    "pitch": round_or_none(center),
+                    "start_sec": num(offset_sec + start, 3),
+                    "end_sec": num(offset_sec + end, 3),
+                    "pitch": num(center, 2),
                     "name": note_name(round(center)),
                 }
             )
@@ -553,7 +553,7 @@ def _auto_tune(
     used = f"{tuned.key.root} {tuned.key.mode}"
     key_record: dict[str, Any] = {"name": used}
     if opts.key == "detect":
-        key_record["confidence"] = round_or_none(tuned.key.confidence, 3)
+        key_record["confidence"] = num(tuned.key.confidence, 3)
     applied = {**opts.model_dump(exclude={"target_midi"}), "key_used": used}
     return np.asarray(tuned.samples, dtype=np.float32), applied, {"key": key_record}
 

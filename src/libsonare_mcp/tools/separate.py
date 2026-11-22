@@ -19,7 +19,7 @@ from ..core.audio_io import (
     AudioBuffer,
     MultiAudioWriteArgs,
 )
-from ..core.response import round_or_none
+from ..core.response import num
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -45,7 +45,7 @@ NAMING_ALLOW: dict[str, str] = {
 
 def _rms_db(data: np.ndarray) -> float | None:
     power = float(np.mean(np.square(data, dtype=np.float64))) if data.size else 0.0
-    return round_or_none(10 * np.log10(power)) if power > 0 else None
+    return num(10 * np.log10(power), 2) if power > 0 else None
 
 
 class SeparateArgs(MultiAudioWriteArgs, DetailArgs):
@@ -232,9 +232,7 @@ async def _separate(args: SeparateArgs, ctx: ToolContext) -> ToolResult:
         {
             "part": label,
             "rms_db": _rms_db(data),
-            "energy_ratio": round_or_none(
-                float(np.sum(np.square(data, dtype=np.float64))) / total_power, 4
-            ),
+            "energy_ratio": num(float(np.sum(np.square(data, dtype=np.float64))) / total_power, 4),
             "path": f["path"],
         }
         for (label, data), f in zip(parts, files, strict=True)

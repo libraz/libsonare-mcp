@@ -23,6 +23,7 @@ from pydantic import Field, field_validator
 from ..core import audio_io, catalog, jobs, processing
 from ..core.audio_io import AudioWriteArgs
 from ..core.errors import unknown_name_message
+from ..core.response import num
 from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange
 
@@ -174,14 +175,14 @@ def _assistant(planes: list[np.ndarray], sr: int, params: dict[str, Any]) -> Any
 
 def _profile_json(profile: Any) -> dict[str, Any]:
     return {
-        "duration_sec": processing.r(profile.duration_sec),
-        "tempo_bpm": processing.r(profile.bpm),
-        "bpm_confidence": processing.r(profile.bpm_confidence),
-        "integrated_lufs": processing.r(profile.integrated_lufs),
-        "loudness_range_lu": processing.r(profile.loudness_range_lu),
-        "true_peak_dbtp": processing.r(profile.true_peak_dbtp),
-        "crest_factor_db": processing.r(profile.crest_factor_db),
-        "spectral_centroid_hz": processing.r(profile.spectral_centroid_hz),
+        "duration_sec": num(profile.duration_sec, 2),
+        "tempo_bpm": num(profile.bpm, 2),
+        "bpm_confidence": num(profile.bpm_confidence, 2),
+        "integrated_lufs": num(profile.integrated_lufs, 2),
+        "loudness_range_lu": num(profile.loudness_range_lu, 2),
+        "true_peak_dbtp": num(profile.true_peak_dbtp, 2),
+        "crest_factor_db": num(profile.crest_factor_db, 2),
+        "spectral_centroid_hz": num(profile.spectral_centroid_hz, 2),
     }
 
 
@@ -193,9 +194,9 @@ def _preview(planes: list[np.ndarray], sr: int) -> list[dict[str, Any]]:
     return [
         {
             "platform": p.name,
-            "integrated_lufs": processing.r(p.integrated_lufs),
-            "normalization_gain_db": processing.r(p.normalization_gain_db),
-            "true_peak_dbtp": processing.r(p.true_peak_dbtp),
+            "integrated_lufs": num(p.integrated_lufs, 2),
+            "normalization_gain_db": num(p.normalization_gain_db, 2),
+            "true_peak_dbtp": num(p.true_peak_dbtp, 2),
             "ceiling_risk": p.ceiling_risk,
         }
         for p in result.platforms
@@ -293,8 +294,8 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
             ref_lufs = _integrated(ref.channels, ref.sample_rate)
             out["reference"] = {
                 "path": str(ref.info.path),
-                "integrated_lufs": processing.r(ref_lufs),
-                "mono_gain_to_match_db": processing.r(loud.gain_to_match_db),
+                "integrated_lufs": num(ref_lufs, 2),
+                "mono_gain_to_match_db": num(loud.gain_to_match_db, 2),
                 "match_eq_curve": _curve_points(curve),
             }
             if args_target is None and np.isfinite(ref_lufs):
@@ -318,8 +319,8 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
         out["base_preset"] = base
         out["chain"] = _enabled_stages(effective)
         target = effective.get("loudness.targetLufs") if effective.get("loudness.enabled") else None
-        out["target_lufs"] = processing.r(target)
-        out["ceiling_dbtp"] = processing.r(effective.get("loudness.ceilingDbtp"))
+        out["target_lufs"] = num(target, 2)
+        out["ceiling_dbtp"] = num(effective.get("loudness.ceilingDbtp"), 2)
         if args.dry_run:
             if suggestion is not None:
                 out["reasons"] = list(suggestion.explanation)
@@ -340,7 +341,7 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
         result = processing.master_call(
             planes, sr, base, overrides, ctx, jobs.thread_progress(ctx, 0.1, 0.5)
         )
-        out["loudness_passes"] = [processing.r(result.output_lufs)]
+        out["loudness_passes"] = [num(result.output_lufs, 2)]
         if (
             target is not None
             and result.loudness_target_limited
@@ -350,7 +351,7 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
             second = processing.master_call(
                 planes, sr, base, retry, ctx, jobs.thread_progress(ctx, 0.5, 0.9)
             )
-            out["loudness_passes"].append(processing.r(second.output_lufs))
+            out["loudness_passes"].append(num(second.output_lufs, 2))
             if abs(second.output_lufs - target) < abs(result.output_lufs - target):
                 result = second
         if target is not None and result.output_lufs < target - TARGET_SHORTFALL_WARN_LU:
@@ -362,7 +363,7 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
         processing.substitution_warning(result.non_finite_substitution_count, warnings)
         data = processing.result_audio(result)
         out["stages_run"] = list(result.stages)
-        out["applied_gain_db"] = processing.r(result.applied_gain_db)
+        out["applied_gain_db"] = num(result.applied_gain_db, 2)
         out["loudness_target_limited"] = bool(result.loudness_target_limited)
         progress(0.92, "measure")
         out["report"] = processing.report(before, processing.measure(data, sr))

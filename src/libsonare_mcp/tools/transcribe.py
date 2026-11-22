@@ -21,7 +21,7 @@ from ..core.audio_io import (
 )
 from ..core.errors import ToolError
 from ..core.pitch import note_name
-from ..core.response import round_or_none
+from ..core.response import num
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -162,8 +162,8 @@ def _transcribe_blocking(
         {
             "pitch": round(t.target_midi),
             "name": note_name(round(t.target_midi)),
-            "start_sec": round_or_none(t.start_sec, 3),
-            "end_sec": round_or_none(t.end_sec, 3),
+            "start_sec": num(t.start_sec, 3),
+            "end_sec": num(t.end_sec, 3),
         }
         for t in targets
     ]
