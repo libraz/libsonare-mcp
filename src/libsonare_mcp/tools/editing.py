@@ -966,17 +966,16 @@ def _apply(state: _Edit, op: Any) -> None:
         state.channels = np.ascontiguousarray(state.channels[:, ::-1])
         state.record(name)
     elif name == "pad":
+        padded = state.duration + op.before_sec + op.after_sec
+        _refuse_longer("pad", padded, "Pad less, or trim the audio first.")
         count = state.channels.shape[0]
-        before = np.zeros((count, round(op.before_sec * state.sample_rate)))
-        after = np.zeros((count, round(op.after_sec * state.sample_rate)))
-        state.channels = np.concatenate([before, state.channels, after], axis=1).astype(np.float32)
+        before = np.zeros((count, round(op.before_sec * state.sample_rate)), np.float32)
+        after = np.zeros((count, round(op.after_sec * state.sample_rate)), np.float32)
+        state.channels = np.concatenate([before, state.channels, after], axis=1)
         state.record(name, before_sec=op.before_sec, after_sec=op.after_sec)
     elif name == "repeat":
-        if state.duration * op.play_count > audio_io.max_seconds():
-            raise ToolError(
-                f"{EDIT}: repeat x{op.play_count} would be {state.duration * op.play_count:.0f} "
-                f"s, over the {audio_io.max_seconds():g} s limit. Use a smaller play_count."
-            )
+        repeated = state.duration * op.play_count
+        _refuse_longer(f"repeat x{op.play_count}", repeated, "Use a smaller play_count.")
         state.channels = np.tile(state.channels, (1, op.play_count))
         state.record(name, play_count=op.play_count)
     elif name == "trimSilence":
@@ -1004,6 +1003,16 @@ def _apply(state: _Edit, op: Any) -> None:
         raise ToolError(
             f"{EDIT}: after {name} the audio is {state.duration:.0f} s, over the {limit:g} s "
             "limit. Use a shorter input or fewer repeats."
+        )
+
+
+def _refuse_longer(what: str, seconds: float, fix: str) -> None:
+    """Refuse an op whose result would pass the length limit, before it allocates."""
+    limit = audio_io.max_seconds()
+    if seconds > limit:
+        raise ToolError(
+            f"{EDIT}: {what} would make the audio {seconds:.0f} s, over the {limit:g} s limit. "
+            + fix
         )
 
 

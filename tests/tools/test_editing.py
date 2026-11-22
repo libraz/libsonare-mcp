@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from libsonare_mcp.core import response
+from libsonare_mcp.core import audio_io, response
 from libsonare_mcp.tools import editing, splitting
 from libsonare_mcp.tools import generate as generate_tool
 
@@ -322,6 +322,29 @@ async def test_reverse_pad_repeat(tmp_path, call_tool) -> None:
         call_tool, source, [{"op": "repeat", "play_count": 3}], bit_depth="float32"
     )
     assert out.shape[1] == 3 * 4800 and np.allclose(out[0, 4800:9600], ramp[0])
+
+
+@pytest.mark.parametrize(
+    ("op", "expected"),
+    [
+        (
+            {"op": "pad", "before_sec": 3, "after_sec": 3},
+            "pad would make the audio 7 s, over the 5 s limit. Pad less",
+        ),
+        (
+            {"op": "repeat", "play_count": 6},
+            "repeat x6 would make the audio 6 s, over the 5 s limit. Use a smaller play_count",
+        ),
+    ],
+    ids=["pad", "repeat"],
+)
+async def test_growing_ops_are_refused_before_they_allocate(
+    tmp_path, call_tool, monkeypatch, op, expected
+) -> None:
+    source = Path(write_wav(tmp_path / "one.wav", np.zeros((1, 48000), np.float32)))
+    monkeypatch.setenv(audio_io.MAX_SECONDS_ENV, "5")
+    _, result = await call_tool("audio_edit", {"path": str(source), "ops": [op]})
+    assert expected in error_text(result)
 
 
 async def test_trim_silence_and_dc_remove(tmp_path, call_tool) -> None:
