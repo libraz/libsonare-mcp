@@ -16,8 +16,9 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import audio_io, catalog, jobs, leadsheet, paths, project, response
-from ..core.audio_io import DEFAULT_SAMPLE_RATE, AudioWriteArgs
+from ..core import audio_io, audio_write, catalog, jobs, leadsheet, paths, project, response
+from ..core.audio_io import DEFAULT_SAMPLE_RATE
+from ..core.audio_write import AudioWriteArgs
 from ..core.errors import ToolError, library_message, not_supported
 from ..core.project import (
     DEFAULT_TEMPO_BPM,
@@ -679,7 +680,7 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
     _check_not_a_source(args, p)
     origin = Path(args.source)
     stem = project_stem(origin)
-    tag = audio_io.output_tag(RENDER)
+    tag = audio_write.output_tag(RENDER)
     rate = round(p.sample_rate)
     warnings = list(loaded.warnings)
     tracks = p.tracks()
@@ -692,7 +693,7 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
         audio_io.check_output_size(
             RENDER, "the render", frames, project.RENDER_CHANNELS, project.RENDER_FIX
         )
-        entry = audio_io.plan_audio_output(
+        entry = audio_write.plan_audio_output(
             RENDER,
             args,
             sample_rate=rate,
@@ -733,7 +734,7 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
         audio = audio[first:last]
     channels = np.ascontiguousarray(audio.T, dtype=np.float32)
     report(0.8, "encode")
-    entry = audio_io.write_audio_output(
+    entry = audio_write.write_audio_output(
         RENDER, args, channels, rate, source=None, stem=stem, tag=tag, warnings=warnings
     )
     peak = float(np.max(np.abs(channels), initial=0.0))

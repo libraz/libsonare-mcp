@@ -25,8 +25,8 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import audio_io, catalog, jobs, paths, processing
-from ..core.audio_io import AudioWriteArgs
+from ..core import audio_io, audio_write, catalog, jobs, paths, processing
+from ..core.audio_write import AudioWriteArgs
 from ..core.catalog import MAX_CHAIN_STEPS, ChainEntry, ChainStep
 from ..core.errors import ToolError
 from ..core.response import ABSENT, num
@@ -419,13 +419,13 @@ async def _process(args: ProcessArgs, ctx: ToolContext) -> ToolResult:
             out_channels,
             "Render to a target with fewer channels or a shorter range",
         )
-    tag = audio_io.output_tag(PROCESS, *[e["processor"].split(".")[-1] for e in entries[:3]])
+    tag = audio_write.output_tag(PROCESS, *[e["processor"].split(".")[-1] for e in entries[:3]])
     resolved = [
         _step_json({"processor": e["processor"], "params": e["params"]}, args.detail)
         for e in entries
     ]
     if args.dry_run:
-        plan = audio_io.plan_audio_output(
+        plan = audio_write.plan_audio_output(
             PROCESS,
             args,
             sample_rate=buffer.sample_rate,

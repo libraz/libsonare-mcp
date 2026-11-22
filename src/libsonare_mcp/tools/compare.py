@@ -14,7 +14,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator
 
-from ..core import audio_io, jobs, leadsheet, metering
+from ..core import audio_io, audio_write, jobs, leadsheet, metering
 from ..core.errors import ToolError
 from ..core.response import ABSENT, Reported, diff, num, stated
 from ..core.schema import (
@@ -450,14 +450,14 @@ async def _write_ab(
     channels, sr = await jobs.run_blocking(work, ctx=ctx)
     if first.n_channels > 2 or reference.n_channels > 2:
         warnings.append("The blend uses the first two channels of each file.")
-    return audio_io.write_audio_output(
+    return audio_write.write_audio_output(
         COMPARE,
-        audio_io.AudioWriteArgs(),
+        audio_write.AudioWriteArgs(),
         channels,
         sr,
         source=first.info,
         stem=audio_io.stem(first, "audio"),
-        tag=audio_io.output_tag(COMPARE, "ab"),
+        tag=audio_write.output_tag(COMPARE, "ab"),
         warnings=warnings,
     )
 

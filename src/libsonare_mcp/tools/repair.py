@@ -19,8 +19,9 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import acoustics, audio_io, catalog, jobs, processing
-from ..core.audio_io import AudioBuffer, AudioWriteArgs
+from ..core import acoustics, audio_io, audio_write, catalog, jobs, processing
+from ..core.audio_io import AudioBuffer
+from ..core.audio_write import AudioWriteArgs
 from ..core.catalog import ChainStep
 from ..core.errors import ToolError
 from ..core.response import num
@@ -272,7 +273,7 @@ async def _repair(args: RepairArgs, ctx: ToolContext) -> ToolResult:
     ctx.stem = stem
     sr = buffer.sample_rate
     explicit = _validate_stages(args.stages, sr) if args.stages else None
-    tag = audio_io.output_tag(REPAIR)
+    tag = audio_write.output_tag(REPAIR)
 
     def work() -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -291,7 +292,7 @@ async def _repair(args: RepairArgs, ctx: ToolContext) -> ToolResult:
         if stages is not None:
             out["stages"] = [_stage_json(stage, args.detail) for stage in stages]
         if args.dry_run:
-            out["output"] = audio_io.write_audio_output(
+            out["output"] = audio_write.write_audio_output(
                 REPAIR,
                 args,
                 buffer.channels,

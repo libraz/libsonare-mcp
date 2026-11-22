@@ -20,8 +20,8 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator
 
-from ..core import audio_io, catalog, jobs, metering, processing
-from ..core.audio_io import AudioWriteArgs
+from ..core import audio_io, audio_write, catalog, jobs, metering, processing
+from ..core.audio_write import AudioWriteArgs
 from ..core.errors import unknown_name_message
 from ..core.response import num
 from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
@@ -265,7 +265,7 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
     if args.reference is not None:
         ref = await jobs.run_blocking(processing.load, MASTER, args.reference, None, None, ctx=ctx)
     sr = buffer.sample_rate
-    tag = audio_io.output_tag(MASTER)
+    tag = audio_write.output_tag(MASTER)
 
     def work() -> dict[str, Any]:
         progress = jobs.thread_progress(ctx)
@@ -325,7 +325,7 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
                 out["reasons"] = list(suggestion.explanation)
                 out["profile"] = _profile_json(suggestion.profile)
             out["streaming_preview"] = _preview(planes, sr)
-            out["output"] = audio_io.write_audio_output(
+            out["output"] = audio_write.write_audio_output(
                 MASTER,
                 args,
                 buffer.channels,

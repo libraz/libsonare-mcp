@@ -20,7 +20,7 @@ from libsonare import _ffi
 from pydantic import Field
 
 from .. import __version__
-from ..core import audio_io, cache, catalog, jobs, paths, response
+from ..core import audio_io, audio_write, cache, catalog, jobs, paths, response
 from ..core.errors import ToolError
 from ..core.schema import (
     MAX_LIMIT,
@@ -105,15 +105,15 @@ def _formats() -> dict[str, Any]:
         "opus": "OPUS" in ogg_subtypes,
         "m4a": ffmpeg is not None,
     }
-    writable = [fmt for fmt in audio_io.WRITE_FORMATS if available.get(fmt)]
+    writable = [fmt for fmt in audio_write.WRITE_FORMATS if available.get(fmt)]
     return {
         "ffmpeg": ffmpeg,
         "readable": readable,
         "readable_via_ffmpeg": "any format ffmpeg decodes" if ffmpeg else None,
         "writable": writable,
         "write_notes": {
-            "pcm_formats": sorted(audio_io.PCM_FORMATS),
-            "quality_formats": sorted(audio_io.QUALITY_FORMATS),
+            "pcm_formats": sorted(audio_write.PCM_FORMATS),
+            "quality_formats": sorted(audio_write.QUALITY_FORMATS),
             "m4a": "AAC through ffmpeg" if ffmpeg else "unavailable: ffmpeg is not on PATH",
         },
     }

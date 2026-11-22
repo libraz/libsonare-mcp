@@ -22,7 +22,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, model_validator
 
-from ..core import audio_io, jobs, metering, paths, render, response
+from ..core import audio_io, audio_write, jobs, metering, paths, render, response
 from ..core.catalog import cantus
 from ..core.errors import ToolError, unknown_name_sentence
 from ..core.metering import METER_HOP_SEC, MOMENTARY_WINDOW_SEC, SHORT_TERM_WINDOW_SEC
@@ -767,7 +767,9 @@ async def _visualize(args: VisualizeArgs, ctx: ToolContext) -> ToolResult:
 
     files: list[dict[str, Any]] = []
     if args.save:
-        files.append(_save_png(ctx.tool, ctx.stem, audio_io.output_tag(ctx.tool, args.kind), png))
+        files.append(
+            _save_png(ctx.tool, ctx.stem, audio_write.output_tag(ctx.tool, args.kind), png)
+        )
     where = f"{format_time(view.t0)}-{format_time(view.t1)}"
     shown = _LABEL.get(args.kind, args.kind)
     data: dict[str, Any] = {
@@ -988,7 +990,7 @@ async def _midi_visualize(args: MidiVisualizeArgs, ctx: ToolContext) -> ToolResu
     png, meta, warnings = await jobs.run_blocking(_roll, args, score, picked, ctx=ctx)
     files: list[dict[str, Any]] = []
     if args.save:
-        files.append(_save_png(ctx.tool, ctx.stem, audio_io.output_tag(ctx.tool), png))
+        files.append(_save_png(ctx.tool, ctx.stem, audio_write.output_tag(ctx.tool), png))
     b0, b1 = meta["range_ppq"]
     to_sec = ppq_to_seconds_fn(score.tempo)
     sec0, sec1 = round(float(to_sec(b0)), 4), round(float(to_sec(b1)), 4)

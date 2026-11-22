@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from libsonare_mcp.core import audio_io
+from libsonare_mcp.core import audio_io, audio_write
 from libsonare_mcp.server import build_server, collect_tools
 
 pytestmark = pytest.mark.anyio
@@ -23,7 +23,7 @@ BUDGET_TEXT = "over the output budget of"
 WRITERS = sorted(
     t.name
     for t in collect_tools()
-    if issubclass(t.input_model, (audio_io.AudioWriteArgs, audio_io.MultiAudioWriteArgs))
+    if issubclass(t.input_model, (audio_write.AudioWriteArgs, audio_write.MultiAudioWriteArgs))
 )
 
 

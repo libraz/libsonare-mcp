@@ -12,8 +12,9 @@ import pytest
 import soundfile as sf
 from pydantic import ValidationError
 
-from libsonare_mcp.core import audio_io, cache
-from libsonare_mcp.core.audio_io import AudioInfo, AudioWriteArgs, MultiAudioWriteArgs
+from libsonare_mcp.core import audio_io, audio_write, cache
+from libsonare_mcp.core.audio_io import AudioInfo
+from libsonare_mcp.core.audio_write import AudioWriteArgs, MultiAudioWriteArgs
 from libsonare_mcp.core.errors import ToolError
 from libsonare_mcp.core.timefmt import TimeRange
 
@@ -161,7 +162,7 @@ def test_ffmpeg_absent_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         audio_io.load_audio("audio_info", str(path))
 
 
-M4A_PLAN = audio_io.WritePlan("m4a", SR, 2, None, None, {})
+M4A_PLAN = audio_write.WritePlan("m4a", SR, 2, None, None, {})
 
 
 def test_m4a_write_without_ffmpeg_says_what_to_do(
@@ -169,7 +170,7 @@ def test_m4a_write_without_ffmpeg_says_what_to_do(
 ) -> None:
     monkeypatch.setattr(audio_io, "ffmpeg_path", lambda: None)
     with pytest.raises(ToolError, match=r"not on PATH\. Install ffmpeg, or choose another format"):
-        audio_io.encode("audio_edit", tmp_path / "a.m4a", stereo(), M4A_PLAN)
+        audio_write.encode("audio_edit", tmp_path / "a.m4a", stereo(), M4A_PLAN)
 
 
 def test_m4a_write_timeout_names_the_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -180,14 +181,14 @@ def test_m4a_write_timeout_names_the_limit(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(audio_io.subprocess, "run", slow)
     monkeypatch.setenv(audio_io.FFMPEG_TIMEOUT_ENV, "7")
     with pytest.raises(ToolError, match=r"within 7 s\. Choose another format, or raise SONARE_MCP"):
-        audio_io.encode("audio_edit", tmp_path / "a.m4a", stereo(), M4A_PLAN)
+        audio_write.encode("audio_edit", tmp_path / "a.m4a", stereo(), M4A_PLAN)
 
 
 @pytest.mark.skipif(audio_io.ffmpeg_path() is None, reason="ffmpeg not installed")
 def test_m4a_round_trip_through_ffmpeg(tmp_path: Path) -> None:
     src = write(tmp_path / "in.wav", stereo(), subtype="PCM_24")
     buf = audio_io.load_audio("t", str(src))
-    entry = audio_io.write_audio_output(
+    entry = audio_write.write_audio_output(
         "audio_edit", args(format="m4a"), buf.channels, SR, source=buf.info, stem="in", tag="edit"
     )
     assert entry["format"] == "m4a" and entry["path"].endswith(".m4a")
@@ -351,12 +352,12 @@ import sys
 import numpy as np
 import soundfile as sf
 from pathlib import Path
-from libsonare_mcp.core import audio_io
+from libsonare_mcp.core import audio_write
 sr = 48000
 rng = np.random.default_rng(0)
 data = (0.3 * rng.standard_normal((2, sr * 100))).astype(np.float32)
-plan = audio_io.WritePlan("ogg", sr, 2, None, 0.3, {})
-audio_io.encode("audio_edit", Path(sys.argv[1]), data, plan)
+plan = audio_write.WritePlan("ogg", sr, 2, None, 0.3, {})
+audio_write.encode("audio_edit", Path(sys.argv[1]), data, plan)
 print(sf.info(sys.argv[1]).frames)
 """
 
@@ -401,14 +402,14 @@ def test_round_trip_per_format(
     tol: float | None,
 ) -> None:
     src = _source(tmp_path)
-    entry = audio_io.write_audio_output(
+    entry = audio_write.write_audio_output(
         "audio_edit",
         args(format=fmt, **extra),
         src.channels,
         src.sample_rate,
         source=src.info,
         stem="in",
-        tag=audio_io.output_tag("audio_edit"),
+        tag=audio_write.output_tag("audio_edit"),
     )
     path = Path(entry["path"])
     assert path.parent == output_dir and path.name == f"in.edit.{fmt}"
@@ -442,7 +443,7 @@ def test_defaults_follow_the_input(tmp_path: Path) -> None:
         ("d.aiff", {"subtype": "PCM_24"}, "aiff", "PCM_24"),
     ]:
         src = _source(tmp_path, name, **kwargs)
-        entry = audio_io.write_audio_output(
+        entry = audio_write.write_audio_output(
             "audio_edit",
             args(),
             src.channels,
@@ -459,7 +460,7 @@ def test_unwritable_input_format_falls_back_to_wav24(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(audio_io, "ffmpeg_path", lambda: None)
     info = AudioInfo(path=None, format="m4a")
     warnings: list[str] = []
-    entry = audio_io.write_audio_output(
+    entry = audio_write.write_audio_output(
         "audio_edit",
         args(),
         stereo(0.2),
@@ -472,10 +473,10 @@ def test_unwritable_input_format_falls_back_to_wav24(monkeypatch: pytest.MonkeyP
     assert entry["format"] == "wav" and sf.info(entry["path"]).subtype == "PCM_24"
     assert warnings and "m4a" in warnings[0]
     with pytest.raises(ToolError, match="m4a output needs ffmpeg"):
-        audio_io.write_audio_output(
+        audio_write.write_audio_output(
             "audio_edit", args(format="m4a"), stereo(0.2), SR, source=None, stem="x", tag="e"
         )
-    generated = audio_io.write_audio_output(
+    generated = audio_write.write_audio_output(
         "audio_generate", args(), stereo(0.2), SR, source=None, stem="tone", tag="generate"
     )
     assert generated["format"] == "wav" and sf.info(generated["path"]).subtype == "PCM_24"
@@ -483,7 +484,7 @@ def test_unwritable_input_format_falls_back_to_wav24(monkeypatch: pytest.MonkeyP
 
 def test_flac_from_float_input_uses_24_bit(tmp_path: Path) -> None:
     src = _source(tmp_path, "f.wav", subtype="FLOAT")
-    entry = audio_io.write_audio_output(
+    entry = audio_write.write_audio_output(
         "audio_edit", args(format="flac"), src.channels, SR, source=src.info, stem="f", tag="e"
     )
     assert sf.info(entry["path"]).subtype == "PCM_24"
@@ -492,7 +493,7 @@ def test_flac_from_float_input_uses_24_bit(tmp_path: Path) -> None:
 def test_bit_depth_against_lossy_input_default(tmp_path: Path) -> None:
     src = _source(tmp_path, "c.mp3", format="MP3")
     with pytest.raises(ToolError, match="bit_depth applies to wav, flac and aiff, not mp3"):
-        audio_io.write_audio_output(
+        audio_write.write_audio_output(
             "audio_edit",
             args(bit_depth=16),
             src.channels,
@@ -505,7 +506,7 @@ def test_bit_depth_against_lossy_input_default(tmp_path: Path) -> None:
 
 def test_resampling_and_opus_rate(tmp_path: Path) -> None:
     src = _source(tmp_path)
-    entry = audio_io.write_audio_output(
+    entry = audio_write.write_audio_output(
         "audio_edit",
         args(sample_rate=22050),
         src.channels,
@@ -516,7 +517,7 @@ def test_resampling_and_opus_rate(tmp_path: Path) -> None:
     )
     info = sf.info(entry["path"])
     assert info.samplerate == 22050 and info.frames == pytest.approx(22050, abs=2)
-    low = audio_io.write_audio_output(
+    low = audio_write.write_audio_output(
         "audio_edit",
         args(format="opus"),
         stereo(1.0, 44100),
@@ -526,7 +527,7 @@ def test_resampling_and_opus_rate(tmp_path: Path) -> None:
         tag="o",
     )
     assert low["sample_rate"] == 48000 and sf.info(low["path"]).samplerate == 48000
-    odd = audio_io.write_audio_output(
+    odd = audio_write.write_audio_output(
         "audio_edit",
         args(format="mp3"),
         stereo(0.5, 96000),
@@ -546,7 +547,7 @@ def test_tags_carry_over(tmp_path: Path) -> None:
         handle.write(stereo(0.3).T)
     src = audio_io.load_audio("t", str(path))
     for fmt in ("wav", "flac", "ogg", "aiff"):
-        entry = audio_io.write_audio_output(
+        entry = audio_write.write_audio_output(
             "audio_edit",
             args(format=fmt),
             src.channels,
@@ -558,7 +559,7 @@ def test_tags_carry_over(tmp_path: Path) -> None:
         with sf.SoundFile(entry["path"]) as handle:
             meta = handle.copy_metadata()
         assert meta.get("title") == "Song" and meta.get("artist") == "Me", fmt
-    entry = audio_io.write_audio_output(
+    entry = audio_write.write_audio_output(
         "audio_edit",
         args(format="mp3"),
         src.channels,
@@ -573,22 +574,22 @@ def test_tags_carry_over(tmp_path: Path) -> None:
 
 def test_tpdf_dither() -> None:
     silence = np.zeros((1, 100_000), np.float32)
-    q = audio_io.tpdf_quantize(silence, 16)
+    q = audio_write.tpdf_quantize(silence, 16)
     assert q.dtype == np.int16 and set(np.unique(q)) <= {-1, 0, 1}
     # Rounded ±1 LSB triangular noise on silence: P(±1) = 1/8 each, variance 1/4.
     assert abs(float(q.mean())) < 0.01 and float(q.var()) == pytest.approx(0.25, abs=0.01)
-    level = audio_io.tpdf_quantize(np.full((1, 100_000), 0.25, np.float32), 16)
+    level = audio_write.tpdf_quantize(np.full((1, 100_000), 0.25, np.float32), 16)
     assert float(level.mean()) == pytest.approx(8192, abs=0.01)
-    q24 = audio_io.tpdf_quantize(np.array([[0.5, -1.0, 1.0]], np.float32), 24)
+    q24 = audio_write.tpdf_quantize(np.array([[0.5, -1.0, 1.0]], np.float32), 24)
     assert q24.dtype == np.int32
     assert (q24 >> 8)[0, 1] == -(2**23) and (q24 >> 8)[0, 2] == 2**23 - 1
-    np.testing.assert_array_equal(audio_io.tpdf_quantize(silence, 16), q)
+    np.testing.assert_array_equal(audio_write.tpdf_quantize(silence, 16), q)
 
 
 def test_explicit_output_rules(tmp_path: Path, output_dir: Path) -> None:
     src = _source(tmp_path)
     target = tmp_path / "sub" / "out.flac"
-    entry = audio_io.write_audio_output(
+    entry = audio_write.write_audio_output(
         "audio_edit",
         args(output=str(target)),
         src.channels,
@@ -599,7 +600,7 @@ def test_explicit_output_rules(tmp_path: Path, output_dir: Path) -> None:
     )
     assert entry["path"] == str(target) and entry["format"] == "flac"
     with pytest.raises(ToolError, match=r"already exists.*overwrite: true.*in\.edit\.flac"):
-        audio_io.write_audio_output(
+        audio_write.write_audio_output(
             "audio_edit",
             args(output=str(target)),
             src.channels,
@@ -608,7 +609,7 @@ def test_explicit_output_rules(tmp_path: Path, output_dir: Path) -> None:
             stem="in",
             tag="edit",
         )
-    audio_io.write_audio_output(
+    audio_write.write_audio_output(
         "audio_edit",
         args(output=str(target), overwrite=True, bit_depth=16),
         src.channels,
@@ -619,7 +620,7 @@ def test_explicit_output_rules(tmp_path: Path, output_dir: Path) -> None:
     )
     assert sf.info(str(target)).subtype == "PCM_16"
     with pytest.raises(ToolError, match=r"has a \.flac extension but format is 'wav'"):
-        audio_io.write_audio_output(
+        audio_write.write_audio_output(
             "audio_edit",
             args(output=str(tmp_path / "x.flac"), format="wav"),
             src.channels,
@@ -629,7 +630,7 @@ def test_explicit_output_rules(tmp_path: Path, output_dir: Path) -> None:
             tag="edit",
         )
     with pytest.raises(ToolError, match="cannot tell the format"):
-        audio_io.write_audio_output(
+        audio_write.write_audio_output(
             "audio_edit",
             args(output=str(tmp_path / "x.xyz")),
             src.channels,
@@ -639,7 +640,7 @@ def test_explicit_output_rules(tmp_path: Path, output_dir: Path) -> None:
             tag="edit",
         )
     # Writing over the input itself is allowed with overwrite.
-    inplace = audio_io.write_audio_output(
+    inplace = audio_write.write_audio_output(
         "audio_edit",
         args(output=str(src.info.path), overwrite=True),
         src.channels * 0.5,
@@ -654,14 +655,14 @@ def test_explicit_output_rules(tmp_path: Path, output_dir: Path) -> None:
 def test_dry_run_writes_and_reserves_nothing(tmp_path: Path, output_dir: Path) -> None:
     src = _source(tmp_path)
     warnings: list[str] = []
-    plan = audio_io.write_audio_output(
+    plan = audio_write.write_audio_output(
         "audio_edit",
         args(format="mp3", dry_run=True),
         src.channels,
         SR,
         source=src.info,
         stem="in",
-        tag=audio_io.output_tag("audio_edit", "trim", "Fade In"),
+        tag=audio_write.output_tag("audio_edit", "trim", "Fade In"),
         warnings=warnings,
     )
     assert plan["path"].endswith("in.edit.trim-fade-in.mp3")
@@ -679,7 +680,7 @@ def test_empty_output_is_detected(
 
     monkeypatch.setattr(audio_io.sf, "info", lambda path: Empty())
     with pytest.raises(ToolError, match=r"empty or truncated file .*Write to flac or wav instead"):
-        audio_io.write_audio_output(
+        audio_write.write_audio_output(
             "audio_edit",
             args(format="ogg"),
             src.channels,
@@ -695,18 +696,20 @@ def test_multi_file_outputs(tmp_path: Path, output_dir: Path) -> None:
     src = _source(tmp_path)
     parts = [("harmonic", src.channels), ("percussive", src.channels[:1])]
     multi = MultiAudioWriteArgs.model_validate({"format": "flac"})
-    entries = audio_io.write_audio_outputs(
+    entries = audio_write.write_audio_outputs(
         "audio_separate", multi, parts, SR, source=src.info, stem="in"
     )
     names = [Path(e["path"]).name for e in entries]
     assert names == ["in.separate.harmonic.flac", "in.separate.percussive.flac"]
     assert [e["channels"] for e in entries] == [2, 1]
     with pytest.raises(ToolError, match="already exist"):
-        audio_io.write_audio_outputs("audio_separate", multi, parts, SR, source=src.info, stem="in")
+        audio_write.write_audio_outputs(
+            "audio_separate", multi, parts, SR, source=src.info, stem="in"
+        )
     custom = MultiAudioWriteArgs.model_validate(
         {"output_dir": str(tmp_path / "parts"), "prefix": "song", "dry_run": True}
     )
-    planned = audio_io.write_audio_outputs(
+    planned = audio_write.write_audio_outputs(
         "audio_split",
         custom,
         [("001", src.channels), ("002", src.channels)],
@@ -722,19 +725,19 @@ def test_multi_file_failure_writes_nothing(
     tmp_path: Path, output_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     src = _source(tmp_path)
-    real = audio_io.encode
+    real = audio_write.encode
     calls: list[int] = []
 
-    def flaky(tool: str, path: Path, channels: np.ndarray, plan: audio_io.WritePlan) -> None:
+    def flaky(tool: str, path: Path, channels: np.ndarray, plan: audio_write.WritePlan) -> None:
         calls.append(1)
         if len(calls) == 2:
             raise ToolError("boom")
         real(tool, path, channels, plan)
 
-    monkeypatch.setattr(audio_io, "encode", flaky)
+    monkeypatch.setattr(audio_write, "encode", flaky)
     multi = MultiAudioWriteArgs.model_validate({})
     with pytest.raises(ToolError, match="boom"):
-        audio_io.write_audio_outputs(
+        audio_write.write_audio_outputs(
             "audio_split",
             multi,
             [("001", src.channels), ("002", src.channels)],

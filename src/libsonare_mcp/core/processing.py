@@ -15,8 +15,9 @@ import libsonare
 import numpy as np
 from pydantic import Field
 
-from . import audio_io, metering
-from .audio_io import AudioBuffer, AudioWriteArgs
+from . import audio_io, audio_write, metering
+from .audio_io import AudioBuffer
+from .audio_write import AudioWriteArgs
 from .response import ABSENT, diff, num, stated
 from .schema import ToolContext
 from .timefmt import TimeRange
@@ -118,7 +119,7 @@ def write(
     warnings: list[str],
 ) -> dict[str, Any]:
     audio_io.clip_warning(data, warnings, "Lower the gain or finish with audio_master")
-    return audio_io.write_audio_output(
+    return audio_write.write_audio_output(
         tool, args, data, sample_rate, source=source.info, stem=stem, tag=tag, warnings=warnings
     )
 

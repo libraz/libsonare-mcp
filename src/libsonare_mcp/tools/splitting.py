@@ -15,12 +15,9 @@ import libsonare
 import numpy as np
 from pydantic import Field, model_validator
 
-from ..core import audio_io, cache, jobs, leadsheet
-from ..core.audio_io import (
-    LOW_CONFIDENCE,
-    AudioBuffer,
-    MultiAudioWriteArgs,
-)
+from ..core import audio_io, audio_write, cache, jobs, leadsheet
+from ..core.audio_io import LOW_CONFIDENCE, AudioBuffer
+from ..core.audio_write import MultiAudioWriteArgs
 from ..core.errors import ToolError
 from ..core.response import num
 from ..core.schema import (
@@ -327,7 +324,7 @@ async def _split_takes(args: SplitArgs, ctx: ToolContext) -> ToolResult:
     warnings: list[str] = []
 
     def write() -> list[dict[str, Any]]:
-        return audio_io.write_audio_outputs(
+        return audio_write.write_audio_outputs(
             SPLIT, args, outputs, sr, source=takes[0].info, stem=stem, warnings=warnings
         )
 
@@ -364,7 +361,7 @@ async def _split(args: SplitArgs, ctx: ToolContext) -> ToolResult:
     await ctx.progress(0.6, "encode")
 
     def write() -> list[dict[str, Any]]:
-        return audio_io.write_audio_outputs(
+        return audio_write.write_audio_outputs(
             SPLIT,
             args,
             [(p.label, buffer.channels[:, p.start : p.end]) for p in parts],

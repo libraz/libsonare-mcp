@@ -19,12 +19,9 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import audio_io, catalog, jobs, project
-from ..core.audio_io import (
-    RANGE_HELP_CUT,
-    AudioBuffer,
-    AudioWriteArgs,
-)
+from ..core import audio_io, audio_write, catalog, jobs, project
+from ..core.audio_io import RANGE_HELP_CUT, AudioBuffer
+from ..core.audio_write import AudioWriteArgs
 from ..core.errors import ToolError, library_message
 from ..core.piece import TrackRef, smf_track_index
 from ..core.pitch import note_name
@@ -702,7 +699,7 @@ def _vocal_blocking(
 
 
 def _vocal_tag(args: VocalArgs) -> str:
-    return audio_io.output_tag(VOCAL, args.mode)
+    return audio_write.output_tag(VOCAL, args.mode)
 
 
 SET_CLIP_SOURCE_HINT = (
@@ -748,7 +745,7 @@ async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
     audio_io.mono_warning(VOCAL, buffer, warnings)
     if args.dry_run:
         shape_only = buffer.channels[:1]
-        entry = audio_io.write_audio_output(
+        entry = audio_write.write_audio_output(
             VOCAL,
             args,
             shape_only,
@@ -787,7 +784,7 @@ async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
     await ctx.progress(0.85, "encode")
 
     def write() -> dict[str, Any]:
-        return audio_io.write_audio_output(
+        return audio_write.write_audio_output(
             VOCAL,
             args,
             out[None, :],

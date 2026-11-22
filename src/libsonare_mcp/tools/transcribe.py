@@ -13,7 +13,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, model_validator
 
-from ..core import audio_io, jobs, leadsheet, project
+from ..core import audio_io, audio_write, jobs, leadsheet, project
 from ..core.audio_io import (
     AudioBuffer,
 )
@@ -169,7 +169,7 @@ async def _transcribe(args: TranscribeArgs, ctx: ToolContext) -> ToolResult:
     audio_io.require_channels(TRANSCRIBE, buffer)
     audio_io.check_heavy(TRANSCRIBE, buffer)
     audio_io.mono_warning(TRANSCRIBE, buffer, warnings)
-    target = write_target(TRANSCRIBE, args, stem, audio_io.output_tag(TRANSCRIBE))
+    target = write_target(TRANSCRIBE, args, stem, audio_write.output_tag(TRANSCRIBE))
     entry = midi_file(target.path)
     if args.dry_run:
         return ToolResult(

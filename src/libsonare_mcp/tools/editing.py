@@ -24,12 +24,9 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import audio_io, jobs, leadsheet
-from ..core.audio_io import (
-    LOW_CONFIDENCE,
-    AudioBuffer,
-    AudioWriteArgs,
-)
+from ..core import audio_io, audio_write, jobs, leadsheet
+from ..core.audio_io import LOW_CONFIDENCE, AudioBuffer
+from ..core.audio_write import AudioWriteArgs
 from ..core.errors import ToolError
 from ..core.pitch import PITCH_CLASS_NAMES
 from ..core.processing import planes
@@ -1039,7 +1036,7 @@ def _tag(args: EditArgs) -> str:
         short = _TAG_NAMES.get(op.op, re.sub(r"(?<!^)(?=[A-Z])", "-", op.op))
         if short not in names:
             names.append(short)
-    return audio_io.output_tag(EDIT, *names[:3])
+    return audio_write.output_tag(EDIT, *names[:3])
 
 
 def _edit_blocking(
@@ -1054,7 +1051,7 @@ def _edit_blocking(
         _apply(state, op)
     audio_io.clip_warning(state.channels, state.warnings)
     report(0.9, "encode")
-    entry = audio_io.write_audio_output(
+    entry = audio_write.write_audio_output(
         EDIT,
         args,
         state.channels,
@@ -1074,7 +1071,7 @@ async def _edit(args: EditArgs, ctx: ToolContext) -> ToolResult:
     if args.dry_run:
         ops_json = [op.model_dump(exclude_none=True) for op in args.ops]
         warnings: list[str] = []
-        plan = audio_io.write_audio_output(
+        plan = audio_write.write_audio_output(
             EDIT,
             args,
             buffer.channels,

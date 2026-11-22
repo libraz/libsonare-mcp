@@ -13,11 +13,9 @@ import libsonare
 import numpy as np
 from pydantic import Field, model_validator
 
-from ..core import audio_io, jobs, paths
-from ..core.audio_io import (
-    DEFAULT_SAMPLE_RATE,
-    AudioWriteArgs,
-)
+from ..core import audio_io, audio_write, jobs, paths
+from ..core.audio_io import DEFAULT_SAMPLE_RATE
+from ..core.audio_write import AudioWriteArgs
 from ..core.errors import ToolError, library_message
 from ..core.project import DEFAULT_TEMPO_BPM, MAX_TEMPO_BPM
 from ..core.response import num
@@ -608,14 +606,14 @@ def _generate_blocking(args: GenerateArgs) -> dict[str, Any]:
     signal, detail = _synthesize(args)
     warnings: list[str] = []
     audio_io.clip_warning(signal, warnings)
-    entry = audio_io.write_audio_output(
+    entry = audio_write.write_audio_output(
         GENERATE,
         args,
         signal.reshape(1, -1),
         args.rate,
         source=None,
         stem=args.kind,
-        tag=audio_io.output_tag(GENERATE),
+        tag=audio_write.output_tag(GENERATE),
         warnings=warnings,
     )
     described = {"kind": args.kind, **(detail if args.detail == "full" else {})}

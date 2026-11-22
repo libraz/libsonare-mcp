@@ -13,12 +13,9 @@ import libsonare
 import numpy as np
 from pydantic import Field, model_validator
 
-from ..core import audio_io, jobs
-from ..core.audio_io import (
-    RANGE_HELP_CUT,
-    AudioBuffer,
-    MultiAudioWriteArgs,
-)
+from ..core import audio_io, audio_write, jobs
+from ..core.audio_io import RANGE_HELP_CUT, AudioBuffer
+from ..core.audio_write import MultiAudioWriteArgs
 from ..core.response import Reported, num
 from ..core.schema import (
     DetailArgs,
@@ -193,7 +190,7 @@ async def _separate(args: SeparateArgs, ctx: ToolContext) -> ToolResult:
     )
     if args.dry_run:
         shape = buffer.channels
-        files = audio_io.write_audio_outputs(
+        files = audio_write.write_audio_outputs(
             SEPARATE,
             args,
             [(label, shape) for label in labels],
@@ -217,7 +214,7 @@ async def _separate(args: SeparateArgs, ctx: ToolContext) -> ToolResult:
     total_power = float(sum(np.sum(np.square(p, dtype=np.float64)) for _, p in parts)) or 1.0
 
     def write() -> list[dict[str, Any]]:
-        return audio_io.write_audio_outputs(
+        return audio_write.write_audio_outputs(
             SEPARATE,
             args,
             parts,

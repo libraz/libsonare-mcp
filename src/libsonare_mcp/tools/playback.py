@@ -27,7 +27,7 @@ import libsonare
 import soundfile as sf
 from pydantic import Field, model_validator
 
-from ..core import audio_io, jobs, paths
+from ..core import audio_io, audio_write, jobs, paths
 from ..core.audio_io import DEFAULT_SAMPLE_RATE
 from ..core.catalog import (
     MAX_CHAIN_STEPS,
@@ -285,7 +285,7 @@ class LiveVoiceChange(VoiceChangerChoice):
         return self
 
 
-class DeviceArgs(audio_io.AudioWriteArgs, DetailArgs):
+class DeviceArgs(audio_write.AudioWriteArgs, DetailArgs):
     """Arguments of audio_device."""
 
     op: DeviceOp = Field(
@@ -406,7 +406,7 @@ def _check_output(args: DeviceArgs) -> dict[str, Any] | None:
         )
     elif args.op == "record" or (args.op == "liveThrough" and args.output is not None):
         rate = args.sample_rate or DEFAULT_SAMPLE_RATE
-        return audio_io.plan_audio_output(
+        return audio_write.plan_audio_output(
             DEVICE_TOOL,
             args,
             sample_rate=rate,
@@ -414,7 +414,7 @@ def _check_output(args: DeviceArgs) -> dict[str, Any] | None:
             frames=round(cast(float, args.duration_sec) * rate),
             source=None,
             stem="capture",
-            tag=audio_io.output_tag(DEVICE_TOOL, "record"),
+            tag=audio_write.output_tag(DEVICE_TOOL, "record"),
         )
     return None
 

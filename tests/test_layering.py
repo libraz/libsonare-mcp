@@ -20,6 +20,7 @@ CORE_IMPORTS: dict[str, frozenset[str]] = {
     "_tempo_map": frozenset({"errors"}),
     "acoustics": frozenset(),
     "audio_io": frozenset({"cache", "errors", "paths", "response", "schema", "timefmt"}),
+    "audio_write": frozenset({"audio_io", "errors", "paths", "schema"}),
     "cache": frozenset(),
     "cantus_ops": frozenset(),
     "catalog": frozenset({"cantus_ops", "errors", "schema"}),
@@ -30,7 +31,9 @@ CORE_IMPORTS: dict[str, frozenset[str]] = {
     "paths": frozenset({"errors"}),
     "piece": frozenset({"errors", "paths", "project", "project_midi", "schema"}),
     "pitch": frozenset(),
-    "processing": frozenset({"audio_io", "metering", "response", "schema", "timefmt"}),
+    "processing": frozenset(
+        {"audio_io", "audio_write", "metering", "response", "schema", "timefmt"}
+    ),
     "project": frozenset({"_tempo_map", "audio_io", "cache", "errors", "paths", "project_midi"}),
     "project_instruments": frozenset({"audio_io", "catalog", "errors", "project", "schema"}),
     "project_midi": frozenset({"_tempo_map", "errors", "schema"}),
