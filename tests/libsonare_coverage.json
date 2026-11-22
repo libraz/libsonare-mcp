@@ -2960,7 +2960,7 @@
   "used_by": "libsonare_mcp.core.audio_io"
  },
  "db_to_power": {
-  "used_by": "libsonare_mcp.tools.loudness"
+  "used_by": "libsonare_mcp.core.metering"
  },
  "decode_channels": {
   "used_by": "libsonare_mcp.core.audio_io"
@@ -3385,10 +3385,10 @@
   "alias_of": "VocalEditSession.begin_edit"
  },
  "metering_crest_factor_db": {
-  "used_by": "libsonare_mcp.tools.diagnose"
+  "used_by": "libsonare_mcp.core.metering"
  },
  "metering_crest_factor_db_stereo": {
-  "used_by": "libsonare_mcp.tools.diagnose"
+  "used_by": "libsonare_mcp.core.metering"
  },
  "metering_dc_offset": {
   "used_by": "libsonare_mcp.tools.diagnose"
@@ -3400,7 +3400,7 @@
   "used_by": "libsonare_mcp.tools.loudness"
  },
  "metering_peak_db": {
-  "used_by": "libsonare_mcp.tools.loudness"
+  "used_by": "libsonare_mcp.core.metering"
  },
  "metering_phase_scope": {
   "param": "kind",
@@ -3408,7 +3408,7 @@
   "value": "phaseScope"
  },
  "metering_rms_db": {
-  "used_by": "libsonare_mcp.tools.loudness"
+  "used_by": "libsonare_mcp.core.metering"
  },
  "metering_silence_ratio": {
   "used_by": "libsonare_mcp.tools.diagnose"

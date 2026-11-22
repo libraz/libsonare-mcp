@@ -42,9 +42,18 @@ def rms_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> flo
 
 
 def crest_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float | None:
-    """Peak over RMS of the channels together; equals the core's stereo crest factor."""
-    peak, rms = peak_db(channels, sample_rate), rms_db(channels, sample_rate)
-    return None if peak is None or rms is None else peak - rms
+    """Peak over RMS of the channels together: the core's crest factor for mono and stereo,
+    and the highest peak over the mean-power RMS (the same measure) for more channels.
+    """
+    rows = [audio_io.as_f32(c) for c in channels]
+    if len(rows) == 1:
+        level = libsonare.metering_crest_factor_db(rows[0], sample_rate)
+    elif len(rows) == 2:
+        level = libsonare.metering_crest_factor_db_stereo(rows[0], rows[1], sample_rate)
+    else:
+        peak, rms = peak_db(rows, sample_rate), rms_db(rows, sample_rate)
+        return None if peak is None or rms is None else peak - rms
+    return level if math.isfinite(level) else None
 
 
 def grid_db(values: np.ndarray, *, power: bool, top_db: float, ref: float = 1.0) -> np.ndarray:
