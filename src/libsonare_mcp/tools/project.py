@@ -688,8 +688,19 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
     if args.dry_run:
         if not p.clips():
             project.bounce(RENDER, loaded)
+        frames = project.render_frames(p, None, args.count_in_bars)
+        audio_io.check_output_size(
+            RENDER, "the render", frames, project.RENDER_CHANNELS, project.RENDER_FIX
+        )
         entry = audio_io.plan_audio_output(
-            RENDER, args, sample_rate=rate, channels=2, frames=0, source=None, stem=stem, tag=tag
+            RENDER,
+            args,
+            sample_rate=rate,
+            channels=project.RENDER_CHANNELS,
+            frames=frames,
+            source=None,
+            stem=stem,
+            tag=tag,
         )
         warnings += entry.pop("warnings")
         return {

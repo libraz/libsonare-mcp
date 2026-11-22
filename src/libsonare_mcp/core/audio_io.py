@@ -39,6 +39,11 @@ MAX_SECONDS_ENV = "SONARE_MCP_MAX_SECONDS"
 DEFAULT_MAX_SECONDS = 3600.0
 MAX_HEAVY_SECONDS_ENV = "SONARE_MCP_MAX_HEAVY_SECONDS"
 DEFAULT_MAX_HEAVY_SECONDS = 900.0
+MAX_OUTPUT_SAMPLES_ENV = "SONARE_MCP_MAX_OUTPUT_SAMPLES"
+# The default output budget is max_seconds of stereo at 96 kHz: an hour of high-resolution
+# audio fits, an hour at 384 kHz (about 11 GB as float32) does not.
+_BUDGET_RATE = 96000
+_BUDGET_CHANNELS = 2
 FFMPEG_TIMEOUT_ENV = "SONARE_MCP_FFMPEG_TIMEOUT"
 DEFAULT_FFMPEG_TIMEOUT = 120.0
 MIN_SAMPLE_RATE = 8000
@@ -112,6 +117,33 @@ def _env_float(name: str, default: float) -> float:
 def max_seconds() -> float:
     """Longest decodable input in seconds (``SONARE_MCP_MAX_SECONDS``)."""
     return _env_float(MAX_SECONDS_ENV, DEFAULT_MAX_SECONDS)
+
+
+def max_output_samples() -> int:
+    """Most samples (frames x channels) one produced buffer may hold
+    (``SONARE_MCP_MAX_OUTPUT_SAMPLES``)."""
+    default = max_seconds() * _BUDGET_RATE * _BUDGET_CHANNELS
+    return int(_env_float(MAX_OUTPUT_SAMPLES_ENV, default))
+
+
+def check_output_size(tool: str, what: str, frames: float, channels: int, fix: str) -> None:
+    """Refuse an output whose size the caller controls before it is allocated.
+
+    ``what`` names the step ("pad", "the render"); ``fix`` is the caller-side remedy, a clause
+    that reads before ", or raise <env>".
+    """
+    count = math.ceil(frames)
+    samples = count * channels
+    budget = max_output_samples()
+    if samples > budget:
+        raise ToolError(
+            f"{tool}: {what} would make {samples:,} samples ({count:,} frames x {channels} "
+            f"channels), over the output budget of {budget:,}. {fix}, or raise "
+            f"{MAX_OUTPUT_SAMPLES_ENV}."
+        )
+
+
+_RATE_FIX = "Pass a lower sample_rate or a shorter range"
 
 
 def max_heavy_seconds() -> float:
@@ -852,11 +884,13 @@ def plan_audio_output(
     plan = resolve_plan(
         tool, args, sample_rate=sample_rate, channels=channels, source=source, output=args.output
     )
+    out_frames = _out_frames(frames, sample_rate, plan)
+    check_output_size(tool, f"the {plan.format} output", out_frames, channels, _RATE_FIX)
     target = paths.resolve_output(
         tool, args.output, stem=stem, tag=tag, ext=plan.ext, overwrite=args.overwrite, reserve=False
     )
     return {
-        **_entry(target.path, plan, _out_frames(frames, sample_rate, plan)),
+        **_entry(target.path, plan, out_frames),
         "exists": target.path.exists(),
         "plan": plan.describe(),
         "warnings": list(plan.warnings),
@@ -905,6 +939,8 @@ def write_audio_output(
         source=source,
         output=args.output,
     )
+    out_frames = _out_frames(data.shape[1], sample_rate, plan)
+    check_output_size(tool, f"the {plan.format} output", out_frames, data.shape[0], _RATE_FIX)
     data = resample_channels(data, sample_rate, plan.sample_rate)
     target = paths.resolve_output(
         tool, args.output, stem=stem, tag=tag, ext=plan.ext, overwrite=args.overwrite
@@ -951,6 +987,9 @@ def write_audio_outputs(
     plan = resolve_plan(
         tool, args, sample_rate=sample_rate, channels=datas[0].shape[0], source=source
     )
+    width = datas[0].shape[0]
+    total = sum(_out_frames(d.shape[1], sample_rate, plan) * d.shape[0] for d in datas) / width
+    check_output_size(tool, f"the {len(datas)} {plan.format} outputs", total, width, _RATE_FIX)
     if warnings is not None:
         warnings.extend(plan.warnings)
     directory = paths.expand(tool, args.output_dir) if args.output_dir else paths.output_dir()

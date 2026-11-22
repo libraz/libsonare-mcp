@@ -523,6 +523,9 @@ def _from_features(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str,
             f"{GENERATE}: the features cover {frames * effective_hop / rate:.0f} s, over the "
             f"{MAX_GENERATE_SECONDS:g} s limit. Export a shorter range."
         )
+    audio_io.check_output_size(
+        GENERATE, "fromFeatures", frames * effective_hop, 1, "Export a shorter range"
+    )
     common = _given(n_iter=args.n_iter, hop_length=hop)
     if feature == "stft":
         wave = libsonare.griffin_lim(matrix, rate, **_given(n_fft=n_fft), **common)
@@ -548,7 +551,27 @@ def _from_features(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str,
     return np.asarray(wave, np.float32), detail
 
 
+def _planned_seconds(args: GenerateArgs) -> float | None:
+    """The length the request asks for, before synthesis; ``None`` when the core sets it."""
+    if args.duration_sec is not None:
+        return args.duration_sec
+    if args.kind == "click":
+        _, meter, period = _click_grid(args)
+        return cast(int, args.bar_count) * meter.numerator * period
+    return None
+
+
 def _generate_blocking(args: GenerateArgs) -> dict[str, Any]:
+    seconds = _planned_seconds(args)
+    if seconds is not None:
+        rate = args.sample_rate or DEFAULT_SAMPLE_RATE
+        audio_io.check_output_size(
+            GENERATE,
+            f"a {args.kind} signal",
+            seconds * rate,
+            1,
+            "Ask for a shorter signal or a lower rate",
+        )
     signal, detail = _synthesize(args)
     warnings: list[str] = []
     audio_io.clip_warning(signal, warnings)

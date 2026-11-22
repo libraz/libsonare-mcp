@@ -405,12 +405,13 @@ def _check_output(args: DeviceArgs) -> dict[str, Any] | None:
             reserve=False,
         )
     elif args.op == "record" or (args.op == "liveThrough" and args.output is not None):
+        rate = args.sample_rate or DEFAULT_SAMPLE_RATE
         return audio_io.plan_audio_output(
             DEVICE_TOOL,
             args,
-            sample_rate=args.sample_rate or DEFAULT_SAMPLE_RATE,
+            sample_rate=rate,
             channels=1,
-            frames=0,
+            frames=round(cast(float, args.duration_sec) * rate),
             source=None,
             stem="capture",
             tag=audio_io.output_tag(DEVICE_TOOL, "record"),

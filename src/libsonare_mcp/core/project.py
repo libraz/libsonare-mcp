@@ -568,16 +568,21 @@ _BINDING_KEYWORDS: tuple[tuple[type, str], ...] = (
 )
 
 
+# A render is always stereo.
+RENDER_CHANNELS = 2
+RENDER_FIX = "Shorten the project, or render it at a lower sample rate"
+
+
 def require_bounce_keyword(tool: str, what: str, keyword: str) -> None:
     """Refuse ``what`` when this libsonare's ``Project.bounce`` has no ``keyword``."""
     if keyword not in inspect.signature(libsonare.Project.bounce).parameters:
         raise not_supported(tool, what, f"Project.bounce({keyword}=...)")
 
 
-def _bounded_frames(
+def render_frames(
     project: libsonare.Project, sample_rate: int | None, count_in_bars: int | None
 ) -> int:
-    """Frames up to the last clip end, any count-in and :data:`SF2_TAIL_SEC`."""
+    """Frames of a render: up to the last clip end, any count-in and :data:`SF2_TAIL_SEC`."""
     to_sec = ppq_to_seconds_fn(project)
     end_ppq = max((c.start_ppq + c.length_ppq for c in project.clips()), default=0.0)
     count_in = 0.0
@@ -613,8 +618,10 @@ def _render(
         )
         bindings.setdefault(keyword, []).append((dst, config))
     opts = dict(options or {})
+    frames = render_frames(project, sample_rate, opts.get("count_in_bars"))
+    audio_io.check_output_size(tool, "the render", frames, RENDER_CHANNELS, RENDER_FIX)
     if "sf2_instruments" in bindings and "total_frames" not in opts:
-        opts["total_frames"] = _bounded_frames(project, sample_rate, opts.get("count_in_bars"))
+        opts["total_frames"] = frames
     try:
         audio = project.bounce(**bindings, sample_rate=sample_rate, **opts)
     except libsonare.SonareError as exc:

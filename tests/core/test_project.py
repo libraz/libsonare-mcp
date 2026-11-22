@@ -309,10 +309,10 @@ def test_render_of_an_smf_project_ends_a_bounded_tail_after_the_last_note(tmp_pa
     assert 7.75 <= seconds <= 8.0 + proj.SF2_TAIL_SEC
 
 
-def test_bounded_frames_include_the_count_in() -> None:
+def test_render_frames_include_the_count_in() -> None:
     p = midi_project([([60], 0)]).project
-    plain = proj._bounded_frames(p, None, None)
-    counted = proj._bounded_frames(p, None, 1)
+    plain = proj.render_frames(p, None, None)
+    counted = proj.render_frames(p, None, 1)
     assert plain == round((8.0 * SEC_PER_PPQ + proj.SF2_TAIL_SEC) * SR)
     assert counted - plain == round(4 * SEC_PER_PPQ * SR)
 

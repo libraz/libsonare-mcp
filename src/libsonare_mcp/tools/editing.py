@@ -668,6 +668,7 @@ def _channels(state: _Edit, op: ChannelsOp) -> None:
         out = audio_io.mono(data).reshape(1, -1)
     elif op.to == "stereo":
         if count == 1:
+            _check_size(state, "channels to stereo", state.frames, "Keep the audio mono", 2)
             out = np.repeat(data, 2, axis=0)
         elif count == 2:
             out = data
@@ -795,6 +796,7 @@ def _time_stretch(state: _Edit, op: TimeStretchOp) -> None:
             "several steps."
         )
     sr = state.sample_rate
+    _check_size(state, "timeStretch", state.frames / rate, "Stretch less")
     _per_channel(state, lambda row: libsonare.time_stretch(cast(Any, row), sr, rate))
     state.warn_phase("timeStretch")
     state.record("timeStretch", speed_ratio=round_to(rate, 4), **detail)
@@ -833,6 +835,8 @@ def _move_region(state: _Edit, op: MoveRegionOp) -> None:
 def _stretch_region(state: _Edit, op: StretchRegionOp) -> None:
     first, last = state.window(op.op, op.start_sec, op.end_sec)
     sr = state.sample_rate
+    grown = state.frames + (last - first) * (op.stretch_ratio - 1)
+    _check_size(state, "stretchRegion", grown, "Stretch the region less")
     _per_channel(
         state,
         lambda row: libsonare.note_stretch(
@@ -856,11 +860,7 @@ def _rearrange(state: _Edit, op: RearrangeOp) -> None:
         cast(Any, mono), state.sample_rate, pairs, op.align_zeros
     )
     total = int(np.sum(cuts[:, 1] - cuts[:, 0]))
-    if total / state.sample_rate > audio_io.max_seconds():
-        raise ToolError(
-            f"{EDIT}: rearrange would make {total / state.sample_rate:.0f} s, over the "
-            f"{audio_io.max_seconds():g} s limit. Use fewer or shorter intervals."
-        )
+    _check_size(state, "rearrange", total, "Use fewer or shorter intervals")
     state.channels = np.ascontiguousarray(
         np.concatenate([state.channels[:, a:b] for a, b in cuts], axis=1)
     )
@@ -954,6 +954,8 @@ def _apply(state: _Edit, op: Any) -> None:
         _normalize(state, op)
     elif name == "resample":
         if op.sample_rate != state.sample_rate:
+            frames = state.frames * op.sample_rate / state.sample_rate
+            _check_size(state, f"resample to {op.sample_rate} Hz", frames, "Choose a lower rate")
             state.channels = audio_io.resample_channels(
                 state.channels, state.sample_rate, op.sample_rate
             )
@@ -966,16 +968,16 @@ def _apply(state: _Edit, op: Any) -> None:
         state.channels = np.ascontiguousarray(state.channels[:, ::-1])
         state.record(name)
     elif name == "pad":
-        padded = state.duration + op.before_sec + op.after_sec
-        _refuse_longer("pad", padded, "Pad less, or trim the audio first.")
         count = state.channels.shape[0]
-        before = np.zeros((count, round(op.before_sec * state.sample_rate)), np.float32)
-        after = np.zeros((count, round(op.after_sec * state.sample_rate)), np.float32)
+        head, tail = (round(sec * state.sample_rate) for sec in (op.before_sec, op.after_sec))
+        _check_size(state, "pad", state.frames + head + tail, "Pad less")
+        before = np.zeros((count, head), np.float32)
+        after = np.zeros((count, tail), np.float32)
         state.channels = np.concatenate([before, state.channels, after], axis=1)
         state.record(name, before_sec=op.before_sec, after_sec=op.after_sec)
     elif name == "repeat":
-        repeated = state.duration * op.play_count
-        _refuse_longer(f"repeat x{op.play_count}", repeated, "Use a smaller play_count.")
+        frames = state.frames * op.play_count
+        _check_size(state, f"repeat x{op.play_count}", frames, "Use a smaller play_count")
         state.channels = np.tile(state.channels, (1, op.play_count))
         state.record(name, play_count=op.play_count)
     elif name == "trimSilence":
@@ -1006,14 +1008,12 @@ def _apply(state: _Edit, op: Any) -> None:
         )
 
 
-def _refuse_longer(what: str, seconds: float, fix: str) -> None:
-    """Refuse an op whose result would pass the length limit, before it allocates."""
-    limit = audio_io.max_seconds()
-    if seconds > limit:
-        raise ToolError(
-            f"{EDIT}: {what} would make the audio {seconds:.0f} s, over the {limit:g} s limit. "
-            + fix
-        )
+def _check_size(
+    state: _Edit, what: str, frames: float, fix: str, channels: int | None = None
+) -> None:
+    """Refuse an op whose result would pass the output budget, before it allocates."""
+    width = state.channels.shape[0] if channels is None else channels
+    audio_io.check_output_size(EDIT, what, frames, width, fix)
 
 
 _TAG_NAMES = {"fadeIn": "fade", "fadeOut": "fade"}
