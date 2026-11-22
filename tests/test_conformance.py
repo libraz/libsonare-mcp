@@ -15,11 +15,16 @@ pytestmark = pytest.mark.anyio
 TOOLS = collect_tools()
 BY_NAME = {t.name: t for t in TOOLS}
 MAX_RESPONSE_CHARS = 20000
-OPEN_WORLD = {"audio_play"}
+OPEN_WORLD = {"audio_play", "audio_device"}
 
 
-async def _listing() -> dict[str, types.Tool]:
-    async with Client(build_server()) as client:
+@pytest.fixture(scope="module")
+def server() -> Any:
+    return build_server()
+
+
+async def _listing(server: Any) -> dict[str, types.Tool]:
+    async with Client(server) as client:
         result = await client.list_tools()
     return {t.name: t for t in result.tools}
 
@@ -61,18 +66,17 @@ def _undescribed(node: Any, defs: dict[str, Any], path: str) -> list[str]:
     return missing
 
 
-async def test_tool_catalog() -> None:
-    listing = await _listing()
-    async with Client(build_server()) as client:
-        ordered = [t.name for t in (await client.list_tools()).tools]
-    assert len(TOOL_ORDER) == 32
-    assert ordered == list(TOOL_ORDER)
+async def test_tool_catalog(server) -> None:
+    listing = await _listing(server)
+    assert len(TOOL_ORDER) == len(set(TOOL_ORDER)) == 34
+    assert list(listing) == list(TOOL_ORDER)
+    assert [t.name for t in TOOLS] == list(TOOL_ORDER)
     assert all(t.output_schema is None for t in listing.values())
 
 
 @pytest.mark.parametrize("name", TOOL_ORDER)
-async def test_tool_metadata(name: str) -> None:
-    tool = (await _listing())[name]
+async def test_tool_metadata(name: str, server) -> None:
+    tool = (await _listing(server))[name]
     tool_def = BY_NAME[name]
     assert tool.title and tool.title == tool_def.title
     ann = tool.annotations
@@ -109,11 +113,11 @@ def test_input_schema_has_no_root_title() -> None:
 
 
 @pytest.mark.parametrize("name", TOOL_ORDER)
-async def test_response_budget(name: str, fx, call_tool) -> None:
+async def test_response_budget(name: str, fx, call_tool, server) -> None:
     tool = BY_NAME[name]
     assert callable(tool.budget_probe), f"{name}: no budget_probe"
     arguments = tool.budget_probe(fx)
-    data, result = await call_tool(name, arguments)
+    data, result = await call_tool(name, arguments, server=server)
     assert result.is_error is False, f"{name}: {data}"
     text = next(b.text for b in result.content if isinstance(b, types.TextContent))
     assert len(text) <= MAX_RESPONSE_CHARS, f"{name}: {len(text)} chars"

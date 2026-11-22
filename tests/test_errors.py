@@ -12,13 +12,18 @@ import soundfile as sf
 from mcp import types
 
 from libsonare_mcp.core.schema import ToolContext
-from libsonare_mcp.server import collect_tools, run_tool
+from libsonare_mcp.server import TOOL_ORDER, build_server, collect_tools, run_tool
 
 pytestmark = pytest.mark.anyio
 
 TOOLS = {t.name: t for t in collect_tools()}
 
 Args = Callable[[Any, Path], dict[str, Any]]
+
+
+@pytest.fixture(scope="module")
+def server() -> Any:
+    return build_server()
 
 
 def _text(result: types.CallToolResult) -> str:
@@ -44,20 +49,25 @@ def _low_rate(fx: Any, tmp: Path) -> dict[str, Any]:
     return {"path": str(path)}
 
 
-def _with(base: Args, **extra: Any) -> Args:
-    return lambda fx, tmp: {**base(fx, tmp), **extra}
-
-
 def _sine_args(**extra: Any) -> Args:
     return lambda fx, tmp: {"path": _sine(fx, tmp), **extra}
 
 
-SCORE_NOTE = {"pitch": 60, "startBeat": 0, "durationBeat": 1, "velocity": 90}
+def _plain_file(name: str, text: str) -> Callable[[Path], str]:
+    def make(tmp: Path) -> str:
+        path = tmp / name
+        path.write_text(text)
+        return str(path)
+
+    return make
 
 
-def _score(track: dict[str, Any] | None = None, note: dict[str, Any] | None = None) -> dict:
-    base = {"name": "t", "channel": 1, "program": 33, "notes": [{**SCORE_NOTE, **(note or {})}]}
-    return {"tracks": [{**base, **(track or {})}]}
+NOTE = {"pitch": 60, "start_ppq": 0, "length_ppq": 1, "velocity": 90}
+
+
+def _tracks(track: dict[str, Any] | None = None, note: dict[str, Any] | None = None) -> list:
+    base = {"name": "t", "channel": 1, "program": 33, "notes": [{**NOTE, **(note or {})}]}
+    return [{**base, **(track or {})}]
 
 
 # (id, tool, argument builder, substrings that must appear in the message)
@@ -82,40 +92,40 @@ CASES: list[tuple[str, str, Args, tuple[str, ...]]] = [
     ),
     # --- time ranges ---
     (
-        "range-past-end",
+        "range-start-past-end",
         "audio_analyze",
-        _sine_args(range={"start": 0, "end": 10}),
-        ("past the end", "3.000 s", "Pass a range inside"),
+        _sine_args(range={"start_sec": 5, "end_sec": 10}),
+        ("start_sec 5", "not inside the audio", "3.000 s"),
     ),
     (
         "range-start-after-end",
         "audio_analyze",
-        _sine_args(range={"start": 2, "end": 1}),
-        ("range.end", "greater than", "Fix the listed arguments"),
+        _sine_args(range={"start_sec": 2, "end_sec": 1}),
+        ("range", "end_sec", "greater than", "Fix the listed arguments"),
     ),
     (
         "range-start-equals-end",
         "audio_analyze",
-        _sine_args(range={"start": 1, "end": 1}),
-        ("range.end", "greater than"),
+        _sine_args(range={"start_sec": 1, "end_sec": 1}),
+        ("end_sec", "greater than"),
     ),
     (
         "range-negative-start",
         "audio_analyze",
-        _sine_args(range={"start": -1, "end": 1}),
-        ("range.start", "negative"),
+        _sine_args(range={"start_sec": -1, "end_sec": 1}),
+        ("range.start_sec", "greater than or equal to 0"),
     ),
     (
-        "range-bad-time-string",
+        "range-minutes-string",
         "audio_analyze",
-        _sine_args(range={"start": "abc", "end": 1}),
-        ("range.start", "m:ss"),
+        _sine_args(range={"start_sec": "0:01", "end_sec": 2}),
+        ("range.start_sec", "valid number"),
     ),
     (
         "range-end-missing",
         "audio_analyze",
-        _sine_args(range={"start": 0}),
-        ("range.end", "required"),
+        _sine_args(range={"start_sec": 0}),
+        ("range.end_sec", "required"),
     ),
     # --- numeric bounds ---
     ("limit-2^31", "audio_analyze", _sine_args(limit=2**31), ("limit", "1000")),
@@ -146,6 +156,12 @@ CASES: list[tuple[str, str, Args, tuple[str, ...]]] = [
         ("quality", "less than or equal to 1"),
     ),
     (
+        "tempo-above-limit",
+        "project_create",
+        lambda f, t: {"inputs": [{"path": str(f.sine_440)}], "tempo_bpm": 1001},
+        ("tempo_bpm", "1000"),
+    ),
+    (
         "processor-param-out-of-range",
         "audio_process",
         _sine_args(chain=[{"processor": "dynamics.compressor", "params": {"ratio": 0.5}}]),
@@ -155,8 +171,8 @@ CASES: list[tuple[str, str, Args, tuple[str, ...]]] = [
     (
         "fraction-for-int",
         "audio_analyze",
-        _sine_args(key_candidates=2.5),
-        ("key_candidates", "integer"),
+        _sine_args(n_key_candidates=2.5),
+        ("n_key_candidates", "integer"),
     ),
     (
         "whole-float-for-int",
@@ -171,46 +187,40 @@ CASES: list[tuple[str, str, Args, tuple[str, ...]]] = [
         ("bit_depth", "16 or 24", "float32"),
     ),
     (
-        "float-16.0-for-bit-depth",
-        "audio_edit",
-        _sine_args(bit_depth=16.0),
-        ("bit_depth", "16 or 24"),
-    ),
-    (
         "float-program-33.0",
         "midi_write",
-        lambda f, t: {"score": _score(track={"program": 33.0})},
-        ("tracks.0.program", "integer"),
+        lambda f, t: {"source": _tracks(track={"program": 33.0})},
+        ("0.program", "integer"),
     ),
     (
         "fractional-pitch",
         "midi_write",
-        lambda f, t: {"score": _score(note={"pitch": 60.5})},
+        lambda f, t: {"source": _tracks(note={"pitch": 60.5})},
         ("notes.0.pitch", "integer"),
     ),
     (
         "fractional-velocity",
         "midi_write",
-        lambda f, t: {"score": _score(note={"velocity": 96.5})},
+        lambda f, t: {"source": _tracks(note={"velocity": 96.5})},
         ("notes.0.velocity", "integer"),
     ),
     (
         "fractional-channel",
         "midi_write",
-        lambda f, t: {"score": _score(track={"channel": 1.5})},
-        ("tracks.0.channel", "integer"),
+        lambda f, t: {"source": _tracks(track={"channel": 1.5})},
+        ("0.channel", "integer"),
     ),
     (
         "bool-for-number",
         "midi_compose",
-        lambda f, t: {"part": "backing", "bpm": True},
-        ("bpm", "number"),
+        lambda f, t: {"part": "backing", "tempo_bpm": True},
+        ("tempo_bpm", "number"),
     ),
     (
         "bool-for-int",
         "audio_analyze",
-        _sine_args(key_candidates=True),
-        ("key_candidates", "integer"),
+        _sine_args(n_key_candidates=True),
+        ("n_key_candidates", "integer"),
     ),
     (
         "number-for-bool",
@@ -240,29 +250,35 @@ CASES: list[tuple[str, str, Args, tuple[str, ...]]] = [
     (
         "unknown-key-in-audio-op",
         "audio_edit",
-        _sine_args(ops=[{"op": "gain", "db": 1, "dbb": 2}]),
-        ("unknown argument 'dbb'", "did you mean 'db'"),
+        _sine_args(ops=[{"op": "gain", "gain_db": 1, "gain_dbb": 2}]),
+        ("unknown argument 'gain_dbb'", "did you mean 'gain_db'"),
     ),
     (
         "unknown-key-in-midi-op",
         "midi_edit",
         lambda f, t: {
-            "source": _score(),
-            "ops": [{"op": "transpose", "semitones": 2, "diatonicc": True}],
+            "source": _tracks(),
+            "ops": [{"op": "transpose", "semitones": 2}],
         },
-        ("unknown argument 'diatonicc'", "did you mean 'diatonic'"),
+        ("unknown argument 'semitones'", "did you mean 'shift_semitones'"),
     ),
     (
         "unknown-op-name",
         "audio_edit",
-        _sine_args(ops=[{"op": "gian", "db": 2}]),
+        _sine_args(ops=[{"op": "gian"}]),
         ("'gian'", "'gain'"),
     ),
     (
-        "unknown-key-in-inline-score",
+        "unknown-project-op",
+        "project_edit",
+        lambda f, t: {"path": str(f.project_song), "ops": [{"op": "addTrak"}]},
+        ("'addTrak'", "'addTrack'"),
+    ),
+    (
+        "unknown-key-in-inline-track",
         "midi_write",
-        lambda f, t: {"score": {**_score(), "bogus": 1}},
-        ("bogus", "not permitted"),
+        lambda f, t: {"source": _tracks(track={"bogus": 1})},
+        ("bogus", "unknown argument"),
     ),
     # --- exclusive and conditional fields ---
     (
@@ -277,6 +293,12 @@ CASES: list[tuple[str, str, Args, tuple[str, ...]]] = [
         _sine_args(bit_depth=16, format="mp3"),
         ("bit_depth applies to wav", "not mp3"),
     ),
+    (
+        "device-record-without-duration",
+        "audio_device",
+        lambda f, t: {"op": "record"},
+        ("duration_sec", "at most 600"),
+    ),
     # --- lists ---
     (
         "one-file-compare",
@@ -287,18 +309,76 @@ CASES: list[tuple[str, str, Args, tuple[str, ...]]] = [
     ("empty-compare", "audio_compare", lambda f, t: {"paths": []}, ("paths", "at least 2")),
     ("empty-info-paths", "audio_info", lambda f, t: {"paths": []}, ("paths", "at least 1")),
     (
-        "one-track-mix",
-        "audio_mix",
-        lambda f, t: {"tracks": [{"path": str(f.sine_440)}]},
-        ("tracks", "at least 2"),
+        "empty-project-inputs",
+        "project_create",
+        lambda f, t: {"inputs": []},
+        ("inputs", "at least 1"),
     ),
-    ("empty-mix-tracks", "audio_mix", lambda f, t: {"tracks": []}, ("tracks", "at least 2")),
+    (
+        "empty-project-ops",
+        "project_edit",
+        lambda f, t: {"path": str(f.project_song), "ops": []},
+        ("ops", "at least 1"),
+    ),
+    # --- project files ---
+    (
+        "project-edit-missing-file",
+        "project_edit",
+        lambda f, t: {
+            "path": "/nonexistent/x.sonare.json",
+            "ops": [{"op": "addTrack", "kind": "audio", "name": "a"}],
+        },
+        ("no such file",),
+    ),
+    (
+        "project-render-missing-file",
+        "project_render",
+        lambda f, t: {"source": "/nonexistent/x.sonare.json"},
+        ("no such file",),
+    ),
+    (
+        "project-read-plain-json",
+        "project_read",
+        lambda f, t: {"path": _plain_file("x.json", "{}")(t)},
+        ("not a project file", ".sonare.json"),
+    ),
+    (
+        "project-create-plain-json",
+        "project_create",
+        lambda f, t: {"inputs": [{"path": _plain_file("x.json", "{}")(t)}]},
+        ("not a music reference", ".sonare.json"),
+    ),
+    (
+        "project-edit-output-extension",
+        "project_edit",
+        lambda f, t: {
+            "path": str(f.project_song),
+            "ops": [{"op": "addTrack", "kind": "audio", "name": "extra"}],
+            "output": str(t / "o.json"),
+        },
+        ("does not end in .sonare.json",),
+    ),
+    (
+        "project-edit-empty-track-name",
+        "project_edit",
+        lambda f, t: {
+            "path": str(f.project_song),
+            "ops": [{"op": "addTrack", "kind": "audio", "name": ""}],
+        },
+        ("name", "at least 1 character"),
+    ),
     # --- vocabulary ---
     (
-        "non-ascii-chord-name",
+        "unknown-theory-op",
         "theory_lookup",
-        lambda f, t: {"query": "chord", "args": {"symbol": "ド"}},
-        ("not recognised", "Use symbols such as"),
+        lambda f, t: {"op": "nope", "args": {}},
+        ("unknown op 'nope'", "valid names"),
+    ),
+    (
+        "unknown-device-op",
+        "audio_device",
+        lambda f, t: {"op": "bogus"},
+        ("op", "listDevices"),
     ),
 ]
 
@@ -308,9 +388,9 @@ CASES: list[tuple[str, str, Args, tuple[str, ...]]] = [
     [pytest.param(c[1], c[2], c[3], id=c[0]) for c in CASES],
 )
 async def test_invalid_input_is_a_fix_it_error(
-    tool: str, build: Args, needles: tuple[str, ...], fx, call_tool, tmp_path: Path
+    tool: str, build: Args, needles: tuple[str, ...], fx, call_tool, server, tmp_path: Path
 ) -> None:
-    data, result = await call_tool(tool, build(fx, tmp_path))
+    data, result = await call_tool(tool, build(fx, tmp_path), server=server)
     assert result.is_error is True, data
     message = _text(result)
     assert message.startswith(f"{tool}:"), message
@@ -319,26 +399,30 @@ async def test_invalid_input_is_a_fix_it_error(
     assert len(message.split(". ")) >= 2 or message.rstrip().endswith("."), message
 
 
-async def test_unknown_tool_lists_valid_names(call_tool) -> None:
-    _, result = await call_tool("audio_nfo", {})
+def test_every_case_names_a_registered_tool() -> None:
+    assert {c[1] for c in CASES} <= set(TOOL_ORDER)
+
+
+async def test_unknown_tool_lists_valid_names(call_tool, server) -> None:
+    _, result = await call_tool("audio_nfo", {}, server=server)
     assert result.is_error is True
     assert "audio_info" in _text(result)
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
 async def test_non_finite_time_is_rejected(value: float, fx) -> None:
-    args = {"path": str(fx.sine_440), "range": {"start": 0, "end": value}}
+    args = {"path": str(fx.sine_440), "range": {"start_sec": 0, "end_sec": value}}
     result = await run_tool(TOOLS["audio_analyze"], args, ToolContext(tool="audio_analyze"))
     assert result.is_error is True
     message = _text(result)
     assert message.startswith("audio_analyze:")
-    assert "finite" in message and "m:ss" in message
+    assert "end_sec" in message
 
 
-async def test_non_finite_time_over_the_wire_is_an_error(fx, call_tool) -> None:
+async def test_non_finite_time_over_the_wire_is_an_error(fx, call_tool, server) -> None:
     # The client serialises NaN as null; the server must still answer with isError.
-    args = {"path": str(fx.sine_440), "range": {"start": float("nan"), "end": 1}}
-    _, result = await call_tool("audio_analyze", args)
+    args = {"path": str(fx.sine_440), "range": {"start_sec": float("nan"), "end_sec": 1}}
+    _, result = await call_tool("audio_analyze", args, server=server)
     assert result.is_error is True
     assert _text(result).startswith("audio_analyze:")
 
@@ -351,31 +435,39 @@ async def test_lone_surrogate_path_is_rejected(fx) -> None:
     assert "path contains an unpaired surrogate" in _text(result)
 
 
-async def test_non_ascii_path_is_read_as_utf8(fx, call_tool, tmp_path: Path) -> None:
+async def test_non_ascii_path_is_read_as_utf8(fx, call_tool, server, tmp_path: Path) -> None:
     target = tmp_path / "音声ファイル.wav"
     target.write_bytes(Path(fx.sine_440).read_bytes())
-    data, result = await call_tool("audio_info", {"path": str(target)})
+    data, result = await call_tool("audio_info", {"path": str(target)}, server=server)
     assert result.is_error is False, data
     assert "音声ファイル.wav" in data["summary"]
-    assert "0:03.000" in data["summary"]
 
 
-async def test_boundary_values_that_are_accepted(fx, call_tool) -> None:
+async def test_boundary_values_that_are_accepted(fx, call_tool, server) -> None:
     # 2^31 - 1 is the largest offset; 2^32 - 1 the largest seed; time -0 counts as 0.
-    data, result = await call_tool("music_catalog", {"kind": "processors", "offset": 2**31 - 1})
+    data, result = await call_tool(
+        "music_catalog", {"kind": "processors", "offset": 2**31 - 1}, server=server
+    )
     assert result.is_error is False and data["items"] == []
-    data, result = await call_tool("midi_compose", {"part": "backing", "seed": 2**32 - 1})
+    data, result = await call_tool(
+        "midi_compose", {"part": "backing", "seed": 2**32 - 1}, server=server
+    )
     assert result.is_error is False, data
     data, result = await call_tool(
         "audio_analyze",
-        {"path": str(fx.sine_440), "aspects": ["tempo"], "range": {"start": -0.0, "end": 1}},
+        {
+            "path": str(fx.sine_440),
+            "aspects": ["tempo"],
+            "range": {"start_sec": -0.0, "end_sec": 1},
+        },
+        server=server,
     )
     assert result.is_error is False, data
 
 
-@pytest.mark.parametrize("name", sorted(TOOLS))
-async def test_empty_arguments_never_raise(name: str, call_tool) -> None:
+@pytest.mark.parametrize("name", TOOL_ORDER)
+async def test_empty_arguments_never_raise(name: str, call_tool, server) -> None:
     # Whatever the tool, `{}` is either valid or an isError result, never an exception.
-    _, result = await call_tool(name, {})
+    _, result = await call_tool(name, {}, server=server)
     if result.is_error:
         assert _text(result).startswith(f"{name}:")

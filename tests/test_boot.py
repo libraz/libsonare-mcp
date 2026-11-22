@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import sys
+import types as types_module
 from pathlib import Path
 
 import pytest
@@ -49,25 +51,32 @@ DUMMY = ToolDef(
 )
 
 
-def test_tool_order_has_32_unique_names() -> None:
-    assert len(srv.TOOL_ORDER) == 32
-    assert len(set(srv.TOOL_ORDER)) == 32
+def test_tool_order_has_34_unique_names() -> None:
+    assert len(srv.TOOL_ORDER) == 34
+    assert len(set(srv.TOOL_ORDER)) == 34
 
 
-def test_collect_rejects_unknown_tool_name() -> None:
-    class Module:
-        __name__ = "bogus"
-
-        @staticmethod
-        def tools() -> list[ToolDef]:
-            return [ToolDef(**{**DUMMY.__dict__, "name": "audio_bogus"})]
-
+def test_collect_rejects_unknown_tool_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = types_module.SimpleNamespace(
+        tools=lambda: [ToolDef(**{**DUMMY.__dict__, "name": "audio_bogus"})]
+    )
+    monkeypatch.setitem(sys.modules, "bogus_tools", module)
     with pytest.raises(RuntimeError, match="not in TOOL_ORDER"):
-        srv.collect_tools([Module])
+        srv.collect_tools(["bogus_tools"])
 
 
 def test_real_registry_builds() -> None:
     srv.build_server()
+
+
+async def test_boot_lists_every_tool_in_order() -> None:
+    async with Client(srv.build_server()) as client:
+        listing = await client.list_tools()
+        assert [t.name for t in listing.tools] == list(srv.TOOL_ORDER)
+        assert client.instructions is not None
+        for family in ("music_", "audio_", "midi_", "project_", "theory_"):
+            assert family in client.instructions
+    assert all(t.input_schema.get("additionalProperties") is False for t in listing.tools)
 
 
 async def test_instructions_listing_and_image() -> None:
@@ -111,9 +120,9 @@ async def test_instructions_listing_and_image() -> None:
         ({"level": 2.5}, "level"),
         ({"level": True}, "level"),
         ({"level": 11}, "less than or equal to 10"),
-        ({"window": {"start": 2, "end": 1}}, "must be greater than"),
-        ({"window": {"start": "nan", "end": 1}}, "not a time"),
-        ({"window": {"end": 1, "strt": 0}}, "did you mean 'start'"),
+        ({"window": {"start_sec": 2, "end_sec": 1}}, "must be greater than"),
+        ({"window": {"start_sec": "nan", "end_sec": 1}}, "valid number"),
+        ({"window": {"end_sec": 1, "start_sc": 0}}, "did you mean 'start_sec'"),
         ({"fail": True}, "failed on purpose"),
         ({"crash": True}, "internal error (RuntimeError: kaboom)"),
     ],
@@ -136,4 +145,5 @@ def test_every_fixture_generator_runs(fx) -> None:
     for name in fixtures.GENERATORS:
         path = getattr(fx, name)
         assert isinstance(path, Path)
-        assert path.stat().st_size > 1000
+        # A Standard MIDI File of a few bars is only a couple of hundred bytes.
+        assert path.stat().st_size > (100 if path.suffix == ".mid" else 1000)
