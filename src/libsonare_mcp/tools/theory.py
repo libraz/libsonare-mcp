@@ -28,7 +28,7 @@ import libsonare
 from pydantic import Field, model_validator
 
 from ..core import cantus_ops, catalog, jobs, leadsheet, project
-from ..core.errors import ToolError, not_supported, suggest
+from ..core.errors import ToolError, suggest
 from ..core.schema import (
     DRUM_CHANNEL,
     MAX_NOTES,
@@ -390,8 +390,6 @@ def _from_audio(
         m.ts = _ts_text(int(first["numerator"]), int(first["denominator"]))
     if not timeline or not sheet.chord_segments:
         return
-    if "start_ppq" not in sheet.chord_segments[0]:
-        raise not_supported(tool, "reading chords from audio", "Project.seconds_to_ppq")
     m.spans = [_span(c["symbol"], float(c["start_ppq"])) for c in sheet.chord_segments]
     m.total_ppq = float(sheet.chord_segments[-1]["end_ppq"])
 

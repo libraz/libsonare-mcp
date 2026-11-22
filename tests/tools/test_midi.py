@@ -167,13 +167,10 @@ async def test_read_full_detail_has_bar_beat_and_names(call_tool) -> None:
     assert "bar" not in concise["notes"][0]
 
 
-async def test_read_seconds_follow_the_core_converter(call_tool) -> None:
+async def test_read_seconds_follow_the_tempo_map(call_tool) -> None:
     data, _ = await call_tool("midi_read", {"source": [_lead(60)], "detail": "full"})
-    if _lacks("ppq_to_seconds"):
-        assert "length_sec" not in data
-        assert any("Project.ppq_to_seconds" in w for w in data["warnings"])
-    else:
-        assert data["length_sec"] == pytest.approx(SEC_PER_PPQ)
+    assert data["length_sec"] == pytest.approx(SEC_PER_PPQ)
+    assert not any("ppq_to_seconds" in w for w in data.get("warnings", []))
 
 
 @refusal_only

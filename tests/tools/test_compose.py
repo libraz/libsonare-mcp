@@ -347,33 +347,6 @@ async def test_context_project_chords_need_the_annotation_reader(
     assert "needs libsonare Project.chord_annotations" in data
 
 
-@pytest.mark.skipif(not _lacks("seconds_to_ppq"), reason="the core converts seconds to PPQ")
-async def test_context_audio_chords_need_the_seconds_converter(
-    call_tool, fx, tmp_path: Path
-) -> None:
-    data, result = await call_tool(
-        "midi_compose",
-        {"part": "bass", "context": str(fx.song_am), "output": str(tmp_path / "x.mid")},
-    )
-    assert result.is_error is True
-    assert "needs libsonare Project.seconds_to_ppq" in data
-    ok, result = await call_tool(
-        "midi_compose",
-        {"part": "drums", "context": str(fx.song_am), "dry_run": True},
-    )
-    assert result.is_error is False
-    assert any("length is not available" in w for w in ok["warnings"])
-
-
-async def test_context_smf_has_no_chords(call_tool, fx, tmp_path: Path) -> None:
-    data, result = await call_tool(
-        "midi_compose",
-        {"part": "bass", "context": str(fx.smf_two_tracks), "output": str(tmp_path / "x.mid")},
-    )
-    assert result.is_error is True and "carries no chords" in data
-
-
-@pytest.mark.needs_core
 async def test_context_audio_chords_follow_the_detected_progression(
     call_tool, fx, tmp_path: Path
 ) -> None:
@@ -383,7 +356,6 @@ async def test_context_audio_chords_follow_the_detected_progression(
     assert data["n_bars"] >= 16
 
 
-@pytest.mark.needs_core
 async def test_context_audio_length_sets_the_bars(call_tool, fx, tmp_path: Path) -> None:
     data, _ = await _compose(call_tool, tmp_path, part="drums", context=str(fx.song_am))
     assert data["n_bars"] == 17

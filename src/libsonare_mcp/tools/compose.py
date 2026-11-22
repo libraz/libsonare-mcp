@@ -25,7 +25,15 @@ from ..core import audio_io, jobs, paths
 from ..core.catalog import DRUM_STYLES, cantus, list_entries, require_name
 from ..core.errors import ToolError, not_supported
 from ..core.leadsheet import Component, Leadsheet, derive_leadsheet
-from ..core.project import PROJECT_SUFFIX, MidiPart, load, notes, reference_kind, smf_bytes
+from ..core.project import (
+    PROJECT_SUFFIX,
+    MidiPart,
+    load,
+    notes,
+    reference_kind,
+    seconds_to_ppq_fn,
+    smf_bytes,
+)
 from ..core.schema import (
     DEFAULT_VELOCITY,
     DRUM_CHANNEL,
@@ -485,20 +493,9 @@ class _Context:
 def _context_length(path: Path, kind: str, sheet: Leadsheet) -> float | None:
     """The context's length in PPQ: the last clip end, or the audio length on a one-tempo map."""
     if kind == "audio":
-        scratch = libsonare.Project()
-        to_ppq = getattr(scratch, "seconds_to_ppq", None)
-        if to_ppq is None or not sheet.tempo_segments:
+        if not sheet.tempo_segments:
             return None
-        scratch.set_tempo_segments(
-            [
-                {
-                    "start_ppq": s["start_ppq"],
-                    "bpm": s["tempo_bpm"],
-                    "end_bpm": s.get("end_tempo_bpm", 0.0),
-                }
-                for s in sheet.tempo_segments
-            ]
-        )
+        to_ppq = seconds_to_ppq_fn(sheet.tempo_segments)
         return float(to_ppq(audio_io.load_audio(TOOL, str(path)).duration))
     if kind == "midi":
         scratch = libsonare.Project()
@@ -528,12 +525,6 @@ def _chords_from_context(context: _Context) -> list[dict[str, Any]]:
         raise ToolError(
             f"{TOOL}: {where} carries no chords. Pass 'chords', or use an audio or project context."
         )
-    if (
-        sheet.kind == "audio"
-        and sheet.chord_segments
-        and "start_ppq" not in sheet.chord_segments[0]
-    ):
-        raise not_supported(TOOL, "chords from an audio context", "Project.seconds_to_ppq")
     if sheet.kind == "project" and not hasattr(libsonare.Project, "chord_annotations"):
         raise not_supported(TOOL, "chords from a project context", "Project.chord_annotations")
     rows = [dict(c) for c in sheet.chord_segments]

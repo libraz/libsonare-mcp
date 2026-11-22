@@ -436,11 +436,6 @@ async def test_edit_tempo_on_a_midi_only_project(call_tool, fx, tmp_path) -> Non
             libsonare.Project,
         ),
         (
-            {"op": "addAudioClip", "track": SONG_TRACK, "path": "AUDIO", "start_ppq": 0.0},
-            "Project.ppq_to_seconds",
-            libsonare.Project,
-        ),
-        (
             {"op": "addMidiClip", "track": BASS_TRACK, "path": "SMF"},
             "Project.midi_events",
             libsonare.Project,
@@ -454,14 +449,6 @@ async def test_edit_tempo_on_a_midi_only_project(call_tool, fx, tmp_path) -> Non
             {"op": "setClip", "clip": BASS_CLIP, "fade_in_length_ppq": 1.0},
             "ProjectClip.fade_in_length_ppq",
             None,
-        ),
-        (
-            {
-                "op": "setTempoSegments",
-                "segments": [{"start_ppq": 0.0, "tempo_bpm": 90.0}],
-            },
-            "Project.ppq_to_seconds",
-            libsonare.Project,
         ),
     ],
     ids=lambda v: v["op"] if isinstance(v, dict) else None,
@@ -486,6 +473,36 @@ async def test_edit_refuses_without_core_entry(call_tool, fx, tmp_path, op, entr
     assert text.startswith(f"project_edit: ops[1] ({op['op']}):"), text
     assert f"needs libsonare {entry}" in text
     assert source.read_bytes() == before
+
+
+async def test_edit_add_audio_clip_without_length_plays_the_file(call_tool, fx, tmp_path) -> None:
+    source = song_copy(fx, tmp_path)
+    ops = [
+        {"op": "addAudioClip", "track": SONG_TRACK, "path": str(song_audio(fx)), "start_ppq": 200.0}
+    ]
+    data, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
+    ok(result)
+    p = project.load("test", source).project
+    added = clip(p, data["created"][0]["id"])
+    to_sec = project.ppq_to_seconds_fn(p)
+    seconds = to_sec(added.start_ppq + added.length_ppq) - to_sec(added.start_ppq)
+    assert seconds == pytest.approx(sf.info(str(song_audio(fx))).duration, abs=1e-3)
+
+
+async def test_edit_set_tempo_segments_keeps_audio_clips_in_seconds(
+    call_tool, fx, tmp_path
+) -> None:
+    source = song_copy(fx, tmp_path)
+    before_p = project.load("test", source).project
+    audio = clip(before_p, AUDIO_CLIP)
+    to_sec = project.ppq_to_seconds_fn(before_p)
+    start = to_sec(audio.start_ppq)
+    ops = [{"op": "setTempoSegments", "segments": [{"start_ppq": 0.0, "tempo_bpm": 90.0}]}]
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
+    ok(result)
+    p = project.load("test", source).project
+    moved = clip(p, AUDIO_CLIP)
+    assert project.ppq_to_seconds_fn(p)(moved.start_ppq) == pytest.approx(start, abs=1e-3)
 
 
 async def test_edit_remove_lane_and_add_audio_clip_with_length(call_tool, fx, tmp_path) -> None:
@@ -559,11 +576,20 @@ async def test_create_tempo_bpm_and_dry_run(call_tool, fx, output_dir) -> None:
     assert not output_dir.exists() or not list(output_dir.iterdir())
 
 
-async def test_create_refuses_audio_without_conversions(call_tool, fx) -> None:
-    needs_missing(libsonare.Project, "ppq_to_seconds")
-    args = {"inputs": [{"path": str(song_audio(fx))}], "analyze": ["tempo", "key"]}
-    _, result = await call_tool("project_create", args)
-    assert "needs libsonare Project.ppq_to_seconds" in error_text(result)
+async def test_create_from_audio_places_the_clip_and_annotates(call_tool, fx, output_dir) -> None:
+    args = {"inputs": [{"path": str(song_audio(fx))}], "analyze": ["tempo", "key", "chords"]}
+    data, result = await call_tool("project_create", args)
+    ok(result)
+    p = project.load("test", Path(data["files"][0]["path"])).project
+    audio = next(c for c in p.clips() if c.source_kind == "audio")
+    assert audio.start_ppq == 0.0 and audio.length_ppq > 0
+    assert not any("ppq_to_seconds" in w or "seconds_to_ppq" in w for w in data["warnings"])
+    doc = json.loads(p.to_json_bytes())["annotation"]
+    assert [k["tonicPc"] for k in doc["keys"]] == [9]
+    assert [(c["startPpq"], c["endPpq"]) for c in doc["chords"]][:2] == [
+        (pytest.approx(0.0), pytest.approx(4.0, abs=0.1)),
+        (pytest.approx(4.0, abs=0.1), pytest.approx(8.0, abs=0.1)),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -636,6 +662,33 @@ async def test_render_project(call_tool, fx, tmp_path) -> None:
     assert info.channels == 2
     assert data["duration_sec"] == pytest.approx(info.duration, abs=1e-3)
     assert data["peak_dbfs"] is not None
+
+
+async def test_render_of_a_four_bar_midi_file_is_not_padded(call_tool, tmp_path) -> None:
+    notes = [
+        {"pitch": 36, "start_ppq": float(i), "length_ppq": 0.5, "velocity": 90, "channel": 0}
+        for i in range(16)
+    ]
+    smf = tmp_path / "bass.mid"
+    smf.write_bytes(
+        project.smf_bytes(
+            [project.MidiPart(name="bass", channel=0, program=33, notes=notes)],
+            [{"start_ppq": 0.0, "tempo_bpm": 120.0}],
+            [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}],
+        )
+    )
+    out = tmp_path / "bass.wav"
+    _, result = await call_tool("project_render", {"source": str(smf), "output": str(out)})
+    ok(result)
+    assert 7.75 <= sf.info(str(out)).duration <= 8.0 + project.SF2_TAIL_SEC
+
+
+async def test_read_refuses_an_unreadable_project_file(call_tool, tmp_path) -> None:
+    for name, content in (("a.sonare.json", b"not json"), ("b.sonare.json", b'{"hello": 1}')):
+        (tmp_path / name).write_bytes(content)
+        _, result = await call_tool("project_read", {"path": str(tmp_path / name)})
+        text = error_text(result)
+        assert "is not a readable project file" in text and "WAV" not in text
 
 
 async def test_render_midi_file(call_tool, fx, output_dir) -> None:

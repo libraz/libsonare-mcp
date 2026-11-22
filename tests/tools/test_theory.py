@@ -20,7 +20,6 @@ pytestmark = pytest.mark.anyio
 MODULES = ("libsonare_mcp.tools.theory",)
 C_G_AM_F = ["C", "G", "Am", "F"]
 HAS_MIDI_EVENTS = hasattr(libsonare.Project, "midi_events")
-HAS_SECONDS_TO_PPQ = hasattr(libsonare.Project, "seconds_to_ppq")
 
 
 def _labels(symbols: list[str]) -> list[dict[str, Any]]:
@@ -258,16 +257,6 @@ async def test_analyze_audio_refuses_note_aspects(call_tool, fx) -> None:
     assert "audio_transcribe" in data
 
 
-@pytest.mark.skipif(HAS_SECONDS_TO_PPQ, reason="this libsonare converts seconds to PPQ")
-async def test_analyze_audio_chords_need_seconds_to_ppq(call_tool, fx) -> None:
-    data, result = await call_tool(
-        "theory_analyze", {"source": str(fx.song_am), "aspects": ["chords"]}
-    )
-    assert result.is_error is True
-    assert "needs libsonare Project.seconds_to_ppq" in data
-
-
-@pytest.mark.needs_core
 async def test_analyze_audio_chords(call_tool, fx) -> None:
     data, result = await call_tool(
         "theory_analyze", {"source": str(fx.song_am), "aspects": ["chords", "roman"]}

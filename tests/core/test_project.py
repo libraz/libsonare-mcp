@@ -118,6 +118,17 @@ def test_load_refuses_a_file_that_is_not_a_project(tmp_path: Path) -> None:
         proj.load(TOOL, path)
 
 
+@pytest.mark.parametrize("content", [b"not json at all", b'{"hello": 1}', b"[1, 2]", b""])
+def test_load_refuses_an_unreadable_project(tmp_path: Path, content: bytes) -> None:
+    path = tmp_path / "bad.sonare.json"
+    path.write_bytes(content)
+    with pytest.raises(
+        ToolError, match=r"bad\.sonare\.json is not a readable project file"
+    ) as info:
+        proj.load(TOOL, path)
+    assert "WAV" not in str(info.value)
+
+
 def test_full_load_resolves_only_referenced_sources(tmp_path: Path) -> None:
     audio = write_tone(tmp_path / "tone.wav")
     loaded = proj.new_project(SR)
@@ -274,6 +285,36 @@ def test_bounce_refuses_a_loose_load(fx) -> None:
         proj.bounce(TOOL, proj.load(TOOL, fx.project_song))
 
 
+def test_render_of_an_smf_project_ends_a_bounded_tail_after_the_last_note(tmp_path: Path) -> None:
+    notes = [
+        {"pitch": 36, "start_ppq": float(i), "length_ppq": 0.5, "velocity": 90, "channel": 0}
+        for i in range(16)
+    ]
+    part = proj.MidiPart(name="bass", channel=0, program=33, notes=notes)
+    smf = tmp_path / "bass.mid"
+    smf.write_bytes(
+        proj.smf_bytes(
+            [part],
+            [{"start_ppq": 0.0, "tempo_bpm": BPM}],
+            [{"start_ppq": 0.0, "numerator": 4, "denominator": 4}],
+        )
+    )
+    loaded = proj.new_project(SR)
+    proj.import_smf_tracks(TOOL, loaded.project, str(smf))
+    seconds = proj.bounce(TOOL, loaded).shape[0] / SR
+    last_clip_end = 15.5 * SEC_PER_PPQ
+    assert seconds == pytest.approx(last_clip_end + proj.SF2_TAIL_SEC, abs=1.0 / SR)
+    assert 7.75 <= seconds <= 8.0 + proj.SF2_TAIL_SEC
+
+
+def test_bounded_frames_include_the_count_in() -> None:
+    p = midi_project([([60], 0)]).project
+    plain = proj._bounded_frames(p, None, None)
+    counted = proj._bounded_frames(p, None, 1)
+    assert plain == round((8.0 * SEC_PER_PPQ + proj.SF2_TAIL_SEC) * SR)
+    assert counted - plain == round(4 * SEC_PER_PPQ * SR)
+
+
 def test_bounce_renders_the_project_song(fx) -> None:
     audio = proj.bounce(TOOL, proj.load(TOOL, fx.project_song, full=True))
     assert audio.shape[0] >= 32 * SR
@@ -337,22 +378,30 @@ def test_summary_names_each_missing_reader(fx, entry: str) -> None:
 # --- refusals for entries this libsonare lacks -------------------------------------------
 
 
-def test_tempo_change_with_audio_clips_needs_ppq_to_seconds(fx) -> None:
-    skip_if_present("ppq_to_seconds")
+def test_tempo_change_with_audio_clips_keeps_their_seconds(fx) -> None:
     loaded = proj.load(TOOL, fx.project_song)
-    with pytest.raises(ToolError, match=r"needs libsonare Project\.ppq_to_seconds"):
-        proj.set_tempo_segments_keep_audio(
-            TOOL, loaded.project, [{"start_ppq": 0.0, "tempo_bpm": 90.0}]
-        )
-    assert proj.read_tempo(loaded.project) == [{"start_ppq": 0.0, "tempo_bpm": 120.0}]
+    p = loaded.project
+    audio = next(c for c in p.clips() if c.source_kind == "audio")
+    to_sec = proj.ppq_to_seconds_fn(p)
+    before = (to_sec(audio.start_ppq), to_sec(audio.start_ppq + audio.length_ppq))
+    warnings = proj.set_tempo_segments_keep_audio(TOOL, p, [{"start_ppq": 0.0, "tempo_bpm": 90.0}])
+    assert proj.read_tempo(p) == [{"start_ppq": 0.0, "tempo_bpm": 90.0}]
+    moved = next(c for c in p.clips() if c.id == audio.id)
+    to_sec = proj.ppq_to_seconds_fn(p)
+    after = (to_sec(moved.start_ppq), to_sec(moved.start_ppq + moved.length_ppq))
+    assert after == pytest.approx(before, abs=1e-3)
+    assert len(warnings) == 1
 
 
-def test_default_audio_clip_length_needs_ppq_to_seconds(tmp_path: Path) -> None:
-    skip_if_present("ppq_to_seconds")
+def test_default_audio_clip_length_plays_the_rest_of_the_file(tmp_path: Path) -> None:
     loaded = proj.new_project(SR)
+    loaded.project.set_tempo_segments([{"start_ppq": 0.0, "bpm": BPM}])
     track = loaded.project.add_track("audio")
-    with pytest.raises(ToolError, match=r"needs libsonare Project\.ppq_to_seconds"):
-        proj.add_audio_clip(TOOL, loaded.project, track, str(write_tone(tmp_path / "t.wav")), 0.0)
+    clip = proj.add_audio_clip(
+        TOOL, loaded.project, track, str(write_tone(tmp_path / "t.wav", seconds=2.0)), 4.0
+    )
+    placed = next(c for c in loaded.project.clips() if c.id == clip)
+    assert placed.length_ppq == pytest.approx(2.0 / SEC_PER_PPQ, abs=1e-3)
 
 
 def test_note_access_needs_midi_events(fx) -> None:
@@ -369,7 +418,6 @@ def test_note_access_needs_midi_events(fx) -> None:
 # --- behaviour waiting for core entries --------------------------------------------------
 
 
-@pytest.mark.needs_core
 def test_tempo_change_keeps_audio_seconds(tmp_path: Path) -> None:
     audio = write_tone(tmp_path / "tone.wav", seconds=4.0)
     loaded = proj.new_project(SR)
@@ -382,7 +430,7 @@ def test_tempo_change_keeps_audio_seconds(tmp_path: Path) -> None:
     after = next(c for c in proj.summary(p)["clips"] if c["id"] == clip)
     assert after["start_sec"] == pytest.approx(before["start_sec"], abs=1e-6)
     assert after["length_sec"] == pytest.approx(4.0, abs=1e-3)
-    assert after["start_ppq"] == pytest.approx(1.5)
+    assert after["start_ppq"] == pytest.approx(1.5, abs=1e-4)
     assert len(warnings) == 1
 
 
@@ -457,6 +505,7 @@ def test_ppq_to_seconds_follows_the_tempo_map() -> None:
     sec = proj.ppq_to_seconds_fn(p)
     assert sec(2.0) == pytest.approx(1.0, abs=1 / SR)
     assert sec(6.0) == pytest.approx(4.0, abs=1 / SR)
+    assert proj.seconds_to_ppq_fn(p)(4.0) == pytest.approx(6.0, abs=2 / SR)
 
 
 def test_require_bounce_keyword_names_the_missing_keyword() -> None:

@@ -34,6 +34,9 @@ Component = Literal["tempo", "meter", "key", "chords", "sections"]
 COMPONENTS: tuple[Component, ...] = ("tempo", "meter", "key", "chords", "sections")
 KEY_CANDIDATES = 3
 
+# libsonare reports a stretch without a chord as quality "unknown" (named "N.C.").
+NO_CHORD = "unknown"
+
 
 @dataclass(frozen=True)
 class Leadsheet:
@@ -188,11 +191,7 @@ def _from_audio(
         confidence["tempo"] = tempo_rows[tempo_candidate]["confidence"]
         beats = libsonare.detect_beats(mono, sr)
         out["first_beat_sec"] = float(beats[0]) if len(beats) else None
-    to_ppq = getattr(scratch, "seconds_to_ppq", None) if "tempo" in wanted else None
-    if "tempo" in wanted and to_ppq is None and {"key", "chords", "sections"} & set(wanted):
-        warnings.append(
-            project.missing_entry_warning("*_ppq segment positions", "Project.seconds_to_ppq")
-        )
+    to_ppq = project.seconds_to_ppq_fn(scratch) if "tempo" in wanted else None
     if analysis is not None:
         if "meter" in wanted:
             meter = analysis.time_signature
@@ -216,7 +215,7 @@ def _from_audio(
             out["key_segments"] = _timed([segment], to_ppq)
             confidence["key"] = keys[0]["confidence"]
     if "chords" in wanted:
-        chords = libsonare.detect_chords(mono, sr).chords
+        chords = [c for c in libsonare.detect_chords(mono, sr).chords if c.quality != NO_CHORD]
         rows = [
             {
                 "start_sec": c.start_sec,

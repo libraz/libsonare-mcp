@@ -30,6 +30,7 @@ from ..core.project import (
     inline_parts,
     load,
     notes,
+    ppq_to_seconds_fn,
     read_tempo,
     read_time_signatures,
     reference_kind,
@@ -960,25 +961,6 @@ def _roll(
     return png, meta, warnings
 
 
-def _seconds_fn(tempo: Sequence[dict[str, float]]) -> Callable[[float], float] | None:
-    """PPQ to seconds through the tempo map, or ``None`` where this libsonare cannot."""
-    scratch = libsonare.Project()
-    convert = getattr(scratch, "ppq_to_seconds", None)
-    if convert is None:
-        return None
-    scratch.set_tempo_segments(
-        [
-            {
-                "start_ppq": t["start_ppq"],
-                "bpm": t["tempo_bpm"],
-                "end_bpm": t.get("end_tempo_bpm", 0.0),
-            }
-            for t in tempo
-        ]
-    )
-    return convert
-
-
 async def _midi_visualize(args: MidiVisualizeArgs, ctx: ToolContext) -> ToolResult:
     score = await jobs.run_blocking(_read_score, args.source, ctx=ctx)
     ctx.stem = score.stem
@@ -989,13 +971,10 @@ async def _midi_visualize(args: MidiVisualizeArgs, ctx: ToolContext) -> ToolResu
     if args.save:
         files.append(_save_png(ctx.tool, ctx.stem, audio_io.output_tag(ctx.tool), png))
     b0, b1 = meta["range_ppq"]
-    to_sec = _seconds_fn(score.tempo)
-    where = f"PPQ {b0:g}-{b1:g}"
-    seconds: dict[str, Any] = {}
-    if to_sec is not None:
-        sec0, sec1 = round(float(to_sec(b0)), 4), round(float(to_sec(b1)), 4)
-        seconds["range_sec"] = [sec0, sec1]
-        where += f" ({sec0:.2f}-{sec1:.2f} s)"
+    to_sec = ppq_to_seconds_fn(score.tempo)
+    sec0, sec1 = round(float(to_sec(b0)), 4), round(float(to_sec(b1)), 4)
+    seconds: dict[str, Any] = {"range_sec": [sec0, sec1]}
+    where = f"PPQ {b0:g}-{b1:g} ({sec0:.2f}-{sec1:.2f} s)"
     chords = (
         f"{meta['n_chords_drawn']} chord(s) read from the notes"
         if meta["chords_source"]

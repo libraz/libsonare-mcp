@@ -151,7 +151,6 @@ def test_components_order_does_not_split_the_cache(fx) -> None:
     assert isinstance(a, Leadsheet) and set(COMPONENTS) >= {"tempo", "meter"}
 
 
-@pytest.mark.needs_core
 def test_audio_segments_carry_ppq(fx) -> None:
     sheet = derive_leadsheet(TOOL, str(fx.song_am), ["tempo", "chords"])
     assert "start_ppq" in sheet.chord_segments[1], sheet.warnings

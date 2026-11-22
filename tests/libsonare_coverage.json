@@ -1768,7 +1768,7 @@
   "alias_of": "RealtimeEngine.apply_project_timeline"
  },
  "RealtimeEngine.sample_at_ppq": {
-  "used_by": "libsonare_mcp.core.project"
+  "used_by": "libsonare_mcp.core._tempo_map"
  },
  "RealtimeEngine.seek_marker": {
   "param": "range",

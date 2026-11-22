@@ -16,7 +16,7 @@ its sha256, never stored. Public API:
 - ``bounce(tool, loaded, *, sample_rate=None, instruments=None, options=None) -> ndarray``:
   render-time bindings by destination, GM fallback bank on every other MIDI destination;
   ``require_bounce_keyword`` refuses an option this libsonare's ``Project.bounce`` lacks.
-- ``sample_bank``, ``set_clip_source``, ``ppq_to_seconds_fn``.
+- ``sample_bank``, ``set_clip_source``, ``ppq_to_seconds_fn``, ``seconds_to_ppq_fn``.
 - ``write_scene``, ``read_scene``, ``suggest_mix``: the mixer scene document.
 - ``summary``, ``notes``, ``replace_notes``, ``file_sha256``, ``missing_entry_warning``,
   ``as_record``.
@@ -42,6 +42,7 @@ import libsonare
 import numpy as np
 
 from . import audio_io, cache, paths
+from ._tempo_map import core_tempo, ppq_to_seconds_fn, seconds_to_ppq_fn
 from .errors import INTERNAL_FIX, ToolError, not_supported
 from .schema import DRUM_CHANNEL, MAX_NOTES, InlineTrack
 
@@ -49,6 +50,9 @@ PROJECT_SUFFIX = ".sonare.json"
 MIDI_SUFFIXES = (".mid", ".midi")
 DEFAULT_BAR = {"start_ppq": 0.0, "numerator": 4, "denominator": 4}
 TICKS_PER_QUARTER = 480
+# The SoundFont player reports a release tail of tens of seconds; a render ends this long
+# after the last clip instead.
+SF2_TAIL_SEC = 3.0
 
 RefKind = Literal["audio", "midi", "project"]
 
@@ -150,7 +154,14 @@ def load(tool: str, path: str | Path, *, full: bool = False) -> LoadedProject:
             f"{PROJECT_SUFFIX}; create one with project_create."
         )
     mtime_ns = os.stat(resolved).st_mtime_ns
-    result = libsonare.Project.from_json_with_diagnostics(resolved.read_bytes())
+    try:
+        result = libsonare.Project.from_json_with_diagnostics(resolved.read_bytes())
+    except libsonare.SonareError as exc:
+        raise ToolError(
+            f"{tool}: {resolved.name} is not a readable project file, or was written by a newer "
+            f"libsonare ({exc}). Pass a file made by project_create or project_edit, or update "
+            "libsonare."
+        ) from exc
     warnings = (result.diagnostics.strip(),) if result.diagnostics.strip() else ()
     loaded = LoadedProject(result.project, resolved, mtime_ns, warnings)
     if not full:
@@ -284,8 +295,7 @@ def add_audio_clip(
     resolved = paths.resolve_input(tool, path)
     buffer = audio_io.load_audio(tool, str(resolved))
     if length_ppq is None:
-        to_sec = _entry(tool, project, "ppq_to_seconds", "an audio clip's default length")
-        to_ppq = _entry(tool, project, "seconds_to_ppq", "an audio clip's default length")
+        to_sec, to_ppq = ppq_to_seconds_fn(project), seconds_to_ppq_fn(project)
         start_sec = float(to_sec(start_ppq))
         offset_sec = float(to_sec(start_ppq + source_offset_ppq)) - start_sec
         remaining = buffer.duration - offset_sec
@@ -321,8 +331,7 @@ def set_clip_source(tool: str, project: libsonare.Project, clip_id: int, path: s
     follows the new file from the clip's current source offset.
     """
     add_source = _entry(tool, project, "add_audio_source", "setClipSource")
-    to_ppq = _entry(tool, project, "seconds_to_ppq", "setClipSource")
-    to_sec = ppq_to_seconds_fn(project)
+    to_sec, to_ppq = ppq_to_seconds_fn(project), seconds_to_ppq_fn(project)
     clip = _clip(project, clip_id)
     resolved = paths.resolve_input(tool, path)
     buffer = audio_io.load_audio(tool, str(resolved))
@@ -481,14 +490,6 @@ def inline_parts(tool: str, tracks: Sequence[InlineTrack]) -> list[MidiPart]:
     return parts
 
 
-def core_tempo(rows: Sequence[Mapping[str, float]]) -> list[dict[str, float]]:
-    """Tempo rows in this side's keys as the core's ``set_tempo_segments`` takes them."""
-    return [
-        {"start_ppq": r["start_ppq"], "bpm": r["tempo_bpm"], "end_bpm": r.get("end_tempo_bpm", 0.0)}
-        for r in rows
-    ]
-
-
 def _tick(ppq: float) -> int:
     return round(ppq * TICKS_PER_QUARTER)
 
@@ -554,23 +555,6 @@ def read_tempo(project: libsonare.Project) -> list[dict[str, float]]:
     return out
 
 
-def ppq_to_seconds_fn(project: libsonare.Project) -> Callable[[float], float]:
-    """PPQ to seconds on the project's tempo map.
-
-    ``Project.ppq_to_seconds`` where this libsonare has it, else the realtime engine's sample
-    position of the PPQ at the project's sample rate (exact to one sample).
-    """
-    convert = getattr(project, "ppq_to_seconds", None)
-    if convert is not None:
-        return lambda ppq: float(convert(ppq))
-    rate = round(project.sample_rate)
-    engine = libsonare.RealtimeEngine(rate)
-    tempo = project.tempo_segments()
-    if tempo:
-        engine.set_tempo_segments(tempo)
-    return lambda ppq: engine.sample_at_ppq(ppq) / rate
-
-
 def read_time_signatures(project: libsonare.Project) -> list[dict[str, float | int]]:
     """The time-signature map as ``{start_ppq, numerator, denominator}`` records."""
     return [dict(s) for s in project.time_signatures()]
@@ -596,11 +580,10 @@ def set_tempo_segments_keep_audio(
     if not audio:
         project.set_tempo_segments(core)
         return []
-    what = "a tempo map change that keeps audio clips in place"
-    to_sec = _entry(tool, project, "ppq_to_seconds", what)
-    to_ppq = _entry(tool, project, "seconds_to_ppq", what)
+    to_sec = ppq_to_seconds_fn(project)
     spans = {c.id: (to_sec(c.start_ppq), to_sec(c.start_ppq + c.length_ppq)) for c in audio}
     project.set_tempo_segments(core)
+    to_ppq = seconds_to_ppq_fn(project)
     warnings: list[str] = []
     for clip in audio:
         start_sec, end_sec = spans[clip.id]
@@ -656,6 +639,19 @@ def require_bounce_keyword(tool: str, what: str, keyword: str) -> None:
         raise not_supported(tool, what, f"Project.bounce({keyword}=...)")
 
 
+def _bounded_frames(
+    project: libsonare.Project, sample_rate: int | None, count_in_bars: int | None
+) -> int:
+    """Frames up to the last clip end, any count-in and :data:`SF2_TAIL_SEC`."""
+    to_sec = ppq_to_seconds_fn(project)
+    end_ppq = max((c.start_ppq + c.length_ppq for c in project.clips()), default=0.0)
+    count_in = 0.0
+    if count_in_bars:
+        count_in = to_sec(_bar_end_ppq(project.time_signatures(), 0.0) * count_in_bars)
+    rate = sample_rate or round(project.sample_rate)
+    return max(1, math.ceil((count_in + to_sec(end_ppq) + SF2_TAIL_SEC) * rate))
+
+
 def _render(
     tool: str,
     project: libsonare.Project,
@@ -681,8 +677,11 @@ def _render(
             (k for kind, k in _BINDING_KEYWORDS if isinstance(config, kind)), "synth_instruments"
         )
         bindings.setdefault(keyword, []).append((dst, config))
+    opts = dict(options or {})
+    if "sf2_instruments" in bindings and "total_frames" not in opts:
+        opts["total_frames"] = _bounded_frames(project, sample_rate, opts.get("count_in_bars"))
     try:
-        audio = project.bounce(**bindings, sample_rate=sample_rate, **dict(options or {}))
+        audio = project.bounce(**bindings, sample_rate=sample_rate, **opts)
     except libsonare.SonareError as exc:
         if exc.code is not libsonare.ErrorCode.INVALID_STATE:
             raise

@@ -3,12 +3,12 @@
 Notes are read from, and written back to, a libsonare Project: a .mid file is imported into a
 scratch Project, a project file is loaded as it is, and inline tracks are plain data. Reading
 the notes of a file needs ``Project.midi_events``; where this libsonare lacks it the call is
-refused naming the entry. Positions are quarter notes (PPQ); ``*_sec`` twins appear when this
-libsonare converts PPQ to seconds. A note is ``{pitch, start_ppq, length_ppq, velocity,
-channel}`` and the edit ops are pure transforms over those rows (libcantus for humanize,
-groove, key-aware shifts and range folding). Editing a project rewrites one MIDI clip per
-track in place (or into ``output``); editing a .mid or inline tracks writes a new .mid. Ops
-that change tracks, programs or the tempo map rebuild a .mid from its notes and are refused on
+refused naming the entry. Positions are quarter notes (PPQ); ``*_sec`` twins come from the
+tempo map. A note is ``{pitch, start_ppq, length_ppq, velocity, channel}`` and the edit ops
+are pure transforms over those rows (libcantus for humanize, groove, key-aware shifts and
+range folding). Editing a project rewrites one MIDI clip per track in place (or into
+``output``); editing a .mid or inline tracks writes a new .mid. Ops that change tracks,
+programs or the tempo map rebuild a .mid from its notes and are refused on
 a project, whose tracks belong to project_edit.
 """
 
@@ -33,10 +33,10 @@ from ..core.project import (
     PROJECT_SUFFIX,
     LoadedProject,
     MidiPart,
-    core_tempo,
     inline_parts,
     load,
     notes,
+    ppq_to_seconds_fn,
     read_tempo,
     read_time_signatures,
     reference_kind,
@@ -273,16 +273,6 @@ def _fmt(x: float) -> str:
     return f"{x:.3f}".rstrip("0").rstrip(".")
 
 
-def _seconds_fn(tempo: Sequence[dict[str, float]]) -> Callable[[float], float] | None:
-    """PPQ to seconds through the tempo map, or ``None`` where this libsonare cannot."""
-    scratch = libsonare.Project()
-    convert = getattr(scratch, "ppq_to_seconds", None)
-    if convert is None:
-        return None
-    scratch.set_tempo_segments(core_tempo(tempo))
-    return convert
-
-
 def _bar_beat(meter: Sequence[dict[str, float | int]], ppq: float) -> tuple[int, float]:
     """1-based bar and 1-based beat in the meter's own unit (the 3 of 6/8 is an eighth)."""
     bars_before = 0.0
@@ -399,12 +389,7 @@ async def _read(args: MidiReadInput, ctx: ToolContext) -> ToolResult:
     warnings = list(piece.warnings)
     truncated: list[dict[str, Any]] = []
     page = _page(rows, args.offset, args.limit, "notes", truncated)
-    to_sec = _seconds_fn(piece.tempo)
-    if to_sec is None:
-        warnings.append(
-            "*_sec positions omitted: needs libsonare Project.ppq_to_seconds, which this "
-            "libsonare does not provide"
-        )
+    to_sec = ppq_to_seconds_fn(piece.tempo)
     drums = {p.id for p in picked if p.is_drum}
     for row in page:
         if full:
@@ -413,14 +398,13 @@ async def _read(args: MidiReadInput, ctx: ToolContext) -> ToolResult:
                 libsonare.Project.gm_drum_name(row["pitch"]) if row["track"] in drums else None
             ) or _pitch_name(row["pitch"])
             row["bar"], row["beat"] = bar, beat
-        if to_sec is not None and full:
+        if full:
             row["start_sec"] = round(float(to_sec(row["start_ppq"])), 4)
     end = _end_ppq(picked)
     tempo = [dict(t) for t in piece.tempo]
     meter = [dict(m) for m in piece.meter]
-    if to_sec is not None:
-        for row in [*tempo, *meter]:
-            row["start_sec"] = round(float(to_sec(row["start_ppq"])), 4)
+    for row in [*tempo, *meter]:
+        row["start_sec"] = round(float(to_sec(row["start_ppq"])), 4)
     bpms = sorted({t["tempo_bpm"] for t in piece.tempo})
     text = (
         f"{piece.kind.capitalize()} with {_describe(picked)}, tempo "
@@ -441,8 +425,7 @@ async def _read(args: MidiReadInput, ctx: ToolContext) -> ToolResult:
         "n_notes_total": len(rows),
         "notes": page,
     }
-    if to_sec is not None:
-        data["length_sec"] = round(float(to_sec(end)), 4)
+    data["length_sec"] = round(float(to_sec(end)), 4)
     if truncated:
         data["truncated"] = truncated
     return ToolResult(_summary_first(data, warnings))

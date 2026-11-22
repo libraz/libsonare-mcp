@@ -2035,15 +2035,9 @@ def _analyzed(args: CreateArgs, inputs: list[_Input]) -> _Input | None:
 
 
 def _require_conversions(inputs: list[_Input], args: CreateArgs) -> None:
-    """Refuse before any analysis when placing the inputs needs a missing PPQ/seconds entry."""
-    scratch = libsonare.Project()
-    if any(i.kind == "audio" for i in inputs):
-        _entry(CREATE, "ppq_to_seconds", "placing an audio input", scratch)
-        _entry(CREATE, "seconds_to_ppq", "placing an audio input", scratch)
+    """Refuse before any analysis when placing the inputs needs a missing entry."""
     if args.layout == "sequence" and len(inputs) > 1:
-        _entry(CREATE, "seconds_to_ppq", "layout 'sequence'", scratch)
-        _entry(CREATE, "ppq_to_seconds", "layout 'sequence'", scratch)
-        _entry(CREATE, "midi_events", "layout 'sequence'", scratch)
+        _entry(CREATE, "midi_events", "layout 'sequence'", libsonare.Project())
 
 
 def _smf_seconds(path: Path) -> float:
@@ -2059,7 +2053,7 @@ def _smf_seconds(path: Path) -> float:
         ),
         default=0.0,
     )
-    return float(_entry(CREATE, "ppq_to_seconds", "layout 'sequence'", scratch)(end))
+    return project.ppq_to_seconds_fn(scratch)(end)
 
 
 def _starts_sec(args: CreateArgs, inputs: list[_Input]) -> list[float]:
@@ -2102,11 +2096,7 @@ def _derived(
 def _annotate_from(
     p: libsonare.Project, sheet: leadsheet.Leadsheet, wanted: list[Component], offset_ppq: float
 ) -> None:
-    def spans(rows: Sequence[dict[str, Any]], what: str) -> list[dict[str, Any]]:
-        if rows and "start_ppq" not in rows[0]:
-            raise not_supported(
-                CREATE, f"{what} annotations from analyze", "Project.seconds_to_ppq"
-            )
+    def spans(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         return [
             {**r, "start_ppq": r["start_ppq"] + offset_ppq, "end_ppq": r["end_ppq"] + offset_ppq}
             for r in rows
@@ -2121,12 +2111,12 @@ def _annotate_from(
                     "tonic_pc": r["tonic_pc"],
                     "mode": r["mode"],
                 }
-                for r in spans(sheet.key_segments, "key")
+                for r in spans(sheet.key_segments)
             ]
         )
     if "chords" in wanted:
         rows = []
-        for r in spans(sheet.chord_segments, "chord"):
+        for r in spans(sheet.chord_segments):
             chord = libsonare.Chord(
                 root=libsonare.PitchClass(int(r["root_pc"])),
                 quality=r["quality"],
@@ -2147,7 +2137,7 @@ def _annotate_from(
         annotate(
             [
                 {"start_ppq": r["start_ppq"], "end_ppq": r["end_ppq"], "label": r["label"]}
-                for r in spans(sheet.section_segments, "section")
+                for r in spans(sheet.section_segments)
             ]
         )
 
@@ -2186,7 +2176,9 @@ def _create_blocking(args: CreateArgs) -> dict[str, Any]:
         assert analyzed is not None
         start_sec = starts[analyzed.index]
         first_bpm = float(sheet.tempo_segments[0]["tempo_bpm"])
-        offset_ppq = start_sec * first_bpm / 60.0
+        offset_ppq = project.seconds_to_ppq_fn([{"start_ppq": 0.0, "tempo_bpm": first_bpm}])(
+            start_sec
+        )
         segments = _shifted(sheet.tempo_segments, offset_ppq)
         project.set_tempo_segments_keep_audio(CREATE, p, segments)
     smf = next((i for i in inputs if i.kind == "midi"), None)
@@ -2204,15 +2196,15 @@ def _create_blocking(args: CreateArgs) -> dict[str, Any]:
     if sheet is not None and "meter" in args.analyze and sheet.time_signatures:
         p.set_time_signatures(list(sheet.time_signatures))
     sequence = args.layout == "sequence" and len(inputs) > 1
-    to_ppq = getattr(p, "seconds_to_ppq", None)
+    to_ppq = project.seconds_to_ppq_fn(p)
     fade_ppq: list[tuple[int, float, float]] = []
     for item, start_sec in zip(inputs, starts, strict=True):
-        start_ppq = float(cast(Any, to_ppq)(start_sec)) if sequence else 0.0
+        start_ppq = to_ppq(start_sec) if sequence else 0.0
         if item.kind == "audio":
             track = p.add_track("audio", name=item.name or item.path.stem)
             clip = project.add_audio_clip(CREATE, p, track, str(item.path), start_ppq)
             if sequence and args.crossfade_sec:
-                fade = float(cast(Any, to_ppq)(start_sec + args.crossfade_sec)) - start_ppq
+                fade = to_ppq(start_sec + args.crossfade_sec) - start_ppq
                 fade_ppq.append((clip, fade if item.index > 0 else 0.0, fade))
         elif sequence:
             track = project.add_midi_track(p, item.name or item.path.stem)
@@ -2546,7 +2538,8 @@ def tools() -> list[ToolDef]:
                 "automationFromMidiCc). All ops succeed or nothing is "
                 'written; an op can address what an earlier op created as {"op": n}, and the '
                 "response lists created ids. The file is updated in place; pass 'output' or "
-                "'dry_run' to keep it. Notes are written with the midi_ tools, not here. "
+                "'dry_run' to keep it. Notes are written with midi_write or midi_compose and "
+                "placed with addMidiClip; read results with project_read. "
                 'Example: {"path": "song.sonare.json", "ops": [{"op": "addTrack", "kind": '
                 '"midi", "name": "bass"}, {"op": "addMidiClip", "track": {"op": 0}, "path": '
                 '"bass.mid"}, {"op": "setTrack", "track": "bass", "gain_db": -6}]}.'

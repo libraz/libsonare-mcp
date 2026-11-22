@@ -415,14 +415,11 @@ async def test_range_and_track_selection(call_tool) -> None:
     assert [t["name"] for t in data["tracks"]] == ["lead"]
 
 
-async def test_seconds_follow_the_core_converter(call_tool) -> None:
+async def test_seconds_follow_the_tempo_map(call_tool) -> None:
     data, _ = await call_tool(
         "midi_visualize", {"source": _tracks(), "range": {"start_ppq": 2, "end_ppq": 6}}
     )
-    if _lacks("ppq_to_seconds"):
-        assert "range_sec" not in data
-    else:
-        assert data["range_sec"] == [1.0, 3.0]
+    assert data["range_sec"] == [1.0, 3.0]
 
 
 async def test_chord_strip_is_read_from_the_notes(call_tool) -> None:
