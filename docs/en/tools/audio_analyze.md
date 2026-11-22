@@ -2,32 +2,39 @@
 
 # `audio_analyze`
 
-**Analyze tempo, key and chords** · tool 4 of 32 · family `audio_*` · [all tools](index.md)
+**Analyze tempo, key and chords** · tool 4 of 34 · family `audio_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Analyses music: tempo (BPM) with alternatives, beats, onsets, meter (time signature), key with ranked candidates, a chord timeline with bar and beat, sections, melody, tuning, timbre, dynamics and rhythm. Use it to answer 'what is the BPM / key / chord progression / structure of this song'. Every estimate carries a confidence and the warnings say where it is shaky, for example a wrong meter or a half-time tempo; bar and beat are always attached even when the meter is doubtful. Do not use it for loudness (audio_loudness), a single pitch track (audio_pitch) or raw spectral features (audio_features); symbolic files go to midi_read and theory_analyze. Example: {"path": "song.wav", "aspects": ["tempo", "key", "chords"], "chords_seventh": true}.
+Analyses music: tempo (BPM) with alternatives, beats, onsets, meter (time signature), key with ranked candidates, a chord timeline with bar and beat, sections, melody, tuning, timbre, dynamics, rhythm and percussive hits, with roman numerals and harmonic functions on request. Use it to answer 'what is the BPM / key / chord progression / structure of this song'. Every estimate carries a confidence and the warnings say where it is shaky, for example a wrong meter or a half-time tempo; bar and beat are always attached even when the meter is doubtful. Tempo and key are the derivation project_create and midi_compose use; the first key candidate is the bass-weighted full-analysis key and the rest are ranked by chroma alone, so their confidences are not comparable, and hits are rule-based detections. Do not use it for loudness (audio_loudness), a single pitch track (audio_pitch) or raw spectral features (audio_features); symbolic files go to midi_read and theory_analyze. Example: {"path": "song.wav", "aspects": ["tempo", "key", "chords"], "chords_seventh": true}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `path` | string | required | Audio file to analyse (wav, mp3, flac, ogg, opus, aiff, m4a). |
-| `aspects` | array of one of `"tempo"`, `"beats"`, `"onsets"`, `"meter"`, `"key"`, `"chords"`, `"sections"`, `"melody"`, `"tuning"`, `"timbre"`, `"dynamics"`, `"rhythm"` (≥ 1 items) | optional | What to report: tempo, beats, onsets, meter, key, chords, sections, melody, tuning, timbre, dynamics, rhythm. Default: tempo, meter, key, chords, sections. |
-| `key_candidates` | integer (≥ 1, ≤ 24) | `3` | How many ranked key candidates to return (1-24). |
-| `chords_seventh` | boolean | `false` | Name seventh/extended chords (Cmaj7, G9); false reduces chords to triads. |
-| `chords_inversions` | boolean | `false` | Detect inversions and write slash chords (C/E). |
-| `tempo_curve` | boolean | `false` | Also return the local tempo at every beat, for material whose tempo moves. |
-| `offset` | integer (≥ 0, ≤ 2147483647) | `0` | First item to return of the paged lists beats, onsets and chords. |
-| `limit` | integer (≥ 1, ≤ 1000) | `200` | Maximum items per paged list (beats, onsets, chords), 1-1000. |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start, end}, seconds or 'm:ss'); times in the result stay on the file's own timeline. Omit for the whole file. |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `path` | string | required | Audio file to analyse (wav, mp3, flac, ogg, opus, aiff, m4a). |
+| `aspects` | array of one of `"tempo"`, `"beats"`, `"onsets"`, `"meter"`, `"key"`, `"chords"`, `"sections"`, `"melody"`, `"tuning"`, `"timbre"`, `"dynamics"`, `"rhythm"`, `"hits"` (≥ 1 items) | optional | What to report: tempo, beats, onsets, meter, key, chords, sections, melody, tuning, timbre, dynamics, rhythm, hits (percussive events with strength). Defaults to tempo, meter, key, chords, sections. |
+| `n_key_candidates` | integer (≥ 1, ≤ 24) | `3` | How many ranked key candidates to return (1-24). |
+| `chords_seventh` | boolean | `false` | Name seventh/extended chords (Cmaj7, G9); false reduces chords to triads. |
+| `detect_chord_inversions` | boolean | `false` | Detect inversions and write slash chords (C/E). |
+| `chords_chroma_method` | one of `"stft"`, `"nnls"`, `"cqt"` | optional | Chroma the chord detector reads: stft, nnls or cqt. Giving this or chords_min_duration_sec runs the standalone chord detector instead of the full analysis (its default is cqt); omit both for the analysis chords. |
+| `chords_min_duration_sec` | number (> 0.0, ≤ 30.0) | optional | Shortest chord kept, in seconds (standalone detector; its default is 0.3). |
+| `chords_functions` | boolean | `false` | Add each chord's roman numeral and harmonic function (tonic, subdominant, dominant, ...) relative to the reported key. |
+| `key_profile` | one of `"krumhanslSchmuckler"`, `"temperley"`, `"shaath"`, `"faraldoEdmt"`, `"faraldoEdma"`, `"faraldoEdmm"`, `"bellmanBudge"` | optional | Key-profile table for the key estimate: krumhanslSchmuckler, temperley, shaath, faraldoEdmt, faraldoEdma, faraldoEdmm or bellmanBudge. Giving it or genre_hint ranks the keys by chroma alone; omit both for the full analysis key. |
+| `genre_hint` | one of `"auto"`, `"edm"`, `"electronic"`, `"dance"`, `"pop"`, `"classical"`, `"jazz"` | optional | Genre prior for the key estimate: auto, edm, electronic, dance, pop, classical or jazz. See key_profile for how it changes the ranking. |
+| `compute_tempo_curve` | boolean | `false` | Also return the local tempo at every beat, for material whose tempo moves. |
+| `list` | one of `"beats"`, `"onsets"`, `"chords"`, `"tempoCurve"`, `"hits"` | optional | Which list 'offset' pages through: beats, onsets, chords, tempoCurve or hits. Omit it when only one of these lists is requested; the other lists start at their first item and obey 'limit'. |
+| `offset` | integer (≥ 0, ≤ 2147483647) | `0` | First item to return of the list chosen by 'list'; past the end returns an empty list and its total. |
+| `limit` | integer (≥ 1, ≤ 1000) | `200` | Maximum items per paged list (beats, onsets, chords, tempoCurve, hits), 1-1000. |
+| `resolution` | one of `"none"`, `"coarse"`, `"medium"`, `"fine"` | `"none"` | Time-series density: none returns summary statistics only; coarse 0.5, medium 1 and fine 4 points per second return a list of points with time_sec and the measured value. With the melody aspect it returns melody_contour. |
+| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
 
 ### TimeRange
 
-A half-open audio window `[start, end)` in seconds.
+A half-open audio window `[start_sec, end_sec)` in seconds.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start` | number (≥ 0) or string | required | Window start, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'; must be after start. |
+| `start_sec` | number (≥ 0) | required | Window start in seconds from the file start. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. Clipped to the file length. |

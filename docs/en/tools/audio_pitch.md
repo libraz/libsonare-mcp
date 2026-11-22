@@ -2,24 +2,27 @@
 
 # `audio_pitch`
 
-**Track pitch (f0) and notes** · tool 6 of 32 · family `audio_*` · [all tools](index.md)
+**Track pitch (f0) and notes** · tool 6 of 34 · family `audio_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Tracks the fundamental frequency of a monophonic voice or instrument with pYIN or YIN, segments it into notes, estimates the tuning offset, and reports each note's deviation in cents from equal temperament, from a key's scale or from the notes of a MIDI file. Use it for intonation checks, singing accuracy, tuning (A=440?) and extracting a melody line. Do not use it for chords or polyphonic music (audio_analyze, audio_transcribe) or to correct pitch (audio_vocal). pYIN is limited to 15 minutes of audio; pass 'range' for longer files. Example: {"path": "vocal.wav", "reference": {"key": "A minor"}, "resolution": "medium"}.
+Tracks the fundamental frequency of a monophonic voice or instrument with pYIN or YIN, segments it into notes, estimates the tuning offset, and reports each note's deviation in cents from equal temperament, from a key's scale or from the notes of a MIDI file; note_pitch_detail splits each note into centre, drift and vibrato. Use it for intonation checks, singing accuracy, tuning (A=440?) and extracting a melody line. Do not use it for chords or polyphonic music (audio_analyze, audio_transcribe) or to correct pitch (audio_vocal). pYIN is limited to 15 minutes of audio; pass 'range' for longer files. Example: {"path": "vocal.wav", "reference": {"key": "A minor"}, "resolution": "medium"}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `path` | string | required | Audio file with a monophonic voice or instrument. |
 | `method` | one of `"pyin"`, `"yin"` | `"pyin"` | pyin: probabilistic, robust, slower (length-limited); yin: fast, noisier. |
-| `fmin` | number (≥ 20.0, ≤ 4000.0) | `65.0` | Lowest pitch to track, Hz. |
-| `fmax` | number (≥ 40.0, ≤ 10000.0) | `2093.0` | Highest pitch, Hz. |
+| `f0_min_hz` | number (≥ 20.0, ≤ 4000.0) | `65.0` | Lowest pitch to track, in Hz. |
+| `f0_max_hz` | number (≥ 40.0, ≤ 10000.0) | `2093.0` | Highest pitch to track, in Hz. |
 | `reference` | [PitchReference](#pitchreference) | optional | Report each note's deviation in cents against a key's scale ({key}) or against the notes of a MIDI file ({midi, track}). Omit to compare with equal temperament only. |
-| `resolution` | one of `"none"`, `"coarse"`, `"medium"`, `"fine"` | `"none"` | Time-series density: none returns summary statistics only; coarse 0.5, medium 1 and fine 4 points per second return [{t, value}] lists. Series are in Hz. |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start, end}, seconds or 'm:ss'); times in the result stay on the file's own timeline. Omit for the whole file. |
-| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `note_pitch_detail` | boolean | `false` | Split each note's pitch into its centre, slow drift and vibrato: adds center_hz, drift_range_cents and vibrato_extent_cents to every note. |
+| `resolution` | one of `"none"`, `"coarse"`, `"medium"`, `"fine"` | `"none"` | Time-series density: none returns summary statistics only; coarse 0.5, medium 1 and fine 4 points per second return a list of points with time_sec and the measured value. Series are in Hz. |
+| `offset` | integer (≥ 0, ≤ 2147483647) | `0` | First note to return; past the end returns an empty list and its total. |
+| `limit` | integer (≥ 1, ≤ 1000) | `200` | Maximum notes to return, 1-1000. |
+| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
 
 ### PitchReference
 
@@ -31,9 +34,9 @@ Tracks the fundamental frequency of a monophonic voice or instrument with pYIN o
 
 ### TimeRange
 
-A half-open audio window `[start, end)` in seconds.
+A half-open audio window `[start_sec, end_sec)` in seconds.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start` | number (≥ 0) or string | required | Window start, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'; must be after start. |
+| `start_sec` | number (≥ 0) | required | Window start in seconds from the file start. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. Clipped to the file length. |

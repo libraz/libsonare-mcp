@@ -2,25 +2,26 @@
 
 # `audio_diagnose`
 
-**Diagnose audio problems** · tool 9 of 32 · family `audio_*` · [all tools](index.md)
+**Diagnose audio problems** · tool 9 of 34 · family `audio_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Finds problems in a recording: clipping (including flat-topped plateaus below full scale), clicks and pops, crackle, background noise level, mains hum, reverberation, DC offset, phase problems and mono compatibility, a band limit (low-pass or lossy source), and leading or trailing silence. Each issue is flagged with its measurements and a fix, and suggested_stages can be passed unchanged to audio_repair. Use it before repairing, or to ask 'what is wrong with this file'. Do not use it for loudness or tempo (audio_loudness, audio_analyze) or to fix the file (audio_repair). Example: {"path": "old_recording.wav"}.
+Finds problems in a recording: clipping (including flat-topped plateaus below full scale), clicks and pops, crackle, background noise level, mains hum, reverberation, DC offset, phase problems and mono compatibility, a band limit (low-pass or lossy source), and leading or trailing silence; checks adds a mono-fold analysis and the mastering assistant's profile. Each issue is flagged with its measurements and a fix, and suggested_stages can be passed unchanged to audio_repair. Use it before repairing, or to ask 'what is wrong with this file'. Do not use it for loudness or tempo (audio_loudness, audio_analyze) or to fix the file (audio_repair). Example: {"path": "old_recording.wav"}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `path` | string | required | Audio file to inspect (any channel count). |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start, end}, seconds or 'm:ss'). Omit for the whole file. |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `path` | string | required | Audio file to inspect (any channel count). |
+| `checks` | array of one of `"monoCompat"`, `"masteringProfile"` (≥ 1 items) | optional | Extra checks beyond the defect scan: monoCompat (stereo files: how the mix survives a fold to mono, overall and per band) and masteringProfile (loudness, spectral balance and dynamics as the mastering assistant reads them). Omit for the defect scan alone. |
+| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); an end_sec past the file length is clipped. Omit for the whole file. |
 
 ### TimeRange
 
-A half-open audio window `[start, end)` in seconds.
+A half-open audio window `[start_sec, end_sec)` in seconds.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start` | number (≥ 0) or string | required | Window start, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'; must be after start. |
+| `start_sec` | number (≥ 0) | required | Window start in seconds from the file start. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. Clipped to the file length. |

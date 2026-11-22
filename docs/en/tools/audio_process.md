@@ -2,18 +2,19 @@
 
 # `audio_process`
 
-**Apply audio effects (processor chain)** · tool 16 of 32 · family `audio_*` · [all tools](index.md)
+**Apply audio effects (processor chain)** · tool 16 of 34 · family `audio_*` · [all tools](index.md)
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Applies a chain of audio processors in order: EQ, compressor, limiter, gate, de-esser, reverb, delay, chorus, flanger, saturation, stereo width, room morph and the rest of the 95 catalog processors, and reports loudness (LUFS), true peak and low/mid/high band balance before and after. Use it for a specific effect or a hand-built chain; look up processor ids and parameters with music_catalog first. Do not use it to master to a loudness target (use audio_master), to remove noise, clicks or hum (use audio_repair), to match a reference track (audio_master with reference), or for gain, fades, trim and format conversion (use audio_edit). Example: {"path": "vocal.wav", "chain": [{"processor": "eq.parametric", "params": {}}, {"processor": "effects.reverb.plate", "params": {}}]}.
+Applies a chain of audio processors in order: EQ, compressor, limiter, gate, de-esser, reverb, delay, chorus, flanger, saturation, stereo width, room morph and the rest of the 95 catalog processors, and reports loudness (LUFS), true peak and low/mid/high band balance before and after. Parameters can move over time with 'automation', the audio can be rendered for headphones or speakers with 'playback_render', and dry_run with report 'eqResponse' returns the EQ curve of the chain. Use it for a specific effect or a hand-built chain; look up processor ids and parameters with music_catalog first. Do not use it to master to a loudness target (use audio_master), to remove noise, clicks or hum (use audio_repair), to match a reference track (audio_master with reference), to mix or join several files (use project_create and project_render), or for gain, fades, trim and format conversion (use audio_edit). Example: {"path": "vocal.wav", "chain": [{"processor": "eq.parametric", "params": {}}, {"processor": "effects.reverb.plate", "params": {}}]}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `format` | one of `"wav"`, `"flac"`, `"ogg"`, `"opus"`, `"mp3"`, `"aiff"`, `"m4a"` | optional | Output format: wav, flac, ogg (Vorbis), opus, mp3, aiff, or m4a (AAC, needs ffmpeg). Default: the explicit output's extension, else the input's format, else wav. |
-| `bit_depth` | one of `16`, `24`, `"32f"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or '32f' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
+| `bit_depth` | one of `16`, `24`, `"float32"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or 'float32' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
 | `quality` | number (≥ 0.0, ≤ 1.0) | optional | Lossy encoder setting for ogg/opus/mp3, 0..1 (soundfile compression_level: 0 = best quality, 1 = smallest file). Default 0.3. Excludes bit_depth. |
 | `sample_rate` | integer (≥ 8000, ≤ 384000) | optional | Output sample rate in Hz; the audio is resampled when it differs. Default: the input's rate. Opus is always 48000. |
 | `overwrite` | boolean | `false` | Replace an existing output file. Without it an existing file is an error. |
@@ -21,7 +22,11 @@ Applies a chain of audio processors in order: EQ, compressor, limiter, gate, de-
 | `output` | string | optional | Output file path. Default: an auto-named new file '&lt;input stem>.&lt;tool>.&lt;ext>' in the output directory. |
 | `path` | string | required | Input audio file (wav, flac, mp3, ogg, aiff, ...). |
 | `chain` | array of [ChainStep](#chainstep) (≤ 64 items) | optional | Processors applied in order, each {processor, params}. Ids and parameters come from music_catalog kind 'processors' / 'processor'. An empty chain copies the audio (useful with range to cut, or to re-encode). |
-| `range` | [TimeRange](#timerange) | optional | Only process this window {start, end}; the output contains just the window. Times are seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. Default: the whole file. |
+| `automation` | array of [AutomationLane](#automationlane) (1 to 64 items) | optional | Parameters of chain steps that move over time, e.g. a filter sweep or a fade of an effect's amount: [{processor_index, param, points: [{time_sec, value}]}]. Mono or stereo input only; processors without a realtime form cannot be automated. |
+| `report` | `"eqResponse"` | optional | With dry_run: instead of only planning, add the named measurement of the chain to the answer. 'eqResponse': the combined magnitude curve, in dB at third-octave frequencies, of the chain's eq.parametric steps. |
+| `playback_render` | [PlaybackRender](#playbackrender) | optional | After the chain, render for a playback target (binaural headphones, speaker layouts) with the playback renderer; the output may have another channel count than the input. Accepts 5.1 / 7.1 input only when the chain is empty. |
+| `hrtf_path` | string | optional | A SHRF v1 HRTF set for a headphones playback_render. Default: the built-in set. |
+| `range` | [TimeRange](#timerange) | optional | Only process this window {start_sec, end_sec}; the output contains just the window. An end_sec past the end is clipped (reported in warnings). Default: the whole file. |
 
 ### ChainStep
 
@@ -32,11 +37,39 @@ One processor in a chain.
 | `processor` | string | required | Processor id from music_catalog kind 'processors', e.g. 'eq.parametric'. |
 | `params` | object of boolean or integer or number or string | optional | Parameter values by name (music_catalog kind 'processor' with this id lists them). Enum parameters take a choice name or its number; omitted ones keep their defaults. |
 
-### TimeRange
+### AutomationLane
 
-A half-open audio window `[start, end)` in seconds.
+A parameter of one chain step moved over time.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start` | number (≥ 0) or string | required | Window start, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'; must be after start. |
+| `processor_index` | integer (≥ 0) | required | Which chain step: its 0-based position in 'chain'. |
+| `param` | string | required | Name of an automatable parameter of that processor (music_catalog kind 'processor' lists them; those with an automation id), e.g. 'thresholdDb'. |
+| `points` | array of [AutomationPoint](#automationpoint) (1 to 1024 items) | required | Breakpoints with strictly increasing time_sec; the value holds before the first and after the last. |
+
+### PlaybackRender
+
+Render the processed audio for a playback target.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `config` | object | required | Playback renderer document, e.g. {'target': {'kind': 'headphones'}} for binaural stereo or {'target': {'kind': 'speakers', 'layout': '5.1'}}; keys such as 'room', 'loudness', 'nightMode' and 'outputLimiter' refine it. An omitted key takes the default. |
+
+### TimeRange
+
+A half-open audio window `[start_sec, end_sec)` in seconds.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `start_sec` | number (≥ 0) | required | Window start in seconds from the file start. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. Clipped to the file length. |
+
+### AutomationPoint
+
+One breakpoint of an automation lane.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `time_sec` | number (≥ 0) | required | Position in seconds from the start of the processed audio. |
+| `value` | number | required | Parameter value at that time, in the parameter's own unit. |
+| `curve_to_next` | one of `"linear"`, `"exponential"`, `"hold"`, `"sCurve"` | `"linear"` | Shape of the segment up to the next point: linear (default), exponential, hold or sCurve. |

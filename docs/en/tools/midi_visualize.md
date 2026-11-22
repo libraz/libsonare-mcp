@@ -2,27 +2,53 @@
 
 # `midi_visualize`
 
-**Draw MIDI as a piano roll** · tool 12 of 32 · family `midi_*` · [all tools](index.md)
+**Draw MIDI as a piano roll** · tool 12 of 34 · family `midi_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Draws a MIDI file, score JSON or note list as a piano-roll PNG: notes as rectangles (pitch up, beats right) coloured per track and shaded by velocity, bar lines from the time signatures and an optional chord strip. The reply carries the beat and pitch ranges drawn, and 'save' keeps the PNG as a file. Use it to look at an arrangement, a generated part or an edit. Do not use it to list exact notes (midi_read), to analyse harmony (theory_analyze) or to draw audio (audio_visualize). Example: {"source": "song.mid", "range_beats": {"start_beat": 0, "end_beat": 32}, "tracks": ["bass"]}.
+Draws a MIDI file, a project file's MIDI tracks or inline tracks as a piano-roll PNG: notes as rectangles (pitch up, quarter notes right) coloured per track and shaded by velocity, bar lines from the time signatures and an optional chord strip. The reply carries the PPQ and pitch ranges drawn, and 'save' keeps the PNG as a file. Use it to look at an arrangement, a generated part or an edit. Do not use it to list exact notes (midi_read), to analyse harmony (theory_analyze) or to draw audio (audio_visualize). Example: {"source": "song.mid", "range": {"start_ppq": 0, "end_ppq": 32}, "track": "bass"}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `source` | string or object or array of object | required | A .mid/.midi file path, a score JSON file path (.json), an inline score JSON object (format 'libsonare-mcp/score@1'), or an inline array of notes {pitch, startBeat, durationBeat, velocity} treated as one track. |
-| `range_beats` | [MidiBeatRange](#midibeatrange) | optional | Draw only this beat window ({start_beat, end_beat}). Omit for the whole piece; a few bars to a few dozen bars read best. |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Track names or 0-based indices to draw (default: every track). |
-| `show_chords` | boolean | `true` | Draw a chord strip above the roll: the score's own chords, else chords read from the drawn tracks' notes. |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `source` | string or array of [InlineTrack](#inlinetrack) (1 to 64 items) | required | A .mid/.midi file, a project file (.sonare.json) or inline tracks [{name?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. Track ids are the core's (1, 2, ...); inline tracks count from 1. |
+| `track` | integer or string | optional | Draw only this track: its id (integer from 1) or its unique name. Omit to draw every track. |
+| `range` | [PpqRange](#ppqrange) | optional | Draw only this window ({start_ppq, end_ppq}, quarter notes). Omit for the whole piece; a few bars to a few dozen bars read best. |
+| `show_chords` | boolean | `true` | Draw a chord strip above the roll, read from the drawn tracks' notes. |
 | `width` | integer (≥ 240, ≤ 1400) | `1200` | Image width in pixels (240-1400, default 1200). |
 | `height` | integer (≥ 160, ≤ 1400) | `480` | Image height in pixels (160-1400, default 480). |
 | `save` | boolean | `false` | Also write the PNG as a new file in the output directory (path in 'files'). |
 
-### MidiBeatRange
+### InlineTrack
+
+An inline track: notes with the instrument they play.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start_beat` | number (≥ 0) | required | Window start in quarter-note beats. |
-| `end_beat` | number (> 0) | required | Window end in quarter-note beats; must be after start_beat. |
+| `name` | string | optional | Track name (default 'track N'). |
+| `program` | integer (≥ 0, ≤ 127) | `0` | General MIDI program 0-127. |
+| `channel` | integer (≥ 0, ≤ 15) | optional | MIDI channel 0-15; 9 for drums. Default: 9 for drum tracks, else the lowest free channel. |
+| `is_drum` | boolean | `false` | A drum track (channel 9). |
+| `notes` | array of [InlineNote](#inlinenote) (≤ 100000 items) | required | The track's notes. |
+
+### PpqRange
+
+A half-open window in quarter notes.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `start_ppq` | number (≥ 0) | required | Window start in quarter notes. |
+| `end_ppq` | number (> 0) | required | Window end in quarter notes; after start_ppq. |
+
+### InlineNote
+
+One note of an inline track.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `pitch` | integer (≥ 0, ≤ 127) | required | MIDI pitch 0-127 (60 = middle C). |
+| `start_ppq` | number (≥ 0) | required | Start in quarter notes. |
+| `length_ppq` | number (> 0) | required | Length in quarter notes. |
+| `velocity` | integer (≥ 1, ≤ 127) | `96` | Velocity 1-127 (default 96); 0 is refused because MIDI 1.0 reads it as a note-off. |

@@ -28,7 +28,7 @@
 
 ## Results and files
 
-**The reply says `truncated`.** The result was larger than the response budget. Page with `offset` set to `next_offset`, narrow the request with `range`, `range_beats` or `tracks`, or open the JSON file the reply names when the whole result was written to disk.
+**The reply says `truncated`.** The result was larger than the response budget. Page with `offset` set to `next_offset`, narrow the request with `range` or `track`, or open the JSON file the reply names when the whole result was written to disk.
 
 **Where did the output go?** To the output directory: `$SONARE_MCP_OUTPUT_DIR`, else `./sonare-out/` under the server's working directory, else `~/Music/libsonare-mcp/`. Each reply's `files` lists the absolute paths, and `music_capabilities` reports the directory.
 
@@ -44,6 +44,6 @@
 
 ## Theory
 
-**`theory_call` refused an op.** Operations that take callbacks or keep handles between calls cannot run through it. Chord timelines, cadences, phrases and reductions are available from `theory_analyze`, and generation from `midi_compose`. A call that runs longer than 30 seconds is stopped.
+**`theory_lookup` refused an op.** Operations that take callbacks or keep handles between calls cannot run through it. `music_catalog` with kind `theoryOps` lists the ops that can. Chord timelines, cadences, phrases and reductions are available from `theory_analyze`, and generation from `midi_compose`. A call that runs longer than 30 seconds is stopped.
 
 **Note names in other languages.** Note names are passed to libcantus as given, and it recognises several naming systems; `theory_lookup` with `query: "convert"` and `name_system` shows how a name is read.

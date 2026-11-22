@@ -2,10 +2,10 @@
 
 libsonare-mcp is an [MCP](https://modelcontextprotocol.io/) server that gives an AI agent the everyday music and audio jobs: find the key and tempo of a song, master it to −14 LUFS, convert it to MP3, cut 0:30 to 1:00, add a bass line under a chord progression, show a spectrogram. It runs over stdio, is written in Python, and puts two engines behind one set of tools:
 
-- [libsonare](https://github.com/libraz/libsonare) for audio: analysis, loudness metering, DSP, mastering, repair, mixing, synthesis and Standard MIDI File I/O.
+- [libsonare](https://github.com/libraz/libsonare) for audio: analysis, loudness metering, DSP, mastering, repair, project mixing and rendering, synthesis and Standard MIDI File I/O.
 - [libcantus](https://github.com/libraz/libcantus) for symbolic music: chords, keys, scales, harmonic analysis, rule checks and generation over MIDI notes.
 
-The 32 tools are cut by task rather than by library function. `audio_edit` converts and edits, `audio_master` masters, `midi_compose` writes a part; none of them is a thin wrapper over one call.
+The 34 tools are cut by task rather than by library function. `audio_edit` converts and edits, `audio_master` masters, `midi_compose` writes a part, `project_render` turns an arrangement into audio; none of them is a thin wrapper over one call.
 
 ## The model
 
@@ -15,7 +15,7 @@ The 32 tools are cut by task rather than by library function. `audio_edit` conve
 
 **Estimates come with their uncertainty.** Tempo, key, chords and meter are estimates. Each carries a confidence, the runner-up readings, and a warning where the estimator is known to be weak (a half-time tempo, a relative minor, a 3/4 reading of a 4/4 song).
 
-**Two time units.** Audio is addressed in seconds, symbolic music in quarter-note beats, and the argument names say which. See [Time units](time-units.md).
+**Two time units.** Audio is addressed in seconds (`_sec`), musical material in quarter notes (`_ppq`), and the argument names say which. See [Time units](time-units.md).
 
 ## How a call is handled
 
@@ -43,9 +43,9 @@ A result's JSON has the same top-level shape for every tool:
 
 - **No learned stem separation.** `audio_separate` splits into harmonic and percussive parts (HPSS) or NMF components; it cannot isolate a vocal, drums or bass from a mix. No model weights ship with either library.
 - **No speech or singing synthesis.**
-- **No real-time processing.** Live MIDI input, streaming voice changing and real-time playback engines do not fit a request-and-response protocol.
-- **No interactive DAW editing.** There are no handles to tracks, clips, takes or automation; each call reads files and writes files.
-- **No notation.** MusicXML, ABC and LilyPond are neither read nor written, and scores are not engraved. Symbolic music is exchanged as [score JSON](score-json.md) and Standard MIDI Files, and drawn as a piano roll.
+- **No open-ended real-time sessions.** `audio_device` records, captures MIDI and processes live input for a stated number of seconds and returns; there is no start and stop, and no streaming engine that outlives a call.
+- **No live DAW session.** A [project file](project-files.md) holds the tracks, clips and automation, but nothing is held in memory between calls; each call reads files and writes files.
+- **No notation.** MusicXML, ABC and LilyPond are neither read nor written, and scores are not engraved. Symbolic music is exchanged as Standard MIDI Files and [project files](project-files.md), and drawn as a piano roll.
 - **No MP3 ID3 tags, cover art or ReplayGain.** Text tags of WAV, FLAC, Ogg, Opus and AIFF are read and carried over on conversion.
 - **No fingerprinting or cover-song matching.**
 - **No audio sent to the model.** Claude clients do not pass MCP audio content to the model, so audio stays in files.

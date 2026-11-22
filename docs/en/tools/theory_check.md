@@ -2,16 +2,83 @@
 
 # `theory_check`
 
-**Check part writing, counterpoint and playability** · tool 30 of 32 · family `theory_*` · [all tools](index.md)
+**Check part writing, counterpoint and playability** · tool 33 of 34 · family `theory_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Checks music against rules: four-part writing (parallel fifths and octaves, spacing, voice crossing), species counterpoint exercises (species 1-5 against a cantus firmus), whether a bass, guitar or drum part is playable (range, stretch, limb conflicts, difficulty), and the voice-leading cost between two voicings. Violations come back as kind, voices, from_index, to_index and a rationale. Use it to proofread a harmony exercise or to see whether a generated bassline can be played. Not for naming the harmony (use theory_analyze) or for looking up facts (use theory_lookup). Example: {"check": "part_writing", "args": {"voicings": [["C3","G3","E4"],["D3","A3","F4"]], "chords": ["C","Dm"], "key": "C major"}}. args per check: part_writing {voicings, chords, key}; species {cantus_firmus, counterpoint, species, key, above?}; playability {source, instrument, bpm?, tracks?}; voice_leading {from, to}.
+Checks music against rules: four-part writing (parallel fifths and octaves, spacing, voice crossing), species counterpoint (species 1-5 against a cantus firmus), whether a bass, guitar or drum part is playable (range, stretch, limb conflicts, difficulty), and the voice-leading cost between two voicings. Violations come back as kind, voices, from_index, to_index and a rationale. Not for naming the harmony (use theory_analyze) or for looking up facts (use theory_lookup). Example: {"check": {"kind": "partWriting", "voicings": [["C3","G3","E4"],["D3","A3","F4"]], "chords": ["C","Dm"], "key": "C major"}}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `check` | one of `"part_writing"`, `"species"`, `"playability"`, `"voice_leading"` | required | What to check: part_writing, species, playability, voice_leading. |
-| `args` | object | required | Arguments of the check; unknown keys are rejected with suggestions. args per check: part_writing {voicings, chords, key}; species {cantus_firmus, counterpoint, species, key, above?}; playability {source, instrument, bpm?, tracks?}; voice_leading {from, to}. |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `check` | [PartWritingCheck](#partwritingcheck) or [SpeciesCheck](#speciescheck) or [PlayabilityCheck](#playabilitycheck) or [VoiceLeadingCheck](#voiceleadingcheck) | required | The check, an object with a 'kind' plus its fields: partWriting {voicings, chords, key}; species {cantus_firmus, counterpoint, species, key, counterpoint_above?}; playability {source, instrument, tempo_bpm?}; voiceLeading {from_voicing, to_voicing}. |
+
+### PartWritingCheck
+
+Four-part writing rules over a chord progression.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `kind` | `"partWriting"` | required | Check name: 'partWriting'. |
+| `voicings` | array of array of string or integer (≥ 0, ≤ 127) (1 to 16 items) (1 to 512 items) | required | One list of voices per chord, lowest first; notes are names with octave ('C3') or MIDI numbers. |
+| `chords` | array of string (1 to 512 items) | required | One chord symbol per voicing, e.g. ['C', 'Dm']. |
+| `key` | string | required | Key, e.g. 'C major'. |
+
+### SpeciesCheck
+
+Species counterpoint against a cantus firmus.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `kind` | `"species"` | required | Check name: 'species'. |
+| `cantus_firmus` | array of string or integer (≥ 0, ≤ 127) (2 to 128 items) | required | The fixed melody (names with octave or MIDI). |
+| `counterpoint` | array of string or integer (≥ 0, ≤ 127) (2 to 512 items) | required | The line written against it. |
+| `species` | one of `1`, `2`, `3`, `4`, `5` | required | Species 1-5 (note ratio 1:1, 2:1, 4:1, syncopated, free). |
+| `key` | string | required | Mode of the exercise, e.g. 'D dorian'. |
+| `counterpoint_above` | boolean | `true` | Whether the counterpoint sits above the cantus firmus. |
+
+### PlayabilityCheck
+
+Whether a part can be played on an instrument.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `kind` | `"playability"` | required | Check name: 'playability'. |
+| `source` | string or array of [InlineTrack](#inlinetrack) (1 to 64 items) | required | A .mid file, a project file (.sonare.json) or inline tracks [{name?, program?, channel?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. The drums instrument reads the drum notes, the others the non-drum notes. |
+| `instrument` | string | required | Instrument: bass4, bass5, guitar, guitarDropD, drums. |
+| `tempo_bpm` | number (> 0, ≤ 1000) | `120.0` | Tempo for the timing checks. |
+
+### VoiceLeadingCheck
+
+The voice-leading cost between two voicings.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `kind` | `"voiceLeading"` | required | Check name: 'voiceLeading'. |
+| `from_voicing` | array of string or integer (≥ 0, ≤ 127) (1 to 16 items) | required | Source voicing, one entry per voice. |
+| `to_voicing` | array of string or integer (≥ 0, ≤ 127) (1 to 16 items) | required | Target voicing with the same number of voices. |
+
+### InlineTrack
+
+An inline track: notes with the instrument they play.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | optional | Track name (default 'track N'). |
+| `program` | integer (≥ 0, ≤ 127) | `0` | General MIDI program 0-127. |
+| `channel` | integer (≥ 0, ≤ 15) | optional | MIDI channel 0-15; 9 for drums. Default: 9 for drum tracks, else the lowest free channel. |
+| `is_drum` | boolean | `false` | A drum track (channel 9). |
+| `notes` | array of [InlineNote](#inlinenote) (≤ 100000 items) | required | The track's notes. |
+
+### InlineNote
+
+One note of an inline track.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `pitch` | integer (≥ 0, ≤ 127) | required | MIDI pitch 0-127 (60 = middle C). |
+| `start_ppq` | number (≥ 0) | required | Start in quarter notes. |
+| `length_ppq` | number (> 0) | required | Length in quarter notes. |
+| `velocity` | integer (≥ 1, ≤ 127) | `96` | Velocity 1-127 (default 96); 0 is refused because MIDI 1.0 reads it as a note-off. |

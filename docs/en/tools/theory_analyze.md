@@ -2,33 +2,64 @@
 
 # `theory_analyze`
 
-**Analyse harmony of a score or chords** · tool 28 of 32 · family `theory_*` · [all tools](index.md)
+**Analyse the harmony of music** · tool 31 of 34 · family `theory_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Analyses the harmony of a MIDI file, score JSON, note list or chord list: the key (with runner-up readings), key changes (modulations), the chord per segment, Roman numerals, cadences, phrases, a reduced progression, the rhythm (syncopation, density) and recurring motifs, each with the library's rationale; a reading that cannot be made is reported as undetermined. Use it to find the key or chords of a .mid file, to name a progression with Roman numerals, or to check where the cadences fall (for audio first use audio_analyze or audio_transcribe). Not for looking up a single chord, scale or interval (use theory_lookup) and not for rule checking (use theory_check). Example: {"chords": [{"symbol": "C", "startBeat": 0, "endBeat": 4}, {"symbol": "G7", "startBeat": 4, "endBeat": 8}, {"symbol": "C", "startBeat": 8, "endBeat": 12}], "aspects": ["key", "roman", "cadences"]}.
+Analyses a .mid file, a project file, an audio file, inline notes or chord labels: the key (with runner-up readings), key changes, the chord per segment, Roman numerals, cadences, phrases, a reduced progression, the rhythm and recurring motifs, each with the library's rationale; a reading that cannot be made is reported as undetermined. Audio gives the chord-level aspects only (from its key and chord estimates); for its notes, transcribe it with audio_transcribe first. Positions are quarter notes (\_ppq). Not for one chord, scale or interval fact (use theory_lookup) or for rule checks (use theory_check). Example: {"chords": [{"symbol": "C", "start_ppq": 0, "end_ppq": 4}, {"symbol": "G7", "start_ppq": 4, "end_ppq": 8}, {"symbol": "C", "start_ppq": 8, "end_ppq": 12}], "aspects": ["key", "roman", "cadences"]}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `source` | string or object or array of object | optional | A .mid/.midi file path, a score JSON file path (.json), an inline score JSON object (format 'libsonare-mcp/score@1'), or an inline array of notes {pitch, startBeat, durationBeat, velocity} treated as one track. Drum tracks are ignored. Give either source or chords. |
-| `chords` | array of [ChordLabel](#chordlabel) (≥ 1 items) | optional | Chord labels {symbol, startBeat, endBeat} instead of a source; sorted by start, analysed as a progression. Give either source or chords. |
-| `aspects` | array of one of `"key"`, `"modulations"`, `"chords"`, `"roman"`, `"cadences"`, `"phrases"`, `"reduction"`, `"rhythm"`, `"motifs"` (≥ 1 items) | optional | What to analyse: key, modulations, chords, roman, cadences, phrases, reduction, rhythm, motifs (default: key, chords, roman, cadences). modulations, rhythm and motifs need notes (source). |
-| `key` | string | optional | Key to analyse in, e.g. 'C major', 'A minor', 'D dorian' (default: the score's key, else detected). |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Track names or 0-based indices to include (default: every non-drum track); an unknown name is an error with suggestions. |
-| `ts` | string | optional | Time signature such as '3/4' or '6/8' (default: the score's first meter, 4/4 for chord labels). |
-| `alternatives` | boolean | `false` | Also return the runner-up key readings and per-chord alternatives. |
-| `offset` | integer (≥ 0, ≤ 2147483647) | `0` | Index of the first row to return in the long lists (chords, roman, reduction). |
-| `limit` | integer (≥ 1, ≤ 1000) | `200` | Maximum rows per long list (chords, roman, reduction); 1-1000, default 200. |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `source` | string or array of [InlineTrack](#inlinetrack) (1 to 64 items) | optional | An audio file, a .mid file, a project file (.sonare.json) or inline tracks [{name?, program?, channel?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. Drum notes are ignored. Audio gives chord-level aspects only. Give either source or chords. |
+| `chords` | array of [ChordLabel](#chordlabel) (1 to 4096 items) | optional | Chord labels [{symbol, start_ppq, end_ppq}] instead of a source, analysed as a progression; each chord lasts until the next one starts. Give either source or chords. |
+| `aspects` | array of one of `"key"`, `"modulations"`, `"chords"`, `"roman"`, `"cadences"`, `"phrases"`, `"reduction"`, `"rhythm"`, `"motifs"` (≥ 1 items) | optional | What to analyse: key, modulations, chords, roman, cadences, phrases, reduction, rhythm, motifs (omitted: key, chords, roman, cadences). modulations, rhythm and motifs need notes. |
+| `key` | string | optional | Key to analyse in, e.g. 'C major', 'A minor', 'D dorian'. Omit to detect it. |
+| `time_signature` | [TimeSignature](#timesignature) | optional | Time signature {numerator, denominator}. Omit to read it from the source (the first one of a .mid or project; libcantus assumes 4/4 for inline input). |
+| `alternatives` | boolean | `false` | Also return runner-up key readings and chord readings. |
+| `offset` | integer (≥ 0, ≤ 2147483647) | `0` | Index of the first row of the long lists (chords, roman, reduction). |
+| `limit` | integer (≥ 1, ≤ 1000) | `200` | Maximum rows per long list (chords, roman, reduction); 1-1000. |
+
+### InlineTrack
+
+An inline track: notes with the instrument they play.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | optional | Track name (default 'track N'). |
+| `program` | integer (≥ 0, ≤ 127) | `0` | General MIDI program 0-127. |
+| `channel` | integer (≥ 0, ≤ 15) | optional | MIDI channel 0-15; 9 for drums. Default: 9 for drum tracks, else the lowest free channel. |
+| `is_drum` | boolean | `false` | A drum track (channel 9). |
+| `notes` | array of [InlineNote](#inlinenote) (≤ 100000 items) | required | The track's notes. |
 
 ### ChordLabel
 
-A chord symbol over a beat span.
+A chord symbol over a span.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `symbol` | string | required | Chord symbol such as 'C', 'Am7' or 'G7/B'. |
-| `startBeat` | number (≥ 0) | required | Span start in beats. |
-| `endBeat` | number (> 0) | required | Span end in beats; after startBeat. |
+| `start_ppq` | number (≥ 0) | required | Start in quarter notes. |
+| `end_ppq` | number (> 0) | required | End in quarter notes; after start_ppq. |
+
+### TimeSignature
+
+A time signature.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `numerator` | integer (≥ 1, ≤ 32) | required | Beats per bar, 1-32. |
+| `denominator` | one of `1`, `2`, `4`, `8`, `16`, `32` | required | Beat unit: 1, 2, 4, 8, 16 or 32. |
+
+### InlineNote
+
+One note of an inline track.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `pitch` | integer (≥ 0, ≤ 127) | required | MIDI pitch 0-127 (60 = middle C). |
+| `start_ppq` | number (≥ 0) | required | Start in quarter notes. |
+| `length_ppq` | number (> 0) | required | Length in quarter notes. |
+| `velocity` | integer (≥ 1, ≤ 127) | `96` | Velocity 1-127 (default 96); 0 is refused because MIDI 1.0 reads it as a note-off. |

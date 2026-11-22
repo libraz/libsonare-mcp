@@ -2,17 +2,18 @@
 
 # `music_catalog`
 
-**Catalog of processors, presets, scales and styles** · tool 2 of 32 · family `music_*` · [all tools](index.md)
+**Catalog of processors, presets, scales and styles** · tool 2 of 34 · family `music_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Lists the names other tools accept: audio processors and their parameters, mastering presets and delivery platforms, mixing scenes, synth and voice presets, General MIDI programs and drums, progression, drum and bass styles, instruments, scales, chord qualities and theory operations, with paging and a text filter. Use it to find the exact processor id or preset name before audio_process, audio_master, audio_repair, audio_mix or midi_render, or kind 'processor' with an id to get every parameter's range, unit and default for building a chain. Not for looking up one chord or scale's notes (use theory_lookup). Example: {"kind": "processor", "id": "eq.parametric"}.
+Lists the names other tools accept: audio processors and their parameters, mastering presets and delivery platforms, amp rigs, mixer scene presets, mix source classes, synth and voice presets, General MIDI programs and drums, GS drum kits, progression, drum and bass styles, instruments, scales, chord qualities and the libcantus functions theory_lookup calls, with paging and a text filter. Use it to find the exact processor id or preset name before audio_process, audio_master, audio_repair or project_edit, or kind 'processor' with an id to get every parameter's range, unit and default for building a chain. detail 'full' lists every entry in its detailed form. Not for looking up one chord or scale's notes (use theory_lookup). Example: {"kind": "processor", "id": "eq.parametric"}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `kind` | one of `"processors"`, `"processor"`, `"mastering_presets"`, `"mastering_platforms"`, `"mixing_scenes"`, `"synth_presets"`, `"synth_engine"`, `"voice_presets"`, `"gm_programs"`, `"gm_drums"`, `"progression_styles"`, `"drum_styles"`, `"bass_styles"`, `"instruments"`, `"scales"`, `"chord_qualities"`, `"theory_ops"` | required | What to list: processors (audio_process / audio_master chain steps), processor (one processor's parameters; needs id), mastering_presets, mastering_platforms, mixing_scenes, synth_presets, synth_engine, voice_presets, gm_programs, gm_drums, progression_styles, drum_styles, bass_styles, instruments, scales, chord_qualities or theory_ops. |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `kind` | one of `"processors"`, `"processor"`, `"masteringPresets"`, `"masteringPlatforms"`, `"ampPresets"`, `"mixerPresets"`, `"mixSourceClasses"`, `"synthPresets"`, `"synthEngine"`, `"gsRhythmSets"`, `"voicePresets"`, `"gmPrograms"`, `"gmDrums"`, `"progressionStyles"`, `"drumStyles"`, `"bassStyles"`, `"instruments"`, `"scales"`, `"chordQualities"`, `"theoryOps"` | required | What to list: processors (audio_process / audio_master chain steps, each with its latency and tail in samples), processor (one processor's parameters; needs id), masteringPresets, masteringPlatforms, ampPresets (amp-sim rigs for saturation.ampSim), mixerPresets (mixer scenes with their strip ids, for project_edit setMixerScene and setTrackRoute), mixSourceClasses (what project_edit suggestMix can call a track), synthPresets, synthEngine, gsRhythmSets (GS drum kits by program), voicePresets, gmPrograms, gmDrums, progressionStyles, drumStyles, bassStyles, instruments, scales, chordQualities or theoryOps (the libcantus functions theory_lookup calls). |
 | `id` | string | optional | Return the full entry with this id or name (for processor: every parameter with range, unit, default and choices); an unknown id gets close suggestions. |
 | `query` | string | optional | Case-insensitive substring filter over the entries' text (or a processor's parameters). |
 | `offset` | integer (≥ 0, ≤ 2147483647) | `0` | Entries to skip (paging; default 0). |

@@ -2,36 +2,69 @@
 
 # `midi_compose`
 
-**Generate chords, bass, drums or melody** · tool 31 of 32 · family `midi_*` · [all tools](index.md)
+**Generate chords, bass, drums or melody** · tool 34 of 34 · family `midi_*` · [all tools](index.md)
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Generates music from a key, length and seed: a chord progression, voicings, a bass line, drums, a melody, a motif, a rhythm, a counter-melody to a given melody, chords for a given melody (harmonize), or a ready backing (chords, bass and drums in one file). Writes a .mid plus a .score.json beside it; the same arguments and seed always give identical files. Use it for 'make a chord progression', 'add a bass line', 'drum pattern' or a quick accompaniment; Inputs per part: progression {key, style, bars}; bass {chords, style}; drums {style, bars}; counter_melody {melody, chords?}; melody {melody? as the reference}; motif {key, bars, style = contour}; rhythm {ts, bars}; harmonize {melody}; voicing {chords, style}; backing {key, style, bars}. Not for changing existing notes (use midi_edit), for analysing chords (use theory_analyze) or for audio (render with midi_render). Example: {"part": "backing", "key": "C major", "bars": 8, "style": "idol", "seed": 7}.
+Generates music from a key, length and seed: a chord progression, voicings, a bass line, drums, a melody, a motif, a rhythm, a counter-melody to a given melody, chords for a given melody (harmonize), or a ready backing (chords, bass and drums in one file). Writes a .mid; the same arguments and seed always give identical files. Pass 'context' (a song's audio, .mid or project file) to take tempo, meter, key, chords and length from it, so the part fits the song and the file's tempo map equals the song's. Use it for 'make a chord progression', 'add a bass line', 'drum pattern' or a quick accompaniment; Inputs per part: progression {key, style, bars}; bass {chords, style}; drums {style, bars}; counterMelody {melody, chords?}; melody {melody? as the reference}; motif {key, bars, style = contour}; rhythm {time_signature, bars}; harmonize {melody}; voicing {chords, style}; backing {key, style, bars}. Not for changing existing notes (use midi_edit), for analysing chords (use theory_analyze) or for audio (put the .mid on a project track with project_edit addMidiClip, then project_render). Example: {"part": "bass", "context": "song.sonare.json", "seed": 7}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `output` | string | optional | Output path; the extension selects the format: '.mid' (Standard MIDI File) or '.json' (score JSON). Omit to auto-name a file in the output directory. |
-| `overwrite` | boolean | `false` | Replace an existing file at 'output' (default false). |
-| `dry_run` | boolean | `false` | Return what would be written, with the planned paths, without writing. |
-| `part` | one of `"progression"`, `"bass"`, `"drums"`, `"counter_melody"`, `"melody"`, `"motif"`, `"rhythm"`, `"harmonize"`, `"voicing"`, `"backing"` | required | What to generate: progression, bass, drums, counter_melody, melody, motif, rhythm, harmonize, voicing, backing. Inputs per part: progression {key, style, bars}; bass {chords, style}; drums {style, bars}; counter_melody {melody, chords?}; melody {melody? as the reference}; motif {key, bars, style = contour}; rhythm {ts, bars}; harmonize {melody}; voicing {chords, style}; backing {key, style, bars}. |
-| `key` | string | `"C major"` | Key such as 'C major', 'A minor', 'D dorian'. For counter_melody and harmonize it defaults to the key of the given melody source (harmonize infers it when neither is given). |
-| `bars` | integer (≥ 1, ≤ 128) | `4` | Length in bars (1-128). Ignored by bass and voicing (the chords set the length), counter_melody and harmonize (the melody does). |
-| `ts` | string | `"4/4"` | Time signature such as '4/4' or '3/4'. drums accepts only 4/4. |
-| `bpm` | number (> 0, ≤ 1000) | `120.0` | Tempo in quarter notes per minute, written into the score (default 120). |
-| `style` | string | optional | Style per part: progression and backing take a progression style (minimal, dance, idol, rock); bass takes root, rootFifth, pop, walking or arpeggio; drums takes standard, funk, shuffle, bossa, trap, halftime, breakbeat, house or synthpop; voicing takes smooth, close, drop2, drop3, shell or rootless; motif takes arch, ascending, descending or wave; counter_melody takes strict or pop; harmonize takes diatonic, secondaryDominant or borrowed (reharmonization). melody and rhythm take none. Defaults: progression minimal, bass root, drums standard, voicing close, backing minimal. |
-| `seed` | integer (≥ 0, ≤ 4294967295) | `0` | Random seed 0-4294967295; the same arguments and seed give identical files (default 0). |
-| `chords` | array of [ChordLabel](#chordlabel) or string or object | optional | Chords for bass and voicing (required there) and optionally counter_melody: a list of {symbol, startBeat, endBeat}, or a score (.json path or inline score) whose chords are used. |
-| `melody` | string or object or array of object | optional | Melody for counter_melody and harmonize (required there) and optionally melody (as the reference to derive from). A .mid/.midi file path, a score JSON file path (.json), an inline score JSON object (format 'libsonare-mcp/score@1'), or an inline array of notes {pitch, startBeat, durationBeat, velocity} treated as one track. The first non-drum track with notes is used. |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `part` | one of `"progression"`, `"bass"`, `"drums"`, `"counterMelody"`, `"melody"`, `"motif"`, `"rhythm"`, `"harmonize"`, `"voicing"`, `"backing"` | required | What to generate: progression, bass, drums, counterMelody, melody, motif, rhythm, harmonize, voicing, backing. Inputs per part: progression {key, style, bars}; bass {chords, style}; drums {style, bars}; counterMelody {melody, chords?}; melody {melody? as the reference}; motif {key, bars, style = contour}; rhythm {time_signature, bars}; harmonize {melody}; voicing {chords, style}; backing {key, style, bars}. |
+| `context` | string | optional | An audio file, a .mid file or a project file (.sonare.json) to take the tempo map, time signature, key, chords and length (bars) from. The written file carries the context's tempo map. Explicit key, chords, tempo_bpm, time_signature and bars win and are listed in derived_from.overridden. A .mid context carries no key or chords; chords from audio or a project need a libsonare that converts seconds to PPQ and reads annotations. |
+| `key` | string | optional | Key such as 'C major', 'A minor', 'D dorian'. Default: the context's key, else 'C major' (harmonize infers it from the melody instead). |
+| `bars` | integer (≥ 1, ≤ 128) | optional | Length in bars (1-128). Default: the context's length, else 4. Ignored by bass and voicing (the chords set the length), counterMelody and harmonize (the melody does). |
+| `time_signature` | [TimeSignatureArg](#timesignaturearg) | optional | Time signature. Default: the context's first one, else 4/4. drums accepts only 4/4. |
+| `tempo_bpm` | number (> 0, ≤ 1000) | optional | Constant tempo in quarter notes per minute, written into the file. Default: the context's tempo map, else 120. |
+| `style` | string | optional | Style per part: progression and backing take a progression style (minimal, dance, idol, rock); bass takes root, rootFifth, pop, walking or arpeggio; drums takes standard, funk, shuffle, bossa, trap, halftime, breakbeat, house or synthpop; voicing takes smooth, close, drop2, drop3, shell or rootless; motif takes arch, ascending, descending or wave; counterMelody takes strict or pop; harmonize takes diatonic, secondaryDominant or borrowed (reharmonization). melody and rhythm take none. Defaults: progression minimal, bass root, drums standard, voicing close, backing minimal. |
+| `seed` | integer (≥ 0, ≤ 4294967295) | `0` | Random seed 0-4294967295; the same arguments and seed give identical files (default 0). |
+| `chords` | array of [ChordArg](#chordarg) (≥ 1 items) | optional | Chords for bass and voicing (needed there unless the context gives them) and optionally counterMelody. |
+| `melody` | string or array of [InlineTrack](#inlinetrack) (1 to 64 items) | optional | Melody for counterMelody and harmonize (required there) and optionally melody (as the reference to derive from): inline tracks, or the path of a .mid or project file. The first non-drum track with notes is used. |
+| `output` | string | optional | Output .mid path. Omit to auto-name a file in the output directory. |
+| `overwrite` | boolean | `false` | Replace an existing file at 'output' (default false). |
+| `dry_run` | boolean | `false` | Generate and report, with the planned path, without writing. |
 
-### ChordLabel
+### TimeSignatureArg
 
-A chord symbol over a beat span.
+A time signature.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `symbol` | string | required | Chord symbol such as 'C', 'Am7' or 'G7/B'. |
-| `startBeat` | number (≥ 0) | required | Span start in beats. |
-| `endBeat` | number (> 0) | required | Span end in beats; after startBeat. |
+| `numerator` | integer (≥ 1, ≤ 32) | required | Beats per bar (1-32). |
+| `denominator` | one of `1`, `2`, `4`, `8`, `16`, `32` | required | Beat unit: 1, 2, 4, 8, 16 or 32. |
+
+### ChordArg
+
+One chord of a progression.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `symbol` | string | required | Chord symbol such as 'C', 'Am7', 'F#m7b5' or 'G7/B'. |
+| `start_ppq` | number (≥ 0) | required | Start of the chord in quarter notes. |
+| `end_ppq` | number (> 0) | required | End of the chord in quarter notes; after start_ppq. |
+
+### InlineTrack
+
+An inline track: notes with the instrument they play.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | optional | Track name (default 'track N'). |
+| `program` | integer (≥ 0, ≤ 127) | `0` | General MIDI program 0-127. |
+| `channel` | integer (≥ 0, ≤ 15) | optional | MIDI channel 0-15; 9 for drums. Default: 9 for drum tracks, else the lowest free channel. |
+| `is_drum` | boolean | `false` | A drum track (channel 9). |
+| `notes` | array of [InlineNote](#inlinenote) (≤ 100000 items) | required | The track's notes. |
+
+### InlineNote
+
+One note of an inline track.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `pitch` | integer (≥ 0, ≤ 127) | required | MIDI pitch 0-127 (60 = middle C). |
+| `start_ppq` | number (≥ 0) | required | Start in quarter notes. |
+| `length_ppq` | number (> 0) | required | Length in quarter notes. |
+| `velocity` | integer (≥ 1, ≤ 127) | `96` | Velocity 1-127 (default 96); 0 is refused because MIDI 1.0 reads it as a note-off. |

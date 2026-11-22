@@ -29,8 +29,12 @@ FAMILIES = {
     "music": "music_*",
     "audio": "audio_*",
     "midi": "midi_*",
+    "project": "project_*",
     "theory": "theory_*",
 }
+
+# The "Writes files" cell of tools that also act outside the filesystem.
+DEVICE_WRITES = {"audio_play": "no (plays audio)", "audio_device": "yes (uses audio devices)"}
 
 _CODE_SPAN = re.compile(r"(`[^`]*`)")
 _LOOSE_UNDERSCORE = re.compile(r"(?<![0-9A-Za-z])_|_(?![0-9A-Za-z])")
@@ -185,7 +189,7 @@ def _behaviour(tool: ToolDef) -> str:
             "to the output directory."
         )
     if tool.name in server.OPEN_WORLD_TOOLS:
-        return "Acts outside the filesystem: it plays sound on this machine."
+        return "Acts outside the filesystem: it uses the audio hardware of this machine."
     return (
         "Writes new files; an existing file is replaced only with `overwrite: true`, "
         "and `dry_run: true` writes nothing."
@@ -239,8 +243,7 @@ def index_page(tools: list[ToolDef]) -> str:
     ]
     for i, tool in enumerate(tools, 1):
         writes = "no" if tool.read_only else "yes"
-        if tool.name in server.OPEN_WORLD_TOOLS:
-            writes = "no (plays audio)"
+        writes = DEVICE_WRITES.get(tool.name, writes)
         lines.append(
             f"| {i} | [`{tool.name}`]({tool.name}.md) | {_escape(tool.title, in_table=True)} "
             f"| {writes} |"

@@ -1,34 +1,30 @@
 # Time units
 
-Audio is addressed in seconds and symbolic music in quarter-note beats. The two never share an argument name, so a call cannot mix them up by accident.
+Audio is addressed in seconds and musical material in quarter notes. The unit is the suffix of the argument name, so a call cannot mix the two up by accident.
 
-| | Audio tools | Symbolic tools and score JSON |
+| | Audio tools | MIDI, project and theory tools |
 | --- | --- | --- |
-| Unit | seconds | quarter-note beats |
-| Window argument | `range: {start, end}` | `range_beats: {start_beat, end_beat}` |
-| Other names | `start`, `end`, `times`, `seconds`, `duration` | `start_beat`, `end_beat`; in score JSON `startBeat`, `durationBeat`, `endBeat` |
-| Origin | 0 = the first sample of the file | 0 = the start of the score |
+| Unit | seconds, suffix `_sec` | quarter notes (PPQ), suffix `_ppq` |
+| Window argument | `range: {start_sec, end_sec}` | `range: {start_ppq, end_ppq}` |
+| Other names | `start_sec`, `end_sec`, `duration_sec`, `fade_in_sec` | `start_ppq`, `length_ppq`, `new_start_ppq`, `split_ppq`, `quantize_ppq` |
+| Origin | 0 = the first sample of the file | 0 = the start of the song or score |
+
+Other quantities follow the same rule: `_hz`, `_db`, `_lufs`, `_dbtp`, `_bpm`, `_ms`, `_semitones`, `_cents`. A bare `gain` is a linear factor, never decibels.
 
 ## Seconds
 
-An audio time is a non-negative number of seconds, or a clock string:
+An audio time is a non-negative number of seconds, such as `90.5`. Clock strings such as `"1:30"` are not accepted. Negative, non-finite and non-numeric values are refused.
 
-| Form | Example | Seconds |
-| --- | --- | --- |
-| number | `90.5` | 90.5 |
-| `m:ss` | `"1:30"` | 90 |
-| `m:ss.fff` | `"1:30.250"` | 90.25 |
-| `h:mm:ss` | `"1:02:03"` | 3723 |
+A `range` is the half-open window `[start_sec, end_sec)`: `end_sec` must be after `start_sec`.
 
-The seconds field must be below 60, and so must the minutes field when hours are given. Negative, non-finite and malformed values are refused.
-
-A `range` is the half-open window `[start, end)`: `end` must be after `start` and must not pass the end of the file. A window that does not fit is refused with the file's real length in the message; it is never clamped, because a clamped window is a silently wrong answer.
+- A window that starts at or past the end of the file is refused, and the message gives the file's real length.
+- A window that starts inside the file and ends past it is clipped to the length, and the reply carries a warning.
 
 What `range` does depends on the tool:
 
-- **Read-only tools** analyse only the window, and the times in the result stay on the file's own timeline. A chord found at 0:42 in `range: {"start": 30, "end": 60}` is reported at 42, not 12.
+- **Read-only tools** analyse only the window, and the times in the result stay on the file's own timeline. A chord found at 42 s in `range: {"start_sec": 30, "end_sec": 60}` is reported at 42, not 12.
 - **Writing tools** that take `range` (`audio_process`, `audio_master`, `audio_repair`, `audio_vocal`, `audio_separate`, `audio_transcribe`) cut the window out first and write only the window.
-- **`audio_edit`** has no `range`. Its `trim` and `cut` ops take `start` and `end`, and each op's times refer to the audio as it is when that op runs, after the ops before it.
+- **`audio_edit`** has no `range`. Its ops carry their own `_sec` arguments, and each op's times refer to the audio as it is when that op runs, after the ops before it.
 - **`audio_play`** plays only the window.
 
 ## Bars and beats in audio results
@@ -37,15 +33,15 @@ The time-stamped results of `audio_analyze` (beats, onsets, chords, sections) ca
 
 `audio_split` with `by: "bars"` or `by: "beats"` cuts on the same grid.
 
-## Beats
+## Quarter notes
 
-Symbolic time is measured in quarter notes from the start of the score, whatever the time signature: in 6/8 a bar is 3 beats long, in 4/4 it is 4. Fractions are exact positions, so `0.5` is an eighth note after the start.
+Musical time is measured in quarter notes from the start, whatever the time signature: in 6/8 a bar is 3 quarter notes long, in 4/4 it is 4. Fractions are exact positions, so `0.5` is an eighth note after the start.
 
-Seconds are derived from the score's tempo map. `midi_read` reports lengths in beats and in seconds, `midi_render` renders through the tempo map, and `audio_transcribe` places notes using the detected tempo or `tempo_bpm`.
+The tempo map turns quarter notes into seconds. `project_read` and `midi_read` return `_sec` next to every `_ppq` position, so a section's place in the audio can be read without computing it. Audio clips on a project keep their position in seconds when the tempo map changes, and MIDI clips keep their position in quarter notes; the reply lists any clip that moved.
 
 Rhythmic grids are written as fractions of a whole note:
 
-| Grid | Beats |
+| Grid | Quarter notes |
 | --- | --- |
 | `"1/4"` | 1 |
 | `"1/8"` | 0.5 |
@@ -53,8 +49,8 @@ Rhythmic grids are written as fractions of a whole note:
 | `"1/8t"` (triplet) | 1/3 |
 | `"1/4."` (dotted) | 1.5 |
 
-`N` may be 1, 2, 4, 8, 16, 32 or 64. The same grid strings are used by `audio_transcribe` `quantize`, `midi_edit` `quantize`, `arpeggiate` and `groove`.
+`N` may be 1, 2, 4, 8, 16, 32 or 64. `midi_edit` `quantize`, `arpeggiate` and `groove` use these grid strings; `audio_transcribe` takes the grid as the number `quantize_ppq`.
 
 ## Argument and field names
 
-Tool arguments are `snake_case` (`range_beats`, `start_beat`). Score JSON, and the chord lists that share its shape, use `camelCase` (`startBeat`, `durationBeat`, `timeSignatures`) because the notes are libcantus note events unchanged. See [Score JSON](score-json.md).
+Tool arguments and response keys are `snake_case` (`start_ppq`, `tempo_bpm`). Closed sets of values, such as op names, are `lowerCamel` (`addMidiClip`, `listDevices`). See [Project files](project-files.md) for how positions and ids are used in a project.

@@ -2,17 +2,63 @@
 
 # `midi_write`
 
-**Write a score to MIDI or JSON** · tool 25 of 32 · family `midi_*` · [all tools](index.md)
+**Write notes to a MIDI file** · tool 25 of 34 · family `midi_*` · [all tools](index.md)
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Writes a score JSON (inline or from a .json file) as a Standard MIDI File or as a normalized score JSON, chosen by the output extension (.mid or .json). Use it to turn notes you composed or received as JSON into a playable .mid file. Not for changing the music (use midi_edit) and not for generating music (use midi_compose); to convert an existing .mid to JSON call midi_edit with ops []. Example: {"score": {"tracks": [{"name": "lead", "program": 80, "notes": [{"pitch": 60, "startBeat": 0, "durationBeat": 1}]}]}, "output": "lead.mid"}.
+Writes inline tracks (with an optional tempo map and time signatures), or a project file's tracks and tempo map, as a Standard MIDI File. Use it to turn notes you composed as JSON into a playable .mid file, or to export a project for another program. Not for changing the music (use midi_edit) and not for generating music (use midi_compose); to hear it, put the .mid on a project track with project_edit addMidiClip and call project_render. Example: {"source": [{"name": "lead", "program": 80, "notes": [{"pitch": 60, "start_ppq": 0, "length_ppq": 1}]}], "output": "lead.mid"}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `output` | string | optional | Output path; the extension selects the format: '.mid' (Standard MIDI File) or '.json' (score JSON). Omit to auto-name a file in the output directory. |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `output` | string | optional | Output .mid path. Omit to auto-name a file in the output directory. |
 | `overwrite` | boolean | `false` | Replace an existing file at 'output' (default false). |
-| `dry_run` | boolean | `false` | Return what would be written, with the planned paths, without writing. |
-| `score` | string or object | required | The score to write: an inline score JSON object, or the path of a score '.json' file. The output extension ('.mid' or '.json') picks the format. |
+| `dry_run` | boolean | `false` | Report what would be written, with the planned path, only. |
+| `source` | string or array of [InlineTrack](#inlinetrack) (1 to 64 items) | required | What to write: inline tracks, or a project file (its tracks and tempo map are exported). A .mid/.midi file path, a project file path (.sonare.json) or inline tracks [{name?, program?, channel?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. Track ids of a file are the core's (1, 2, ...); inline tracks count from 1. |
+| `tempo_segments` | array of [TempoSegment](#temposegment) (≥ 1 items) | optional | Tempo map for inline tracks (default: constant 120 BPM). Not for a project source, which carries its own. |
+| `time_signatures` | array of [MeterSegment](#metersegment) (≥ 1 items) | optional | Time signatures for inline tracks (default: 4/4). Not for a project source. |
+
+### InlineTrack
+
+An inline track: notes with the instrument they play.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | optional | Track name (default 'track N'). |
+| `program` | integer (≥ 0, ≤ 127) | `0` | General MIDI program 0-127. |
+| `channel` | integer (≥ 0, ≤ 15) | optional | MIDI channel 0-15; 9 for drums. Default: 9 for drum tracks, else the lowest free channel. |
+| `is_drum` | boolean | `false` | A drum track (channel 9). |
+| `notes` | array of [InlineNote](#inlinenote) (≤ 100000 items) | required | The track's notes. |
+
+### TempoSegment
+
+One tempo segment.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `start_ppq` | number (≥ 0) | required | Start in quarter notes; the first must be 0. |
+| `tempo_bpm` | number (> 0, ≤ 1000) | required | Quarter notes per minute. |
+| `end_tempo_bpm` | number (> 0, ≤ 1000) | optional | Tempo at the segment end for a ramp. |
+
+### MeterSegment
+
+One time-signature segment.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `start_ppq` | number (≥ 0) | required | Start in quarter notes; the first must be 0. |
+| `numerator` | integer (≥ 1, ≤ 32) | required | Beats per bar (1-32). |
+| `denominator` | integer | required | Beat unit: 1, 2, 4, 8, 16 or 32. |
+
+### InlineNote
+
+One note of an inline track.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `pitch` | integer (≥ 0, ≤ 127) | required | MIDI pitch 0-127 (60 = middle C). |
+| `start_ppq` | number (≥ 0) | required | Start in quarter notes. |
+| `length_ppq` | number (> 0) | required | Length in quarter notes. |
+| `velocity` | integer (≥ 1, ≤ 127) | `96` | Velocity 1-127 (default 96); 0 is refused because MIDI 1.0 reads it as a note-off. |

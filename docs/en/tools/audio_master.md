@@ -2,36 +2,38 @@
 
 # `audio_master`
 
-**Master audio to a loudness target** · tool 17 of 32 · family `audio_*` · [all tools](index.md)
+**Master audio to a loudness target** · tool 17 of 34 · family `audio_*` · [all tools](index.md)
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Masters a track: EQ, compression, saturation, stereo imaging, true-peak limiting and loudness normalization to a LUFS target and dBTP ceiling, with a preset (pop, edm, podcast, classical, ...), a delivery platform (streaming, youtube, broadcast, club, cd), a reference track to match, or the chain the mastering assistant suggests for the audio. Use it for 'make it -14 LUFS', 'master this for Spotify' or 'make it sound like this reference'; dry_run: true returns the suggested chain, the reasons and a streaming-platform normalization preview without writing. Do not use it to only measure loudness (use audio_loudness), for single effects (use audio_process) or for noise and click removal (use audio_repair). Example: {"path": "song.wav", "target_lufs": -14, "ceiling_db": -1}.
+Masters a track: EQ, compression, saturation, stereo imaging, true-peak limiting and loudness normalization to a LUFS target and dBTP ceiling, with a preset (pop, edm, podcast, classical, ...), a delivery platform (streaming, youtube, broadcast, club, cd), a reference track to match, or the chain the mastering assistant suggests for the audio, with optional chain settings ('overrides') on top. Use it for 'make it -14 LUFS', 'master this for Spotify' or 'make it sound like this reference'; dry_run: true returns the suggested chain, the reasons and a streaming-platform normalization preview without writing. Do not use it to only measure loudness (use audio_loudness), for single effects (use audio_process) or for noise and click removal (use audio_repair). Example: {"path": "song.wav", "target_lufs": -14, "ceiling_dbtp": -1}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `format` | one of `"wav"`, `"flac"`, `"ogg"`, `"opus"`, `"mp3"`, `"aiff"`, `"m4a"` | optional | Output format: wav, flac, ogg (Vorbis), opus, mp3, aiff, or m4a (AAC, needs ffmpeg). Default: the explicit output's extension, else the input's format, else wav. |
-| `bit_depth` | one of `16`, `24`, `"32f"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or '32f' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
+| `bit_depth` | one of `16`, `24`, `"float32"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or 'float32' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
 | `quality` | number (≥ 0.0, ≤ 1.0) | optional | Lossy encoder setting for ogg/opus/mp3, 0..1 (soundfile compression_level: 0 = best quality, 1 = smallest file). Default 0.3. Excludes bit_depth. |
 | `sample_rate` | integer (≥ 8000, ≤ 384000) | optional | Output sample rate in Hz; the audio is resampled when it differs. Default: the input's rate. Opus is always 48000. |
 | `overwrite` | boolean | `false` | Replace an existing output file. Without it an existing file is an error. |
 | `dry_run` | boolean | `false` | Report the resolved output plan and paths without processing or writing. |
 | `output` | string | optional | Output file path. Default: an auto-named new file '&lt;input stem>.&lt;tool>.&lt;ext>' in the output directory. |
 | `path` | string | required | Input audio file to master (mono or stereo). |
-| `preset` | string | optional | Mastering preset (music_catalog kind 'mastering_presets'), e.g. 'pop', 'edm', 'podcast', 'classical'; vinyl / tapeHiss / fieldRecording / voiceMemo / shellac78 are restoration presets. Default: the chain the mastering assistant suggests for this audio. |
+| `preset` | string | optional | Mastering preset (music_catalog kind 'masteringPresets'), e.g. 'pop', 'edm', 'podcast', 'classical'; vinyl / tapeHiss / fieldRecording / voiceMemo / shellac78 are restoration presets. Default: the chain the mastering assistant suggests for this audio. |
 | `target_lufs` | number (≥ -60.0, ≤ 0.0) | optional | Integrated loudness target in LUFS, e.g. -14 for streaming. Default: the reference's loudness, else the platform's, else the preset's. |
-| `ceiling_db` | number (≥ -20.0, ≤ 0.0) | optional | True-peak ceiling in dBTP, e.g. -1. Default: the platform's or preset's. |
-| `platform` | string | optional | Delivery target whose loudness and ceiling to use (music_catalog kind 'mastering_platforms'): streaming, youtube, broadcast, podcast, audiobook, cinema, club, cd. Explicit target_lufs / ceiling_db win. |
+| `ceiling_dbtp` | number (≥ -20.0, ≤ 0.0) | optional | True-peak ceiling in dBTP, e.g. -1. Default: the platform's or preset's. |
+| `platform` | string | optional | Delivery target whose loudness and ceiling to use (music_catalog kind 'masteringPlatforms'): streaming, youtube, broadcast, podcast, audiobook, cinema, club, cd. Explicit target_lufs / ceiling_dbtp win. |
 | `reference` | string | optional | A reference track to match: its tonal balance is matched with an EQ curve before mastering and its integrated loudness becomes the target (unless target_lufs is given). |
-| `range` | [TimeRange](#timerange) | optional | Only process this window {start, end}; the output contains just the window. Times are seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. Default: the whole file. |
+| `overrides` | object | optional | Chain settings to apply on top of the preset or the assistant's chain, as a chain document: {version?: 2, params: {'&lt;stage>.&lt;param>': value}}, e.g. {params: {'loudness.targetLufs': -12, 'maximizer.truePeakLimiter.enabled': true}}. Only the keys listed are changed; the document is validated as a whole. target_lufs and ceiling_dbtp still win. |
+| `range` | [TimeRange](#timerange) | optional | Only process this window {start_sec, end_sec}; the output contains just the window. An end_sec past the end is clipped (reported in warnings). Default: the whole file. |
 
 ### TimeRange
 
-A half-open audio window `[start, end)` in seconds.
+A half-open audio window `[start_sec, end_sec)` in seconds.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start` | number (≥ 0) or string | required | Window start, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'; must be after start. |
+| `start_sec` | number (≥ 0) | required | Window start in seconds from the file start. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. Clipped to the file length. |

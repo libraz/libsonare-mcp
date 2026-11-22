@@ -2,27 +2,27 @@
 
 # `audio_loudness`
 
-**Measure loudness (LUFS, true peak)** · tool 5 of 32 · family `audio_*` · [all tools](index.md)
+**Measure loudness (LUFS, true peak)** · tool 5 of 34 · family `audio_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Measures loudness the way delivery standards do: integrated, momentary and short-term LUFS, loudness range (LRA), true peak, sample peak, crest factor, stereo correlation and width, a low/mid/high band balance measured at the file's own sample rate, and eight streaming and broadcast previews (Spotify, Apple Music, YouTube, Amazon Music, Tidal, Deezer, EBU R128, podcast) with the gain each would apply and any true-peak ceiling risk. Use it to check a master against a target, to see loudness over time with 'resolution', or after audio_master. Do not use it for general file facts (audio_info) or to change the level (audio_master, audio_edit). Example: {"path": "master.wav", "platforms": ["spotify", "apple_music"], "resolution": "coarse"}.
+Measures loudness the way delivery standards do: integrated, momentary and short-term LUFS, loudness range (LRA), true peak, sample peak, crest factor, stereo correlation and width, a low/mid/high band balance measured at the file's own sample rate, and eight streaming and broadcast previews (Spotify, Apple Music, YouTube, Amazon Music, Tidal, Deezer, EBU R128, podcast) with the gain each would apply and any true-peak ceiling risk. Use it to check a master against a target, to see loudness over time with 'resolution', or after audio_master. Do not use it for general file facts (audio_info) or to change the level (audio_master, audio_edit). Example: {"path": "master.wav", "platforms": ["spotify", "appleMusic"], "resolution": "coarse"}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `path` | string | required | Audio file to measure (mono or stereo). |
-| `platforms` | array of one of `"spotify"`, `"apple_music"`, `"youtube"`, `"amazon_music"`, `"tidal"`, `"deezer"`, `"broadcast_r128"`, `"podcast"` (≥ 1 items) | optional | Streaming/broadcast targets to preview: spotify, apple_music, youtube, amazon_music, tidal, deezer, broadcast_r128, podcast. Default: all eight. |
-| `resolution` | one of `"none"`, `"coarse"`, `"medium"`, `"fine"` | `"none"` | Time-series density: none returns summary statistics only; coarse 0.5, medium 1 and fine 4 points per second return [{t, value}] lists. |
-| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start, end}, seconds or 'm:ss'); times in the result stay on the file's own timeline. Omit for the whole file. |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `path` | string | required | Audio file to measure (mono or stereo). |
+| `platforms` | array of one of `"spotify"`, `"appleMusic"`, `"youtube"`, `"amazonMusic"`, `"tidal"`, `"deezer"`, `"broadcastR128"`, `"podcast"` (≥ 1 items) | optional | Streaming/broadcast targets to preview: spotify, appleMusic, youtube, amazonMusic, tidal, deezer, broadcastR128, podcast. Omit for all eight. |
+| `resolution` | one of `"none"`, `"coarse"`, `"medium"`, `"fine"` | `"none"` | Time-series density: none returns summary statistics only; coarse 0.5, medium 1 and fine 4 points per second return a list of points with time_sec and the measured value. |
+| `range` | [TimeRange](#timerange) | optional | Analyse only this window ({start_sec, end_sec}, in seconds); times in the result stay on the file's own timeline. Omit for the whole file. |
 
 ### TimeRange
 
-A half-open audio window `[start, end)` in seconds.
+A half-open audio window `[start_sec, end_sec)` in seconds.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start` | number (≥ 0) or string | required | Window start, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'; must be after start. |
+| `start_sec` | number (≥ 0) | required | Window start in seconds from the file start. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. Clipped to the file length. |

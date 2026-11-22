@@ -2,28 +2,51 @@
 
 # `midi_read`
 
-**Read a MIDI file or score** · tool 24 of 32 · family `midi_*` · [all tools](index.md)
+**Read a MIDI file or project** · tool 24 of 34 · family `midi_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Lists what is inside a Standard MIDI File or score JSON: tracks with channel, General MIDI instrument, note count and pitch range, the tempo (BPM) map, time signatures, key, length in beats and seconds, and a paged piano-roll note table. Use it to inspect a .mid file before editing, transposing or rendering it, or to check what another tool wrote. Not for audio files (use audio_analyze or audio_transcribe) and not for changing the music (use midi_edit). Example: {"source": "song.mid", "detail": "full", "range_beats": {"start_beat": 0, "end_beat": 16}}.
+Lists what is inside a Standard MIDI File, a project file's MIDI tracks or inline tracks: tracks with channel, General MIDI instrument, note count and pitch range, the tempo (BPM) map, time signatures, length in quarter notes (PPQ), and a paged piano-roll note table. Use it to inspect a .mid file before editing or placing it on a project track, or to check what another tool wrote. Not for audio files (use audio_analyze or audio_transcribe) and not for changing the music (use midi_edit). Example: {"source": "song.mid", "detail": "full", "range": {"start_ppq": 0, "end_ppq": 16}}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `source` | string or object or array of object | required | A .mid/.midi file path, a score JSON file path (.json), an inline score JSON object (format 'libsonare-mcp/score@1'), or an inline array of notes {pitch, startBeat, durationBeat, velocity} treated as one track. |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Track names or 0-based indices to include (default: every track); an unknown name is an error with suggestions. |
-| `range_beats` | [BeatRange](#beatrange) | optional | Only list notes starting inside this beat window (default: all notes). |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `source` | string or array of [InlineTrack](#inlinetrack) (1 to 64 items) | required | A .mid/.midi file path, a project file path (.sonare.json) or inline tracks [{name?, program?, channel?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. Track ids of a file are the core's (1, 2, ...); inline tracks count from 1. |
+| `track` | integer or string | optional | Track to use: its id (integer from 1) or its unique name. Omit for every track. |
+| `range` | [PpqRange](#ppqrange) | optional | Only list notes starting inside this window (quarter notes). Omit for all. |
 | `offset` | integer (≥ 0, ≤ 2147483647) | `0` | Index of the first note row to return. |
 | `limit` | integer (≥ 1, ≤ 1000) | `200` | Maximum number of note rows to return (1-1000, default 200). |
-| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 
-### BeatRange
+### InlineTrack
 
-A half-open window in quarter-note beats.
+An inline track: notes with the instrument they play.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start_beat` | number (≥ 0) | required | Window start in quarter-note beats. |
-| `end_beat` | number (> 0) | required | Window end in quarter-note beats; must be after start_beat. |
+| `name` | string | optional | Track name (default 'track N'). |
+| `program` | integer (≥ 0, ≤ 127) | `0` | General MIDI program 0-127. |
+| `channel` | integer (≥ 0, ≤ 15) | optional | MIDI channel 0-15; 9 for drums. Default: 9 for drum tracks, else the lowest free channel. |
+| `is_drum` | boolean | `false` | A drum track (channel 9). |
+| `notes` | array of [InlineNote](#inlinenote) (≤ 100000 items) | required | The track's notes. |
+
+### PpqRange
+
+A half-open window in quarter notes.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `start_ppq` | number (≥ 0) | required | Window start in quarter notes. |
+| `end_ppq` | number (> 0) | required | Window end in quarter notes; after start_ppq. |
+
+### InlineNote
+
+One note of an inline track.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `pitch` | integer (≥ 0, ≤ 127) | required | MIDI pitch 0-127 (60 = middle C). |
+| `start_ppq` | number (≥ 0) | required | Start in quarter notes. |
+| `length_ppq` | number (> 0) | required | Length in quarter notes. |
+| `velocity` | integer (≥ 1, ≤ 127) | `96` | Velocity 1-127 (default 96); 0 is refused because MIDI 1.0 reads it as a note-off. |

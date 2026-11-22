@@ -2,18 +2,19 @@
 
 # `audio_separate`
 
-**Separate audio into HPSS or NMF components** · tool 20 of 32 · family `audio_*` · [all tools](index.md)
+**Separate audio into HPSS, NMF or repetition components** · tool 19 of 34 · family `audio_*` · [all tools](index.md)
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Splits an audio file into component files: method 'hpss' gives a harmonic (sustained tones) and a percussive (hits, transients) part, optionally with a residual; method 'nmf' factorizes the spectrogram into 2-16 components that add back up to the input. This is HPSS / NMF component separation, NOT learned vocal / drum / bass stem separation: the components are not named instruments, and a vocal cannot be isolated from a mix. Use it to pull drums away from sustained pads, to listen to what an NMF component holds, or as preparation for analysis. Do not use it to cut a file in time (use audio_split) or to correct a voice (use audio_vocal). Long inputs are limited; pass a 'range'. Example: {"path": "song.wav", "method": "hpss", "with_residual": true}.
+Splits an audio file into component files: method 'hpss' gives a harmonic (sustained tones) and a percussive (hits, transients) part, optionally with a residual; method 'nmf' factorizes the spectrogram into 2-16 components that add back up to the input (linked across channels for stereo, seeded by 'nmf_init'); method 'nnFilter' splits a repeating background from a non-repeating foreground by nearest-neighbour filtering of the spectrogram. Separation is signal-based (HPSS, NMF, nearest-neighbour masks), NOT a learned stem-separation model: the components are not named instruments, and a vocal cannot be cleanly isolated from a mix. Use it to pull drums away from sustained pads, to listen to what an NMF component holds, or as preparation for analysis. Do not use it to cut a file in time (audio_split) or to correct a voice (audio_vocal). Long inputs are limited; pass a 'range'. Example: {"path": "song.wav", "method": "hpss", "with_residual": true}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `format` | one of `"wav"`, `"flac"`, `"ogg"`, `"opus"`, `"mp3"`, `"aiff"`, `"m4a"` | optional | Output format: wav, flac, ogg (Vorbis), opus, mp3, aiff, or m4a (AAC, needs ffmpeg). Default: the explicit output's extension, else the input's format, else wav. |
-| `bit_depth` | one of `16`, `24`, `"32f"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or '32f' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
+| `bit_depth` | one of `16`, `24`, `"float32"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or 'float32' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
 | `quality` | number (≥ 0.0, ≤ 1.0) | optional | Lossy encoder setting for ogg/opus/mp3, 0..1 (soundfile compression_level: 0 = best quality, 1 = smallest file). Default 0.3. Excludes bit_depth. |
 | `sample_rate` | integer (≥ 8000, ≤ 384000) | optional | Output sample rate in Hz; the audio is resampled when it differs. Default: the input's rate. Opus is always 48000. |
 | `overwrite` | boolean | `false` | Replace an existing output file. Without it an existing file is an error. |
@@ -21,16 +22,18 @@ Splits an audio file into component files: method 'hpss' gives a harmonic (susta
 | `output_dir` | string | optional | Directory for the output files. Default: the output directory. |
 | `prefix` | string | optional | File name prefix; files are named '&lt;prefix>.&lt;tool>.&lt;part>.&lt;ext>'. Default: the input's stem. |
 | `path` | string | required | Input audio file path. |
-| `method` | one of `"hpss"`, `"nmf"` | `"hpss"` | 'hpss' splits into a harmonic (sustained) and a percussive (transient) part; 'nmf' factorizes the spectrogram into 'components' parts, each with the original phase, that add back up to the input. |
-| `with_residual` | boolean | `false` | hpss only: also write the residual (what neither part claimed). This switches to binary masks, because with the default soft masks the residual is silent. |
-| `components` | integer (≥ 2, ≤ 16) | `4` | nmf only: number of components, 2-16 (default 4). |
-| `range` | [TimeRange](#timerange) | optional | Only process this window {start, end}; the output contains just the window. Times are seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. Default: the whole file. |
+| `method` | one of `"hpss"`, `"nmf"`, `"nnFilter"` | `"hpss"` | 'hpss' splits into a harmonic (sustained) and a percussive (transient) part; 'nmf' factorizes the spectrogram into n_components parts, each with the original phase, that add back up to the input; 'nnFilter' splits into a repeating background and the foreground that does not repeat (a voice over a loop), with the phase rebuilt by Griffin-Lim. |
+| `with_residual` | boolean | `false` | hpss only: also write the residual (what neither part claimed). This switches to binary masks, because with soft masks the residual is silent. |
+| `n_components` | integer (≥ 2, ≤ 16) | `4` | nmf only: number of components, 2-16 (default 4). |
+| `nmf_init` | one of `"random"`, `"nndsvd"` | `"nndsvd"` | nmf only: 'nndsvd' (deterministic, default) or 'random' initialization. |
+| `aggregate` | one of `"mean"`, `"median"`, `"min"`, `"max"` | `"median"` | nnFilter only: how similar frames are combined: 'median' (default), 'mean', 'min' or 'max'. |
+| `range` | [TimeRange](#timerange) | optional | Only process this window ({start_sec, end_sec}, in seconds); the output contains just the window. Omit for the whole file. |
 
 ### TimeRange
 
-A half-open audio window `[start, end)` in seconds.
+A half-open audio window `[start_sec, end_sec)` in seconds.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start` | number (≥ 0) or string | required | Window start, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'; must be after start. |
+| `start_sec` | number (≥ 0) | required | Window start in seconds from the file start. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. Clipped to the file length. |

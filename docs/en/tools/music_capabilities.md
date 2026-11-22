@@ -2,12 +2,14 @@
 
 # `music_capabilities`
 
-**Server capabilities and limits** · tool 1 of 32 · family `music_*` · [all tools](index.md)
+**Server capabilities and limits** · tool 1 of 34 · family `music_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Reports what this server can do right now: the versions of the server, libsonare and libcantus, which audio formats can be read and written (and whether ffmpeg is present), the output directory, the size and time limits with the environment variables that change them, cancelled jobs still running, and a short guide to which tool family does what. Use it first when a file will not open, an output format is refused, a result looks cut off, or you need to know where files are written. Not for names of processors, presets or scales (use music_catalog). Example: {}.
+Reports what this server can do right now: the versions of the server, libsonare (its shared library path and ABI) and libcantus, which audio formats can be read and written (and whether ffmpeg is present), the output directory, the size and time limits with the environment variables that change them, cancelled jobs still running, and a short guide to which tool family does what. Use it first when a file will not open, an output format is refused, a result looks cut off, or you need to know where files are written. Not for names of processors, presets or scales (use music_catalog). detail 'full' adds the build features, decoders, every ABI version and the host's CPU cores, memory and parallel workers (check it before a heavy job). Example: {}.
 
 ## Parameters
 
-No parameters.
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |

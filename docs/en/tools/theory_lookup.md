@@ -2,15 +2,16 @@
 
 # `theory_lookup`
 
-**Look up chords, scales, intervals and keys** · tool 29 of 32 · family `theory_*` · [all tools](index.md)
+**Call a libcantus theory function** · tool 32 of 34 · family `theory_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Answers music-theory vocabulary questions: spell a chord, identify a chord or key from notes, list a scale, name an interval, convert a chord to a Roman numeral and back, rank chord scales, suggest substitutions, find related keys, transpose a note or chord, convert between note names, MIDI numbers, frequencies and cents, look up instrument ranges and transpositions, and turn BPM and a note value into milliseconds. Use it for any quick theory fact. Not for analysing a whole piece (use theory_analyze), for checking rules (use theory_check) or for ops without a query (use theory_call). Example: {"query": "chord", "args": {"symbol": "Cmaj7/E", "key": "C major"}}. args per query: chord {symbol, key?}; identify_chord {notes, limit?}; scale {scale}; identify_key {notes, limit?}; interval {name | semitones | from+to}; roman {key, chord | roman}; chord_scales {chord, scale?, limit?}; substitutions {chord, key, melody?, interchange?}; key_relations {key}; transpose {semitones, note | chord, spelling?}; convert {note | midi | frequency | cents_between | name_system}; instrument {name, note?}; tempo_math {bpm, note_value?}.
+Calls one libcantus music-theory function by its Python name with arguments by parameter name and returns the library's result unchanged under 'result' (libcantus's own camelCase keys). Covers chord and key parsing and spelling, scales, intervals, Roman numerals, chord scales, substitutions, key relations, transposition, note, MIDI and frequency conversion, instrument ranges, tempo and duration math, and generators that take plain data. List the functions and their parameters with music_catalog kind 'theoryOps'. Functions that need handles, callbacks or model instances are refused; use theory_analyze, theory_check or midi_compose for those. Example: {"op": "transpose_chord_symbol", "args": {"text": "Am7", "semitones": 2}}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `query` | one of `"chord"`, `"identify_chord"`, `"scale"`, `"identify_key"`, `"interval"`, `"roman"`, `"chord_scales"`, `"substitutions"`, `"key_relations"`, `"transpose"`, `"convert"`, `"instrument"`, `"tempo_math"` | required | What to look up: chord, identify_chord, scale, identify_key, interval, roman, chord_scales, substitutions, key_relations, transpose, convert, instrument, tempo_math. |
-| `args` | object | optional | Arguments of the query; unknown keys are rejected with suggestions. args per query: chord {symbol, key?}; identify_chord {notes, limit?}; scale {scale}; identify_key {notes, limit?}; interval {name \| semitones \| from+to}; roman {key, chord \| roman}; chord_scales {chord, scale?, limit?}; substitutions {chord, key, melody?, interchange?}; key_relations {key}; transpose {semitones, note \| chord, spelling?}; convert {note \| midi \| frequency \| cents_between \| name_system}; instrument {name, note?}; tempo_math {bpm, note_value?}. |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `op` | string | required | libcantus function name, e.g. 'parse_chord_symbol' or 'transpose_chord_symbol'; list them with music_catalog kind 'theoryOps'. |
+| `args` | object | optional | Arguments by parameter name, as music_catalog kind 'theoryOps' lists them. An omitted optional parameter takes the library's own default; null is passed as null. A variadic parameter takes a JSON array. |

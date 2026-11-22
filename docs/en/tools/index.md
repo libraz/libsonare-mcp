@@ -2,7 +2,7 @@
 
 # Tool reference
 
-The 32 tools in the order the server lists them. Each page is generated from the tool's definition: its description, its annotations and a table per argument object. For which tool fits which task, see [Tools and how to choose](../tools.md).
+The 34 tools in the order the server lists them. Each page is generated from the tool's definition: its description, its annotations and a table per argument object. For which tool fits which task, see [Tools and how to choose](../tools.md).
 
 | # | Tool | Title | Writes files |
 | --- | --- | --- | --- |
@@ -24,35 +24,37 @@ The 32 tools in the order the server lists them. Each page is generated from the
 | 16 | [`audio_process`](audio_process.md) | Apply audio effects (processor chain) | yes |
 | 17 | [`audio_master`](audio_master.md) | Master audio to a loudness target | yes |
 | 18 | [`audio_repair`](audio_repair.md) | Repair audio (denoise, declick, dehum) | yes |
-| 19 | [`audio_mix`](audio_mix.md) | Mix or concatenate audio tracks | yes |
-| 20 | [`audio_separate`](audio_separate.md) | Separate audio into HPSS or NMF components | yes |
-| 21 | [`audio_vocal`](audio_vocal.md) | Correct or change a voice | yes |
-| 22 | [`audio_transcribe`](audio_transcribe.md) | Transcribe audio to MIDI | yes |
-| 23 | [`audio_play`](audio_play.md) | Play audio for the human listener | no (plays audio) |
-| 24 | [`midi_read`](midi_read.md) | Read a MIDI file or score | no |
-| 25 | [`midi_write`](midi_write.md) | Write a score to MIDI or JSON | yes |
-| 26 | [`midi_edit`](midi_edit.md) | Edit MIDI notes and tempo | yes |
-| 27 | [`midi_render`](midi_render.md) | Render MIDI to audio | yes |
-| 28 | [`theory_analyze`](theory_analyze.md) | Analyse harmony of a score or chords | no |
-| 29 | [`theory_lookup`](theory_lookup.md) | Look up chords, scales, intervals and keys | no |
-| 30 | [`theory_check`](theory_check.md) | Check part writing, counterpoint and playability | no |
-| 31 | [`midi_compose`](midi_compose.md) | Generate chords, bass, drums or melody | yes |
-| 32 | [`theory_call`](theory_call.md) | Call any libcantus op | no |
+| 19 | [`audio_separate`](audio_separate.md) | Separate audio into HPSS, NMF or repetition components | yes |
+| 20 | [`audio_vocal`](audio_vocal.md) | Correct or change a voice | yes |
+| 21 | [`audio_transcribe`](audio_transcribe.md) | Transcribe audio to MIDI | yes |
+| 22 | [`audio_play`](audio_play.md) | Play audio for the human listener | no (plays audio) |
+| 23 | [`audio_device`](audio_device.md) | List audio devices, record, capture MIDI or run live-through | yes (uses audio devices) |
+| 24 | [`midi_read`](midi_read.md) | Read a MIDI file or project | no |
+| 25 | [`midi_write`](midi_write.md) | Write notes to a MIDI file | yes |
+| 26 | [`midi_edit`](midi_edit.md) | Edit MIDI notes | yes |
+| 27 | [`project_create`](project_create.md) | Create a project from audio and MIDI files | yes |
+| 28 | [`project_read`](project_read.md) | Read a project | no |
+| 29 | [`project_edit`](project_edit.md) | Edit a project | yes |
+| 30 | [`project_render`](project_render.md) | Render a project or MIDI file to audio | yes |
+| 31 | [`theory_analyze`](theory_analyze.md) | Analyse the harmony of music | no |
+| 32 | [`theory_lookup`](theory_lookup.md) | Call a libcantus theory function | no |
+| 33 | [`theory_check`](theory_check.md) | Check part writing, counterpoint and playability | no |
+| 34 | [`midi_compose`](midi_compose.md) | Generate chords, bass, drums or melody | yes |
 
 ## Server instructions
 
 The server sends this text to the client at initialization; clients pass it to the model as guidance for the whole tool set.
 
 ```text
-libsonare-mcp measures, edits, generates and explains music: audio files (analysis, loudness, DSP, mastering, repair, mixing, transcription) and symbolic music (MIDI files, score JSON, music theory, generation).
+libsonare-mcp measures, edits, generates, arranges and explains music: audio files, MIDI files, project files and music theory.
 
-Tool families: music_* (capabilities and catalogs), audio_* (audio files), midi_* (MIDI files, score JSON, generation), theory_* (theory lookup, analysis and checks).
+Tool families: music_* (capabilities and name catalogs), audio_* (measure and change one audio file), midi_* (write, edit, compose and read notes), project_* (arrange tracks and clips, mix, and render a song), theory_* (analysis, checks and lookups).
 
-Start with audio_info or audio_analyze for an audio file and midi_read for a MIDI file. Before audio_process, audio_master or audio_repair, look up processor, preset and parameter names with music_catalog.
+Every song is passed by path: an audio file, a .mid/.midi file, or a project file whose name ends in .sonare.json. Start with audio_info or audio_analyze for audio, midi_read for MIDI and project_read for a project. Look up processor, preset and parameter names with music_catalog before audio_process, audio_master or audio_repair.
 
-Time units: audio times are seconds (a number, or 'm:ss' / 'm:ss.fff' / 'h:mm:ss') in arguments named range, start, end, times. Symbolic music times are quarter-note beats in arguments named with _beat / _beats (range_beats, start_beat). Times outside a file are rejected, never clamped.
+Units are in the argument name: _sec for audio time (start_sec, end_sec; numbers only), _ppq for musical positions in quarter notes (start_ppq, length_ppq), _db, _hz, _bpm and so on. Times outside a file are rejected or cut to its length with a warning.
 
-Files: tools take file paths and write new files. Outputs go to $SONARE_MCP_OUTPUT_DIR, else ./sonare-out/ under the server's working directory, else ~/Music/libsonare-mcp/. Existing files are never replaced unless overwrite: true. Every writing tool accepts dry_run: true to report what it would do without writing.
+Files: new outputs go to $SONARE_MCP_OUTPUT_DIR, else ./sonare-out/, else ~/Music/libsonare-mcp/, and existing files are replaced only with overwrite: true. project_edit (and midi_edit on a project) update the project file in place and keep no undo history: use dry_run: true to preview, or output to write a new project and keep the old one. To process one MIDI part as audio: project_render it with that track soloed, audio_process the result, add it back with project_edit addAudioClip, and mute the MIDI track.
 
 You cannot hear audio. Judge it from the numbers and images these tools return (audio_visualize, midi_visualize), and let the user listen with audio_play or by opening the output path. Estimates (tempo, key, chords, meter) come with confidence and alternatives; report the uncertainty instead of picking silently.
 ```

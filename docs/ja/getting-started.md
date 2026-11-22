@@ -1,27 +1,20 @@
 # はじめに
 
-サーバはソースからインストールします。理論エンジンの libcantus は Python パッケージが公開されるまで隣に置いたチェックアウトから取り込むので、2 つのリポジトリを並べて置き、先に libcantus の共有ライブラリをビルドします。
+サーバは Python パッケージです。音声は libsonare 2.x、音楽理論は libcantus に依存し、どちらも pip が PyPI から入れます。
 
 ## 必要なもの
 
 - macOS または Linux
 - Python 3.11 以降（`pyproject.toml` の `requires-python`）
-- 仮想環境を作る [rye](https://rye.astral.sh/)
-- libcantus の共有ライブラリをビルドする CMake と C++ コンパイラ
 - 任意: `PATH` 上の `ffmpeg`。WAV、MP3、FLAC、Ogg、Opus、AIFF 以外の形式の読み込みと M4A の書き出しに使います（[音声形式](audio-formats.md)）。
 
-libsonare は PyPI の wheel から入り、ビルドは要りません。
+2 つのライブラリはネイティブコードを含む wheel で配布されるので、コンパイルは要りません。
 
 ## インストール
 
 ```sh
-git clone https://github.com/libraz/libcantus.git
-git clone https://github.com/libraz/libsonare-mcp.git
-
-cd libcantus
-make build-shared        # build-shared/libcantus.{dylib,so} を作る
-cd ../libsonare-mcp
-rye sync                 # libsonare、libcantus、サーバ入りの .venv を作る
+python -m venv .venv
+.venv/bin/pip install libsonare-mcp
 ```
 
 インストールを確かめます。
@@ -32,7 +25,11 @@ rye sync                 # libsonare、libcantus、サーバ入りの .venv を�
 
 エンジンは最初に使うときに読み込まれます。サーバを登録したあとで `music_capabilities` を呼ぶと、libsonare と libcantus の版、または libcantus を読み込めなかった理由が返ります。
 
-サーバはこの仮想環境から動きます。クライアントに必要な起動コマンドは `.venv/bin/python` の絶対パスと `-m libsonare_mcp` で、次の `init` がそのとおりに書き込みます。
+## サーバの起動
+
+サーバは stdio の MCP で話すので、起動するのはクライアントで、常駐させておくものはありません。起動コマンドは `.venv/bin/python` の絶対パスと `-m libsonare_mcp` で、次の登録がそのとおりに書き込みます。インストールせずに同じサーバを起動するには `uvx libsonare-mcp` があり、クライアントのエントリには、`uvx` を引数 `libsonare-mcp` で実行する形で書きます。
+
+サーバ自体を開発するときは、libsonare と libcantus の隣にチェックアウトし、そちらの libcantus で `make build-shared` を実行して共有ライブラリを作ってから、このリポジトリで `rye sync` を実行します。
 
 ## クライアントへの登録
 
@@ -94,23 +91,22 @@ args = ["-m", "libsonare_mcp"]
 | 「最初の 30 秒のスペクトログラムを見せて」 | `audio_visualize` |
 | 「−14 LUFS、ceiling −1 dBTP でマスタリングして」 | `audio_master` |
 | 「結果の 0:30〜1:00 を再生して」 | `audio_play` |
-| 「A マイナーで 8 小節の伴奏を作って鳴らして」 | `midi_compose`、続いて `midi_render` |
+| 「A マイナーで 8 小節の伴奏を作って鳴らして」 | `midi_compose`、続いて `project_render` |
 
-書き出したファイルは、`SONARE_MCP_OUTPUT_DIR` を指定しない限り、クライアントがサーバを起動したディレクトリの `./sonare-out/` に置かれます（[ファイルと出力先](files-and-output.md)）。ファイルが開けない、形式を拒否された、というときは `music_capabilities` が版、読み書きできる形式、ffmpeg の有無、出力先、有効な上限を返します。
+書き出したファイルは、`SONARE_MCP_OUTPUT_DIR` を指定しない限り、クライアントがサーバを起動したディレクトリの `./sonare-out/` に置かれます（[ファイルと出力先](files-and-output.md)）。入力の上限は同じ環境変数（`SONARE_MCP_MAX_SECONDS` など）で変えられます（[設定](configuration.md)）。ファイルが開けない、形式を拒否された、というときは `music_capabilities` が版、読み書きできる形式、ffmpeg の有無、出力先、有効な上限を返します。
 
 モデルから見た呼び出しと結果の例です。
 
 ```json
-{"path": "click.wav", "ops": [{"op": "trim", "start": 0, "end": "0:04"}, {"op": "fade_out", "seconds": 1}], "format": "mp3"}
+{"path": "click.wav", "ops": [{"op": "trim", "start_sec": 0, "end_sec": 4}, {"op": "fadeOut", "duration_sec": 1}], "format": "mp3"}
 ```
 
 ```json
 {
-  "summary": "Applied trim, fade_out; wrote /home/me/sonare-out/click.edit.trim-fade.mp3 (4.000 s, 1 ch, 48000 Hz).",
-  "input": {"format": "wav", "duration": 16.0, "sample_rate": 48000, "channels": 1},
+  "summary": "Applied trim, fadeOut; wrote /home/me/sonare-out/click.edit.trim-fade.mp3 (4.000 s, 1 ch, 48000 Hz).",
   "applied": [
-    {"op": "trim", "start": 0.0, "end": 4.0},
-    {"op": "fade_out", "seconds": 1.0, "curve": "equal_power"}
+    {"op": "trim", "start_sec": 0.0, "end_sec": 4.0},
+    {"op": "fadeOut", "duration_sec": 1.0, "curve": "equalPower"}
   ],
   "files": [{"path": "/home/me/sonare-out/click.edit.trim-fade.mp3", "kind": "audio", "format": "mp3", "duration": 4.0, "sample_rate": 48000, "channels": 1}],
   "warnings": []
@@ -122,5 +118,3 @@ args = ["-m", "libsonare_mcp"]
 - [ツールの選び方](tools.md): どのツールが何をするか、よく使う連鎖。
 - [ツールリファレンス](../en/tools/index.md)（英語）: 全ツールの全パラメータ。
 - [設定](configuration.md): 環境変数。
-
-libsonare-mcp と libcantus が PyPI に公開されたら、ソースからのインストールは `uvx libsonare-mcp` に置き換える予定です。

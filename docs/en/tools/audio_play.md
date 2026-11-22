@@ -2,25 +2,26 @@
 
 # `audio_play`
 
-**Play audio for the human listener** · tool 23 of 32 · family `audio_*` · [all tools](index.md)
+**Play audio for the human listener** · tool 22 of 34 · family `audio_*` · [all tools](index.md)
 
-Acts outside the filesystem: it plays sound on this machine. Annotations: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: false`, `openWorldHint: true`.
+Acts outside the filesystem: it uses the audio hardware of this machine. Annotations: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: false`, `openWorldHint: true`.
 
-Plays an audio file, or one window of it given as range, on the speakers of the machine running this server, so the human user can listen; the agent cannot hear it. Playback starts in the background and the call returns at once with the process id; action 'stop' ends the playbacks this server started and nothing else. Use it when the user asks to play, hear, listen to or audition a file or a section, such as 'play the chorus'. Not for measurements (use audio_analyze, audio_loudness or audio_visualize, which return numbers and images). Players started before a server restart can no longer be stopped by this tool. Example: {"action": "play", "path": "song.wav", "range": {"start": "0:30", "end": "1:00"}}.
+Plays an audio file, or one window of it given as range, on the speakers of the machine running this server, so the human user can listen; the agent cannot hear it. Playback starts in the background and the call returns at once with the process id; action 'stop' ends the playbacks this server started and nothing else. Use it when the user asks to play, hear, listen to or audition a file or a section, such as 'play the chorus'. Not for measurements (use audio_analyze, audio_loudness or audio_visualize, which return numbers and images). Players started before a server restart can no longer be stopped by this tool. Example: {"action": "play", "path": "song.wav", "range": {"start_sec": 30, "end_sec": 60}}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `action` | one of `"play"`, `"stop"` | required | 'play' starts the file in the background; 'stop' ends the playbacks this server started (and only those). |
 | `path` | string | optional | For 'play': the audio file to play (wav, flac, mp3, ogg, aiff, ...). |
-| `range` | [TimeRange](#timerange) | optional | For 'play': play only this window of the file. It is cut to a temporary WAV first, which is deleted when playback ends. |
+| `range` | [TimeRange](#timerange) | optional | For 'play': play only this window {start_sec, end_sec} of the file. An end_sec past the end is clipped (reported in warnings). It is cut to a temporary WAV first, which is deleted when playback ends. |
 
 ### TimeRange
 
-A half-open audio window `[start, end)` in seconds.
+A half-open audio window `[start_sec, end_sec)` in seconds.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start` | number (≥ 0) or string | required | Window start, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'; must be after start. |
+| `start_sec` | number (≥ 0) | required | Window start in seconds from the file start. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. Clipped to the file length. |

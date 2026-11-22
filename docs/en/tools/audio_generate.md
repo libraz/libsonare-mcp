@@ -2,39 +2,50 @@
 
 # `audio_generate`
 
-**Generate test signals, clicks or room impulse responses** · tool 15 of 32 · family `audio_*` · [all tools](index.md)
+**Generate test signals, clicks or room impulse responses** · tool 15 of 34 · family `audio_*` · [all tools](index.md)
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Synthesizes audio from scratch: a sine tone, a frequency sweep (chirp), white or pink noise (seeded), a metronome click track with accented downbeats at a BPM and time signature, silence, or a synthetic room impulse response from room size, absorption, source and listener positions. The default sample rate is 48000 Hz and the file is mono. Use it for test signals, a click to play along to, or an IR for convolution reverb. Do not use it to render MIDI (use midi_render) or to process existing audio (use audio_edit or audio_process). Example: {"kind": "click", "bpm": 100, "numerator": 3, "bars": 8}.
+Synthesizes audio from scratch: a sine tone, a frequency sweep (chirp), white or pink noise (seeded), a metronome click track with accented downbeats at a BPM and time signature, silence, a synthetic room impulse response from room size, absorption or wall material, source and listener positions (or imitating the room of a recording with 'like'), or audio rebuilt from a feature matrix exported by audio_features (fromFeatures). The default sample rate is 48000 Hz and the file is mono. Use it for test signals, a click to play along to, or an IR for convolution reverb. Do not use it to render MIDI or a project (use project_render) or to process existing audio (use audio_edit or audio_process). Example: {"kind": "click", "tempo_bpm": 100, "numerator": 3, "bar_count": 8}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `format` | one of `"wav"`, `"flac"`, `"ogg"`, `"opus"`, `"mp3"`, `"aiff"`, `"m4a"` | optional | Output format: wav, flac, ogg (Vorbis), opus, mp3, aiff, or m4a (AAC, needs ffmpeg). Default: the explicit output's extension, else the input's format, else wav. |
-| `bit_depth` | one of `16`, `24`, `"32f"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or '32f' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
+| `bit_depth` | one of `16`, `24`, `"float32"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or 'float32' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
 | `quality` | number (≥ 0.0, ≤ 1.0) | optional | Lossy encoder setting for ogg/opus/mp3, 0..1 (soundfile compression_level: 0 = best quality, 1 = smallest file). Default 0.3. Excludes bit_depth. |
-| `sample_rate` | integer (≥ 8000, ≤ 384000) | `48000` | Sample rate in Hz of the generated audio and the file (default 48000). |
+| `sample_rate` | integer (≥ 8000, ≤ 384000) | `48000` | Sample rate in Hz of the generated audio and the file (default 48000). For fromFeatures: the rate the features were computed at. |
 | `overwrite` | boolean | `false` | Replace an existing output file. Without it an existing file is an error. |
 | `dry_run` | boolean | `false` | Report the resolved output plan and paths without processing or writing. |
 | `output` | string | optional | Output file path. Default: an auto-named new file '&lt;input stem>.&lt;tool>.&lt;ext>' in the output directory. |
-| `kind` | one of `"tone"`, `"chirp"`, `"noise"`, `"click"`, `"silence"`, `"room_ir"` | required | Signal: tone (sine), chirp (sweep), noise (white or pink), click (metronome with accented downbeats), silence, or room_ir (synthetic room impulse response). |
-| `duration` | number (> 0, ≤ 600.0) | optional | Length in seconds. Required for every kind except click (default: 'bars' worth of beats) and room_ir (default: the response's natural length; a given value trims or zero-pads it). |
-| `frequency` | number (> 0) | optional | tone: frequency in Hz (default 440), below Nyquist. |
+| `kind` | one of `"tone"`, `"chirp"`, `"noise"`, `"click"`, `"silence"`, `"roomIr"`, `"fromFeatures"` | required | Signal: tone (sine), chirp (sweep), noise (white or pink), click (metronome with accented downbeats), silence, roomIr (synthetic room impulse response) or fromFeatures (audio rebuilt from a feature matrix saved by audio_features with aggregate 'export'). |
+| `duration_sec` | number (> 0, ≤ 600.0) | optional | Length in seconds. Required for every kind except click (default: 'bar_count' worth of beats), roomIr (default: the response's natural length; a given value trims or zero-pads it) and fromFeatures (the matrix sets the length). |
+| `frequency_hz` | number (> 0) | optional | tone: frequency in Hz (default 440), below Nyquist. |
 | `amplitude` | number (> 0, ≤ 1) | optional | tone, chirp, noise: peak level 0..1 (default 0.5). |
-| `fmin` | number (> 0) | optional | chirp: start frequency in Hz (default 20). |
-| `fmax` | number (> 0) | optional | chirp: end frequency in Hz (default 20000), below Nyquist. |
+| `fmin_hz` | number (> 0) | optional | chirp: start frequency in Hz (default 20). fromFeatures mel / mfcc / cqt / vqt: lowest frequency of the features (default 0 for mel and mfcc, 32.7 for cqt and vqt). |
+| `fmax_hz` | number (> 0) | optional | chirp: end frequency in Hz (default 20000), below Nyquist. |
 | `linear` | boolean | optional | chirp: linear sweep when true, logarithmic when false (default). |
 | `color` | one of `"white"`, `"pink"` | optional | noise: 'white' (default) or 'pink' (1/f). |
-| `seed` | integer (≥ 0, ≤ 4294967295) | optional | noise, room_ir: random seed 0..4294967295 (default 0); the same seed gives the same audio. |
-| `bpm` | number (≥ 20, ≤ 400) | optional | click: tempo in BPM (default 120). |
+| `seed` | integer (≥ 0, ≤ 4294967295) | optional | noise, roomIr: random seed 0..4294967295 (default 0); the same seed gives the same audio. |
+| `tempo_bpm` | number (≥ 20, ≤ 400) | optional | click: tempo in BPM (default 120). |
 | `numerator` | integer (≥ 1, ≤ 16) | optional | click: beats per bar (default 4). |
-| `bars` | integer (≥ 1, ≤ 10000) | optional | click: number of bars (default: fill duration). |
+| `bar_count` | integer (≥ 1, ≤ 10000) | optional | click: number of bars (default: fill duration_sec). |
 | `accent_db` | number (≥ 0, ≤ 12) | optional | click: extra level in dB on the first beat of each bar (default 6). |
-| `length_m` | number (≥ 1, ≤ 100) | optional | room_ir: room length in metres (default 7). |
-| `width_m` | number (≥ 1, ≤ 100) | optional | room_ir: room width in metres (default 5). |
-| `height_m` | number (≥ 1, ≤ 100) | optional | room_ir: room height in metres (default 3). |
-| `absorption` | number (> 0, < 1) | optional | room_ir: average wall absorption coefficient (default 0.2); lower is more reverberant. |
-| `source` | array of number (3 to 3 items) | optional | room_ir: [x, y, z] of the sound source in metres, inside the room (default: the same relative spot as in the default room). |
-| `listener` | array of number (3 to 3 items) | optional | room_ir: [x, y, z] of the listener in metres, inside the room (default: the same relative spot as in the default room). |
+| `material_preset` | one of `"none"`, `"concrete"`, `"wood"`, `"curtain"`, `"carpet"`, `"glass"` | optional | roomIr: wall material whose frequency-dependent absorption replaces 'absorption': none (default), concrete, wood, curtain, carpet or glass. |
+| `like` | string | optional | roomIr: a recording made in the room to imitate; its size and absorption are estimated from the audio. Replaces length_m, width_m, height_m, absorption and material_preset; 'source' and 'listener' still place the positions. |
+| `features_path` | string | optional | fromFeatures: a .npy file with a 2-D float matrix (rows x frames), as audio_features writes with aggregate 'export'. |
+| `feature_kind` | one of `"stft"`, `"mel"`, `"mfcc"`, `"cqt"`, `"vqt"` | optional | fromFeatures: what the matrix is: 'stft' (magnitude spectrogram), 'mel' (mel power spectrogram), 'mfcc', 'cqt' or 'vqt' (magnitude). |
+| `n_fft` | integer (≥ 16, ≤ 65536) | optional | fromFeatures stft / mel / mfcc: FFT size of the features (stft default: (rows - 1) \* 2; mel and mfcc default 2048). |
+| `hop_length` | integer (≥ 1, ≤ 65536) | optional | fromFeatures: hop of the features in samples (default: n_fft / 4 for stft, mel and mfcc; 512 for cqt and vqt). |
+| `n_mels` | integer (≥ 1, ≤ 1024) | optional | fromFeatures mfcc: number of mel bins the coefficients came from (default 128). |
+| `bins_per_octave` | integer (≥ 1, ≤ 96) | optional | fromFeatures cqt / vqt: bins per octave of the features (default 12). |
+| `gamma` | number (≥ 0) | optional | fromFeatures vqt: bandwidth offset of the transform (default: the library's). |
+| `n_iter` | integer (≥ 1, ≤ 500) | optional | fromFeatures: phase-reconstruction iterations; more is smoother and slower (default 32). |
+| `length_m` | number (≥ 1, ≤ 100) | optional | roomIr: room length in metres (default 7). |
+| `width_m` | number (≥ 1, ≤ 100) | optional | roomIr: room width in metres (default 5). |
+| `height_m` | number (≥ 1, ≤ 100) | optional | roomIr: room height in metres (default 3). |
+| `absorption` | number (> 0, < 1) | optional | roomIr: average wall absorption coefficient (default 0.2); lower is more reverberant. |
+| `source` | array of number (3 to 3 items) | optional | roomIr: [x, y, z] of the sound source in metres, inside the room (default: the same relative spot as in the default room). |
+| `listener` | array of number (3 to 3 items) | optional | roomIr: [x, y, z] of the listener in metres, inside the room (default: the same relative spot as in the default room). |

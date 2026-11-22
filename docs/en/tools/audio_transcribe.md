@@ -2,31 +2,32 @@
 
 # `audio_transcribe`
 
-**Transcribe audio to MIDI** · tool 22 of 32 · family `audio_*` · [all tools](index.md)
+**Transcribe audio to MIDI** · tool 21 of 34 · family `audio_*` · [all tools](index.md)
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Converts pitched audio (a melody, a bass line, a piano part) into notes and writes a Standard MIDI File and a score JSON beside it; the response gives the note count, pitch range, tempo and the first rows of the note table. Polyphonic mode tracks simultaneous notes; the tempo is detected unless given, and a grid such as '1/16' can snap the notes. Use it for 'turn this recording into MIDI', 'what notes are played here' or before midi\_\* and theory\_\* tools. Do not use it for drums or full mixes (the result is unreliable), to read an existing MIDI file (use midi_read) or to measure pitch frame by frame (use audio_pitch). Example: {"path": "melody.wav", "quantize": "1/16", "detail": "full"}.
+Converts pitched audio (a melody, a bass line, a piano part) into notes and writes a Standard MIDI File; the response gives the note count and the first rows of the note table with their times in seconds. With 'context' (a project file) the .mid carries that project's tempo map and time signatures, so it drops onto the project's grid with project_edit 'addMidiClip'; otherwise the tempo is tempo_bpm or derived from the audio. quantize_ppq snaps the notes. Use it for 'turn this recording into MIDI' or 'what notes are played here'. Do not use it for drums or full mixes (the result is unreliable), to read an existing MIDI file (midi_read) or to measure pitch frame by frame (audio_pitch). Example: {"path": "melody.wav", "context": "song.sonare.json", "quantize_ppq": 0.25}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `output` | string | optional | Output path; the extension selects the format: '.mid' (Standard MIDI File) or '.json' (score JSON). Omit to auto-name a file in the output directory. |
-| `overwrite` | boolean | `false` | Replace an existing file at 'output' (default false). |
-| `dry_run` | boolean | `false` | Return what would be written, with the planned paths, without writing. |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `path` | string | required | Input audio file path. |
 | `polyphonic` | boolean | `false` | Track several simultaneous notes (slower; for chords and piano). The default follows a single melodic line. |
-| `tempo_bpm` | number (> 0, ≤ 1000.0) | optional | Tempo of the beat grid the notes are placed on (quarter notes per minute). Default: detected from the audio. |
-| `quantize` | string | optional | Snap onsets and ends to a grid after transcription: a note grid as '1/N' (N = 1, 2, 4, 8, 16, 32 or 64) with an optional 't' (triplet) or '.' (dotted) suffix; '1/4' is one beat, '1/16' a quarter beat, '1/8t' a third of a beat. Default: no quantization. |
-| `range` | [TimeRange](#timerange) | optional | Only process this window {start, end}; the output contains just the window. Times are seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. Default: the whole file. |
-| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `context` | string | optional | A project file (.sonare.json) whose tempo map and time signatures the .mid is written with, so it lines up with the project. Excludes tempo_bpm. |
+| `tempo_bpm` | number (> 0, ≤ 1000.0) | optional | A constant tempo for the .mid (quarter notes per minute). Default: the context's tempo map, else one derived from the audio. |
+| `quantize_ppq` | number (> 0, ≤ 4.0) | optional | Snap notes to this grid in quarter notes (0.25 = sixteenths). Default: off. |
+| `range` | [TimeRange](#timerange) | optional | Only transcribe this window ({start_sec, end_sec}, in seconds); notes keep the file's own times. Omit for the whole file. |
+| `output` | string | optional | The .mid file to write. Default: '&lt;input stem>.transcribe.mid'. |
+| `overwrite` | boolean | `false` | Replace an existing 'output' file. |
+| `dry_run` | boolean | `false` | Report the output path; write nothing. |
 
 ### TimeRange
 
-A half-open audio window `[start, end)` in seconds.
+A half-open audio window `[start_sec, end_sec)` in seconds.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start` | number (≥ 0) or string | required | Window start, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'; must be after start. |
+| `start_sec` | number (≥ 0) | required | Window start in seconds from the file start. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. Clipped to the file length. |

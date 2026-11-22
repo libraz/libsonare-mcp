@@ -2,21 +2,35 @@
 
 # `midi_edit`
 
-**Edit MIDI notes and tempo** · tool 26 of 32 · family `midi_*` · [all tools](index.md)
+**Edit MIDI notes** · tool 26 of 34 · family `midi_*` · [all tools](index.md)
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Transforms a MIDI file or score with an ordered list of operations: transpose (semitones, interval, or to a key), quantize with swing, humanize, retime, set tempo (BPM), change velocity, filter notes, fold into an instrument range, merge or split tracks, set the GM program, invert or reverse, arpeggiate, and apply the groove of another file. Use it for any change to existing notes; operations without a 'tracks' selector apply to every track and drums are skipped by transpose, transform and arpeggiate. Not for reading (use midi_read) or for making audio (use midi_render). Example: {"source": "song.mid", "ops": [{"op": "transpose", "semitones": -2}, {"op": "quantize", "grid": "1/16", "strength": 0.8}]}.
+Transforms notes with an ordered list of operations: transpose (semitones, interval, or to a key), quantize with swing, humanize, change velocity, filter notes, fold into an instrument range, invert or reverse, arpeggiate, and apply the groove of another file; on a .mid file or inline tracks also merge tracks, split a track by pitch, retime, set one tempo and set the program. A project file is rewritten in place (or into 'output'); a .mid file or inline tracks give a new .mid. Use it for any change to existing notes; pass 'track' to touch one track, and drums are skipped by transpose, transform, arpeggiate, foldToRange, splitByPitch and setProgram. Track, tempo and program changes on a project belong to project_edit (addTrack, setTempoSegments, setProgram). Not for reading (use midi_read). Example: {"source": "song.mid", "ops": [{"op": "transpose", "shift_semitones": -2}, {"op": "quantize", "grid": "1/16", "strength_ratio": 0.8}]}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `output` | string | optional | Output path; the extension selects the format: '.mid' (Standard MIDI File) or '.json' (score JSON). Omit to auto-name a file in the output directory. |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
+| `output` | string | optional | Output .mid path. Omit to auto-name a file in the output directory. |
 | `overwrite` | boolean | `false` | Replace an existing file at 'output' (default false). |
-| `dry_run` | boolean | `false` | Return what would be written, with the planned paths, without writing. |
-| `source` | string or object or array of object | required | A .mid/.midi file path, a score JSON file path (.json), an inline score JSON object (format 'libsonare-mcp/score@1'), or an inline array of notes {pitch, startBeat, durationBeat, velocity} treated as one track. |
-| `ops` | array of objects selected by `op`: [`transpose`](#transposeop), [`quantize`](#quantizeop), [`humanize`](#humanizeop), [`retime`](#retimeop), [`set_tempo`](#settempoop), [`velocity`](#velocityop), [`filter`](#filterop), [`fold_to_range`](#foldtorangeop), [`merge_tracks`](#mergetracksop), [`split_by_pitch`](#splitbypitchop), [`set_program`](#setprogramop), [`transform`](#transformop), [`arpeggiate`](#arpeggiateop), [`groove`](#grooveop) | required | Operations applied in order, each an object with an 'op' name plus its fields. An empty list only converts the source to the output format. |
+| `dry_run` | boolean | `false` | Report what would be written, with the planned path, only. |
+| `source` | string or array of [InlineTrack](#inlinetrack) (1 to 64 items) | required | What to edit. A .mid file or inline tracks give a new .mid; a project file is rewritten in place (or into 'output', a .sonare.json) and each edited track must have one MIDI clip. A .mid/.midi file path, a project file path (.sonare.json) or inline tracks [{name?, program?, channel?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. Track ids of a file are the core's (1, 2, ...); inline tracks count from 1. |
+| `track` | integer or string | optional | Edit only this track: its id (integer from 1) or its unique name. Omit to edit every track. |
+| `ops` | array of objects selected by `op`: [`transpose`](#transposeop), [`quantize`](#quantizeop), [`humanize`](#humanizeop), [`velocity`](#velocityop), [`filter`](#filterop), [`foldToRange`](#foldtorangeop), [`transform`](#transformop), [`arpeggiate`](#arpeggiateop), [`groove`](#grooveop), [`mergeTracks`](#mergetracksop), [`splitByPitch`](#splitbypitchop), [`retime`](#retimeop), [`setTempo`](#settempoop), [`setProgram`](#setprogramop) (1 to 64 items) | required | Operations applied in order, each an object with an 'op' name plus its fields (1-64). Drum tracks are skipped by transpose, transform, arpeggiate, foldToRange, splitByPitch and setProgram. mergeTracks, splitByPitch, retime, setTempo and setProgram need a .mid file or inline tracks. |
+
+### InlineTrack
+
+An inline track: notes with the instrument they play.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | optional | Track name (default 'track N'). |
+| `program` | integer (≥ 0, ≤ 127) | `0` | General MIDI program 0-127. |
+| `channel` | integer (≥ 0, ≤ 15) | optional | MIDI channel 0-15; 9 for drums. Default: 9 for drum tracks, else the lowest free channel. |
+| `is_drum` | boolean | `false` | A drum track (channel 9). |
+| `notes` | array of [InlineNote](#inlinenote) (≤ 100000 items) | required | The track's notes. |
 
 ### TransposeOp
 
@@ -25,11 +39,10 @@ Shift pitches by semitones, a named interval, or to a target key.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"transpose"` | required | Operation name: 'transpose'. |
-| `semitones` | integer (≥ -96, ≤ 96) | optional | Shift by this many semitones (negative = down). |
+| `shift_semitones` | integer (≥ -96, ≤ 96) | optional | Shift by this many semitones (negative = down). |
 | `interval` | string | optional | Shift by a named interval such as 'M3', 'P5' or '-m6' (leading '-' = down). |
-| `to_key` | string | optional | Move the score's key to this key name (e.g. 'D major', 'F# minor') by the shortest distance, at most a tritone. A score without a key is detected first. |
-| `diatonic` | boolean | `false` | With 'interval': move by scale degrees inside the score's key (a 'M3' becomes two degrees up) instead of by fixed semitones. |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Track names or 0-based indices the op applies to (default: every track). |
+| `to_key` | string | optional | Move the key to this key name (e.g. 'D major', 'F# minor') by the shortest distance, at most a tritone. The source key is detected from the notes. |
+| `diatonic` | boolean | `false` | With 'interval': move by scale degrees inside the detected key (a 'M3' becomes two degrees up) instead of by fixed semitones. |
 
 ### QuantizeOp
 
@@ -38,10 +51,9 @@ Pull note starts and ends toward a grid.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"quantize"` | required | Operation name: 'quantize'. |
-| `grid` | string | `"1/16"` | The note grid as '1/N' (N = 1, 2, 4, 8, 16, 32 or 64) with an optional 't' (triplet) or '.' (dotted) suffix; '1/4' is one beat, '1/16' a quarter beat, '1/8t' a third of a beat. |
-| `strength` | number (≥ 0, ≤ 1) | `1.0` | How far notes move to the grid, 0 (not at all) to 1 (exactly; default). |
-| `swing` | number (≥ 0, ≤ 1) | `0.0` | Delay of odd grid lines as a fraction of half a grid step, 0-1 (default 0). |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Track names or 0-based indices the op applies to (default: every track). |
+| `grid` | string | `"1/16"` | Note grid '1/N' (N = 1, 2, 4, 8, 16, 32 or 64) with an optional 't' (triplet) or '.' (dotted); '1/4' is one quarter note (default '1/16'). |
+| `strength_ratio` | number (≥ 0, ≤ 1) | `1.0` | How far notes move to the grid, 0 (not at all) to 1 (exactly; default). |
+| `swing_ratio` | number (≥ 0, ≤ 1) | `0.0` | Delay of odd grid lines as a fraction of half a grid step, 0-1 (default 0). |
 
 ### HumanizeOp
 
@@ -50,28 +62,9 @@ Add small random timing and velocity deviations (libcantus humanize).
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"humanize"` | required | Operation name: 'humanize'. |
-| `timing` | number (≥ 0, ≤ 1) | `0.02` | Maximum onset jitter in beats, applied as plus or minus (default 0.02). |
+| `timing_ppq` | number (≥ 0, ≤ 1) | `0.02` | Maximum onset jitter in quarter notes, plus or minus (default 0.02). |
 | `velocity` | integer (≥ 0, ≤ 127) | `8` | Maximum velocity jitter, plus or minus (default 8). |
-| `seed` | integer (≥ 0, ≤ 4294967295) | `0` | Random seed; the same seed gives the same result. |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Track names or 0-based indices the op applies to (default: every track). |
-
-### RetimeOp
-
-Stretch the whole score in time (notes, tempo map, meters and chords).
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `op` | `"retime"` | required | Operation name: 'retime'. |
-| `factor` | number (≥ 0.0625, ≤ 16) | required | Multiplier for every beat position and length: 2 doubles them (twice as long in beats), 0.5 halves them. |
-
-### SetTempoOp
-
-Replace the tempo map with one constant tempo.
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `op` | `"set_tempo"` | required | Operation name: 'set_tempo'. |
-| `bpm` | number (> 0, ≤ 1000) | required | Quarter notes per minute for the whole score. |
+| `seed` | integer (≥ 0, ≤ 4294967295) | `0` | Random seed; the same seed gives the same result (default 0). |
 
 ### VelocityOp
 
@@ -80,22 +73,20 @@ Scale, set or compress note velocities.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"velocity"` | required | Operation name: 'velocity'. |
-| `scale` | number (> 0, ≤ 4) | optional | Multiply every velocity. |
-| `set` | integer (≥ 1, ≤ 127) | optional | Give every note this velocity (1-127). |
-| `compress` | number (≥ 0, ≤ 1) | optional | Pull velocities toward their mean: 0 = unchanged, 1 = all equal. |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Track names or 0-based indices the op applies to (default: every track). |
+| `scale_ratio` | number (> 0, ≤ 4) | optional | Multiply every velocity by this. |
+| `velocity` | integer (≥ 1, ≤ 127) | optional | Give every note this velocity (1-127). |
+| `compress_ratio` | number (≥ 0, ≤ 1) | optional | Pull velocities toward their mean: 0 = unchanged, 1 = all equal. |
 
 ### FilterOp
 
-Keep only notes inside a pitch and/or beat window, and optionally only some tracks.
+Keep only notes inside a pitch and/or position window.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"filter"` | required | Operation name: 'filter'. |
 | `pitch_min` | integer (≥ 0, ≤ 127) | optional | Drop notes below this MIDI pitch. |
 | `pitch_max` | integer (≥ 0, ≤ 127) | optional | Drop notes above this MIDI pitch. |
-| `range_beats` | [BeatRange](#beatrange) | optional | Keep only notes starting inside this beat window. |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Keep only these tracks (names or 0-based indices); the others are removed (default: keep every track and only filter notes). |
+| `range` | [PpqRange](#ppqrange) | optional | Keep only notes starting inside this window (quarter notes). |
 
 ### FoldToRangeOp
 
@@ -103,38 +94,8 @@ Move notes by octaves into an instrument's playable range (libcantus fold_into_r
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `op` | `"fold_to_range"` | required | Operation name: 'fold_to_range'. |
-| `instrument` | one of `"bass4"`, `"bass5"`, `"guitar"`, `"guitar_drop_d"` | required | Instrument whose range to fold into: bass4, bass5, guitar, guitar_drop_d. |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Track names or 0-based indices the op applies to (default: every track). |
-
-### MergeTracksOp
-
-Merge tracks into the first selected one.
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `op` | `"merge_tracks"` | required | Operation name: 'merge_tracks'. |
-| `tracks` | array of string or integer (≥ 2 items) | optional | Tracks to merge, at least two, all drum or all pitched; the result keeps the first one's name, channel and program (default: every pitched track). |
-
-### SplitByPitchOp
-
-Split one track into '&lt;name> high' and '&lt;name> low' at a pitch.
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `op` | `"split_by_pitch"` | required | Operation name: 'split_by_pitch'. |
-| `track` | string or integer | required | The track to split: a name or a 0-based index. |
-| `split_pitch` | integer (≥ 1, ≤ 127) | required | Notes at or above this MIDI pitch go to the high part. |
-
-### SetProgramOp
-
-Change a track's General MIDI program.
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `op` | `"set_program"` | required | Operation name: 'set_program'. |
-| `track` | string or integer | required | The track to change: a name or a 0-based index. |
-| `program` | integer (≥ 0, ≤ 127) | required | General MIDI program 0-127 (0 = acoustic piano; see music_catalog). |
+| `op` | `"foldToRange"` | required | Operation name: 'foldToRange'. |
+| `instrument` | string | required | Instrument whose range to fold into: bass4, bass5, guitar, guitarDropD. |
 
 ### TransformOp
 
@@ -143,9 +104,8 @@ Melodic inversion and/or retrograde.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"transform"` | required | Operation name: 'transform'. |
-| `kind` | one of `"invert"`, `"retrograde"`, `"retrograde_invert"` | required | 'invert' mirrors pitches around the pivot, 'retrograde' reverses time, 'retrograde_invert' does both. |
+| `kind` | one of `"invert"`, `"retrograde"`, `"retrogradeInvert"` | required | 'invert' mirrors pitches around the pivot, 'retrograde' reverses time, 'retrogradeInvert' does both. |
 | `pivot` | integer (≥ 0, ≤ 127) | optional | MIDI pitch to mirror around (default: the track's first note). |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Track names or 0-based indices the op applies to (default: every track). |
 
 ### ArpeggiateOp
 
@@ -154,9 +114,8 @@ Turn each chord into an arpeggio.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"arpeggiate"` | required | Operation name: 'arpeggiate'. |
-| `pattern` | one of `"up"`, `"down"`, `"updown"` | required | Order of the chord tones. |
-| `rate` | string | `"1/16"` | Step length, a note grid as '1/N' (N = 1, 2, 4, 8, 16, 32 or 64) with an optional 't' (triplet) or '.' (dotted) suffix; '1/4' is one beat, '1/16' a quarter beat, '1/8t' a third of a beat. |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Track names or 0-based indices the op applies to (default: every track). |
+| `pattern` | one of `"up"`, `"down"`, `"upDown"` | required | Order of the chord tones. |
+| `rate` | string | `"1/16"` | Step length as a note grid such as '1/16' or '1/8t' (default '1/16'). |
 
 ### GrooveOp
 
@@ -165,15 +124,70 @@ Impose the timing and velocity feel of another source (libcantus groove template
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"groove"` | required | Operation name: 'groove'. |
-| `from` | string or object or array of object | required | Where the feel comes from: A .mid/.midi file path, a score JSON file path (.json), an inline score JSON object (format 'libsonare-mcp/score@1'), or an inline array of notes {pitch, startBeat, durationBeat, velocity} treated as one track. Its time signature must match the edited score's. |
+| `reference` | string or array of [InlineTrack](#inlinetrack) (1 to 64 items) | required | Where the feel comes from: A .mid/.midi file path, a project file path (.sonare.json) or inline tracks [{name?, program?, channel?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. Track ids of a file are the core's (1, 2, ...); inline tracks count from 1. Its first time signature must match the edited one. |
 | `subdivision` | string | `"1/16"` | Grid the feel is read on: '1/4', '1/8', '1/16', '1/32', '1/64' or a triplet '1/8t', '1/16t', '1/32t' (default '1/16'). |
-| `tracks` | array of string or integer (≥ 1 items) | optional | Track names or 0-based indices the op applies to (default: every track). |
 
-### BeatRange
+### MergeTracksOp
 
-A half-open window in quarter-note beats.
+Merge tracks into the first one named.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start_beat` | number (≥ 0) | required | Window start in quarter-note beats. |
-| `end_beat` | number (> 0) | required | Window end in quarter-note beats; must be after start_beat. |
+| `op` | `"mergeTracks"` | required | Operation name: 'mergeTracks'. |
+| `tracks` | array of integer or string (≥ 2 items) | optional | Tracks to merge (ids or unique names), at least two, all drum or all pitched; the result keeps the first one's id, name, channel and program (default: every selected pitched track). |
+
+### SplitByPitchOp
+
+Split each selected track into '&lt;name> low' and '&lt;name> high' at a pitch.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `op` | `"splitByPitch"` | required | Operation name: 'splitByPitch'. |
+| `pitch` | integer (≥ 1, ≤ 127) | required | MIDI pitch 1-127 to split at: notes at or above it go to a new '&lt;name> high' track, the rest stay on the track, renamed '&lt;name> low'. |
+
+### RetimeOp
+
+Stretch note positions and lengths by a factor.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `op` | `"retime"` | required | Operation name: 'retime'. |
+| `factor_ratio` | number (≥ 0.0625, ≤ 16) | required | Multiplier for every position and length in quarter notes: 2 doubles them, 0.5 halves them. With every track selected the tempo map and time signatures move with the notes. |
+
+### SetTempoOp
+
+Replace the tempo map with one constant tempo.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `op` | `"setTempo"` | required | Operation name: 'setTempo'. |
+| `tempo_bpm` | number (> 0, ≤ 1000) | required | Quarter notes per minute for the whole piece, whatever 'track' selects. |
+
+### SetProgramOp
+
+Change the General MIDI program of the selected tracks.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `op` | `"setProgram"` | required | Operation name: 'setProgram'. |
+| `program` | integer (≥ 0, ≤ 127) | required | General MIDI program 0-127 (0 = acoustic piano). |
+
+### InlineNote
+
+One note of an inline track.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `pitch` | integer (≥ 0, ≤ 127) | required | MIDI pitch 0-127 (60 = middle C). |
+| `start_ppq` | number (≥ 0) | required | Start in quarter notes. |
+| `length_ppq` | number (> 0) | required | Length in quarter notes. |
+| `velocity` | integer (≥ 1, ≤ 127) | `96` | Velocity 1-127 (default 96); 0 is refused because MIDI 1.0 reads it as a note-off. |
+
+### PpqRange
+
+A half-open window in quarter notes.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `start_ppq` | number (≥ 0) | required | Window start in quarter notes. |
+| `end_ppq` | number (> 0) | required | Window end in quarter notes; after start_ppq. |

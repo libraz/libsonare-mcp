@@ -43,7 +43,9 @@ The name is reserved atomically, so two calls running at the same time never pic
 
 With `output`, the file goes exactly there and its parent directories are created. An existing file is refused unless `overwrite: true`; the refusal names a free auto-named path to use instead. Writing over the input file itself is allowed with `overwrite: true`.
 
-For audio, the extension of `output` sets the format when `format` is not given, and the two must agree when both are. For symbolic tools, `.mid` (or `.midi`) writes a Standard MIDI File and `.json` writes score JSON.
+For audio, the extension of `output` sets the format when `format` is not given, and the two must agree when both are. For symbolic tools, `.mid` (or `.midi`) writes a Standard MIDI File; project files end in `.sonare.json` ([Project files](project-files.md)).
+
+The one exception to "outputs are new files" is a project: `project_edit`, and `midi_edit` on a project file, update the file they were given. Pass `output` to write a copy instead, or `dry_run: true` to preview ([Project files](project-files.md#updating-in-place)).
 
 ## Several files from one call
 
@@ -51,7 +53,7 @@ For audio, the extension of `output` sets the format when `format` is not given,
 
 All files are written to a temporary directory first and moved into place only when every one of them succeeded. If any part fails, none is left behind. Existing files are refused as a group unless `overwrite: true`.
 
-`audio_transcribe` and `midi_compose` write a `.mid` and a score JSON beside it with the same name and `.score.json` in place of `.mid`.
+`audio_transcribe` and `midi_compose` write one `.mid` file.
 
 ## Every write is atomic
 
@@ -59,7 +61,7 @@ A file is written under a temporary name in the target directory and renamed int
 
 ## Dry runs
 
-Every writing tool accepts `dry_run: true`. It resolves everything a real call would (format, sample rate, bit depth, quality, output paths) and returns that plan without writing a file. Some tools return more: `audio_master` returns the suggested mastering chain with its reasons and a streaming normalization preview, and `audio_mix` returns the mixing assistant's suggested gains, pans and sends.
+Every writing tool accepts `dry_run: true`. It resolves everything a real call would (format, sample rate, bit depth, quality, output paths) and returns that plan without writing a file. Some tools return more: `audio_master` returns the suggested mastering chain with its reasons and a streaming normalization preview, and `project_edit` returns the project the ops would produce.
 
 ## Files that read-only tools write
 

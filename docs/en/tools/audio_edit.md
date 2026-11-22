@@ -2,25 +2,26 @@
 
 # `audio_edit`
 
-**Convert or edit audio** · tool 13 of 32 · family `audio_*` · [all tools](index.md)
+**Convert or edit audio** · tool 13 of 34 · family `audio_*` · [all tools](index.md)
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Converts an audio file to another format (wav, flac, ogg, opus, mp3, aiff, m4a; bit depth, quality, sample rate) and/or edits it with an ordered list of ops: trim, cut, fade_in, fade_out, gain, normalize (peak, rms, lufs), resample, channels (mono, stereo, left, right, swap), reverse, pad, repeat, trim_silence, dc_remove, pitch_shift (semitones or to_key) and time_stretch (rate, target_bpm or target_duration). Text tags are carried over. Use it for 'convert to mp3', 'cut 0:30 to 1:00', 'fade out the last 3 seconds', '-3 dB' or 'make it 90 BPM'; ops: [] is a pure conversion. Do not use it for EQ, compression or effects (use audio_process), loudness mastering with a true-peak ceiling (use audio_master), joining files (use audio_mix) or cutting into several files (use audio_split). Example: {"path": "song.wav", "ops": [{"op": "trim", "start": "0:30", "end": "1:00"}, {"op": "fade_out", "seconds": 3}], "format": "mp3"}.
+Converts an audio file to another format (wav, flac, ogg, opus, mp3, aiff, m4a; bit depth, quality, sample rate) and/or edits it with an ordered list of ops: trim, cut, fadeIn, fadeOut, gain, normalize (peak, rms, lufs), resample, channels (mono, stereo, left, right, swap), reverse, pad, repeat, trimSilence (peak or lufsGated), dcRemove, pitchShift (pitch_semitones or to_key), timeStretch (speed_ratio, tempo_bpm or duration_sec), moveRegion and stretchRegion (one note or phrase), rearrange (rebuild from slices of the audio), editHits (move, level or mute percussive hits) and spectralEdit (change a time x frequency rectangle). Text tags are carried over. Use it for 'convert to mp3', 'cut from 30 s to 60 s', 'fade out the last 3 seconds', '-3 dB' or 'make it 90 BPM'; ops: [] is a pure conversion. Do not use it for EQ, compression or effects (use audio_process), loudness mastering with a true-peak ceiling (use audio_master), joining several files (create a project with project_create layout "sequence" and render it with project_render) or cutting into several files (use audio_split). Example: {"path": "song.wav", "ops": [{"op": "trim", "start_sec": 30, "end_sec": 60}, {"op": "fadeOut", "duration_sec": 3}], "format": "mp3"}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `format` | one of `"wav"`, `"flac"`, `"ogg"`, `"opus"`, `"mp3"`, `"aiff"`, `"m4a"` | optional | Output format: wav, flac, ogg (Vorbis), opus, mp3, aiff, or m4a (AAC, needs ffmpeg). Default: the explicit output's extension, else the input's format, else wav. |
-| `bit_depth` | one of `16`, `24`, `"32f"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or '32f' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
+| `bit_depth` | one of `16`, `24`, `"float32"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or 'float32' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
 | `quality` | number (≥ 0.0, ≤ 1.0) | optional | Lossy encoder setting for ogg/opus/mp3, 0..1 (soundfile compression_level: 0 = best quality, 1 = smallest file). Default 0.3. Excludes bit_depth. |
 | `sample_rate` | integer (≥ 8000, ≤ 384000) | optional | Output sample rate in Hz; the audio is resampled when it differs. Default: the input's rate. Opus is always 48000. |
 | `overwrite` | boolean | `false` | Replace an existing output file. Without it an existing file is an error. |
 | `dry_run` | boolean | `false` | Report the resolved output plan and paths without processing or writing. |
 | `output` | string | optional | Output file path. Default: an auto-named new file '&lt;input stem>.&lt;tool>.&lt;ext>' in the output directory. |
 | `path` | string | required | Input audio file (wav, flac, mp3, ogg, aiff, ...). |
-| `ops` | array of objects selected by `op`: [`trim`](#trimop), [`cut`](#cutop), [`fade_in`](#fadeinop), [`fade_out`](#fadeoutop), [`gain`](#gainop), [`normalize`](#normalizeop), [`resample`](#resampleop), [`channels`](#channelsop), [`reverse`](#reverseop), [`pad`](#padop), [`repeat`](#repeatop), [`trim_silence`](#trimsilenceop), [`dc_remove`](#dcremoveop), [`pitch_shift`](#pitchshiftop), [`time_stretch`](#timestretchop) (≤ 64 items) | optional | Operations applied in order, each an object with an 'op' name plus its fields: trim, cut, fade_in, fade_out, gain, normalize, resample, channels, reverse, pad, repeat, trim_silence, dc_remove, pitch_shift, time_stretch. Times refer to the audio as it is when the op runs. An empty list only converts the file to the format, bit depth, quality, sample rate and name given by the write arguments. |
+| `ops` | array of objects selected by `op`: [`trim`](#trimop), [`cut`](#cutop), [`fadeIn`](#fadeinop), [`fadeOut`](#fadeoutop), [`gain`](#gainop), [`normalize`](#normalizeop), [`resample`](#resampleop), [`channels`](#channelsop), [`reverse`](#reverseop), [`pad`](#padop), [`repeat`](#repeatop), [`trimSilence`](#trimsilenceop), [`dcRemove`](#dcremoveop), [`pitchShift`](#pitchshiftop), [`timeStretch`](#timestretchop), [`moveRegion`](#moveregionop), [`stretchRegion`](#stretchregionop), [`rearrange`](#rearrangeop), [`editHits`](#edithitsop), [`spectralEdit`](#spectraleditop) (≤ 64 items) | optional | Operations applied in order, each an object with an 'op' name plus its fields: trim, cut, fadeIn, fadeOut, gain, normalize, resample, channels, reverse, pad, repeat, trimSilence, dcRemove, pitchShift, timeStretch, moveRegion, stretchRegion, rearrange, editHits, spectralEdit. Times (start_sec, end_sec) refer to the audio as it is when the op runs. An empty list only converts the file to the format, bit depth, quality, sample rate and name given by the write arguments. |
 
 ### TrimOp
 
@@ -29,8 +30,8 @@ Keep only a window.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"trim"` | required | Operation name: 'trim'. |
-| `start` | number (≥ 0) or string | required | Window start (kept), seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end (kept); must be after start and within the audio, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
+| `start_sec` | number (≥ 0) | required | Window start (kept), in seconds from the start of the audio as it is then. |
+| `end_sec` | number (≥ 0) | required | Window end (kept); must be after start_sec and within the audio, in seconds from the start of the audio as it is then. |
 
 ### CutOp
 
@@ -39,8 +40,8 @@ Remove a window and join the rest.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"cut"` | required | Operation name: 'cut'. |
-| `start` | number (≥ 0) or string | required | Start of the removed window, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | End of the removed window; must be after start and within, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
+| `start_sec` | number (≥ 0) | required | Start of the removed window, in seconds from the start of the audio as it is then. |
+| `end_sec` | number (≥ 0) | required | End of the removed window; must be after start_sec and within the audio, in seconds from the start of the audio as it is then. |
 
 ### FadeInOp
 
@@ -48,9 +49,9 @@ Fade the start in from silence.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `op` | `"fade_in"` | required | Operation name: 'fade_in'. |
-| `seconds` | number (> 0, ≤ 3600) | required | Fade length in seconds. |
-| `curve` | one of `"linear"`, `"equal_power"`, `"exponential"` | `"equal_power"` | 'linear', 'equal_power' (constant power, default) or 'exponential' (t^2). |
+| `op` | `"fadeIn"` | required | Operation name: 'fadeIn'. |
+| `duration_sec` | number (> 0, ≤ 3600) | required | Fade length in seconds. |
+| `curve` | one of `"linear"`, `"equalPower"`, `"exponential"` | `"equalPower"` | 'linear', 'equalPower' (constant power, default) or 'exponential' (t^2). |
 
 ### FadeOutOp
 
@@ -58,9 +59,9 @@ Fade the end out to silence.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `op` | `"fade_out"` | required | Operation name: 'fade_out'. |
-| `seconds` | number (> 0, ≤ 3600) | required | Fade length in seconds. |
-| `curve` | one of `"linear"`, `"equal_power"`, `"exponential"` | `"equal_power"` | 'linear', 'equal_power' (constant power, default) or 'exponential' (t^2). |
+| `op` | `"fadeOut"` | required | Operation name: 'fadeOut'. |
+| `duration_sec` | number (> 0, ≤ 3600) | required | Fade length in seconds. |
+| `curve` | one of `"linear"`, `"equalPower"`, `"exponential"` | `"equalPower"` | 'linear', 'equalPower' (constant power, default) or 'exponential' (t^2). |
 
 ### GainOp
 
@@ -69,7 +70,7 @@ Change the level.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"gain"` | required | Operation name: 'gain'. |
-| `db` | number (≥ -120, ≤ 60) | required | Gain in dB; negative is quieter. |
+| `gain_db` | number (≥ -120, ≤ 60) | required | Gain in dB; negative is quieter. |
 
 ### NormalizeOp
 
@@ -79,7 +80,8 @@ Scale to a peak, RMS or integrated-loudness target.
 | --- | --- | --- | --- |
 | `op` | `"normalize"` | required | Operation name: 'normalize'. |
 | `mode` | one of `"peak"`, `"rms"`, `"lufs"` | required | 'peak' (sample peak, dBFS), 'rms' (all channels, dBFS) or 'lufs' (integrated). |
-| `target` | number (≥ -120, ≤ 0) | optional | Target in dB (dBFS for peak and rms, LUFS for lufs, at most 0). Default: -1 for peak, -20 for rms, -14 for lufs. |
+| `target_dbfs` | number (≥ -120, ≤ 0) | optional | Target level in dBFS for mode 'peak' or 'rms' (at most 0). Default: -1 for peak, -20 for rms. |
+| `target_lufs` | number (≥ -70, ≤ 0) | optional | Target integrated loudness in LUFS for mode 'lufs' (-70..0). Default: -14. |
 
 ### ResampleOp
 
@@ -88,7 +90,7 @@ Change the sample rate.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"resample"` | required | Operation name: 'resample'. |
-| `rate` | integer (≥ 8000, ≤ 384000) | required | New sample rate in Hz. |
+| `sample_rate` | integer (≥ 8000, ≤ 384000) | required | New sample rate in Hz. |
 
 ### ChannelsOp
 
@@ -97,7 +99,8 @@ Change the channel layout.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"channels"` | required | Operation name: 'channels'. |
-| `to` | one of `"mono"`, `"stereo"`, `"left"`, `"right"`, `"swap"` | required | 'mono' averages all channels, 'stereo' makes two channels (duplicates a mono source; alternating channels are averaged into left and right for 3+), 'left' / 'right' keep one channel of a stereo file as mono, 'swap' exchanges left and right. |
+| `to` | one of `"mono"`, `"stereo"`, `"left"`, `"right"`, `"swap"` | required | 'mono' averages all channels, 'stereo' makes two channels (duplicates a mono source; alternating channels are averaged into left and right for 3+), 'left' / 'right' keep one channel of a stereo file as mono, 'swap' exchanges left and right. A 5.1 or 7.1 file folds to 'mono' or 'stereo' with the ITU-R BS.775 matrix. |
+| `include_lfe` | boolean | `false` | 5.1 / 7.1 sources folded to 'mono' or 'stereo': mix the LFE channel in (default false: the LFE is dropped). |
 
 ### ReverseOp
 
@@ -114,8 +117,8 @@ Add silence at the start and/or the end.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"pad"` | required | Operation name: 'pad'. |
-| `start_seconds` | number (≥ 0, ≤ 3600) | `0.0` | Silence added before the audio, in seconds. |
-| `end_seconds` | number (≥ 0, ≤ 3600) | `0.0` | Silence added after the audio, in seconds. |
+| `before_sec` | number (≥ 0, ≤ 3600) | `0.0` | Silence added before the audio, in seconds. |
+| `after_sec` | number (≥ 0, ≤ 3600) | `0.0` | Silence added after the audio, in seconds. |
 
 ### RepeatOp
 
@@ -124,7 +127,7 @@ Repeat the whole audio back to back.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"repeat"` | required | Operation name: 'repeat'. |
-| `times` | integer (≥ 2, ≤ 1000) | required | Total number of plays, the original included (2 = twice). |
+| `play_count` | integer (≥ 2, ≤ 1000) | required | Total number of plays, the original included (2 = twice). |
 
 ### TrimSilenceOp
 
@@ -132,8 +135,11 @@ Remove leading and trailing silence.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `op` | `"trim_silence"` | required | Operation name: 'trim_silence'. |
-| `threshold_db` | number (≥ -120, < 0) | `-60.0` | Level below the peak, in dB, that counts as silence (default -60). |
+| `op` | `"trimSilence"` | required | Operation name: 'trimSilence'. |
+| `mode` | one of `"peak"`, `"lufsGated"` | `"peak"` | 'peak' (silence is below a level relative to the peak, default) or 'lufsGated' (silence is what a loudness gate rejects; robust against noise floors). |
+| `threshold_db` | number (≥ -120, < 0) | `-60.0` | mode 'peak': level below the peak, in dB, that counts as silence (default -60). |
+| `gate_lufs` | number (≥ -120, ≤ 0) | `-60.0` | mode 'lufsGated': gate level in LUFS; windows quieter than this are silence (default -60). |
+| `padding_sec` | number (≥ 0, ≤ 60) | `0.0` | Silence kept before the first and after the last sound, in seconds (default 0). |
 
 ### DcRemoveOp
 
@@ -141,7 +147,7 @@ Remove the DC offset of every channel.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `op` | `"dc_remove"` | required | Operation name: 'dc_remove'. |
+| `op` | `"dcRemove"` | required | Operation name: 'dcRemove'. |
 
 ### PitchShiftOp
 
@@ -149,9 +155,9 @@ Shift the pitch without changing the length.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `op` | `"pitch_shift"` | required | Operation name: 'pitch_shift'. |
-| `semitones` | number (≥ -24, ≤ 24) | optional | Shift in semitones (positive = up). |
-| `to_key` | string | optional | Target key such as 'C', 'F# minor' or 'Bb major'. The detected key of the audio is moved to it by the shortest interval (at most 6 semitones); a different mode is treated as the relative key. Give either semitones or to_key. |
+| `op` | `"pitchShift"` | required | Operation name: 'pitchShift'. |
+| `pitch_semitones` | number (≥ -24, ≤ 24) | optional | Shift in semitones (positive = up). |
+| `to_key` | string | optional | Target key such as 'C', 'F# minor' or 'Bb major'. The detected key of the audio is moved to it by the shortest interval (at most 6 semitones); a different mode is treated as the relative key. Give either pitch_semitones or to_key. |
 
 ### TimeStretchOp
 
@@ -159,7 +165,83 @@ Change the speed without changing the pitch.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `op` | `"time_stretch"` | required | Operation name: 'time_stretch'. |
-| `rate` | number (≥ 0.25, ≤ 4.0) | optional | Speed factor: 2 is twice as fast (half as long), 0.5 half speed. |
-| `target_bpm` | number (> 0, ≤ 1000) | optional | Make the detected tempo of the audio equal this BPM. |
-| `target_duration` | number (> 0, ≤ 3600) | optional | Make the audio exactly this many seconds long. |
+| `op` | `"timeStretch"` | required | Operation name: 'timeStretch'. |
+| `speed_ratio` | number (≥ 0.25, ≤ 4.0) | optional | Speed factor: 2 is twice as fast (half as long), 0.5 half speed. |
+| `tempo_bpm` | number (> 0, ≤ 1000) | optional | Make the detected tempo of the audio equal this BPM. |
+| `duration_sec` | number (> 0, ≤ 3600) | optional | Make the audio exactly this many seconds long. |
+
+### MoveRegionOp
+
+Move a note-sized region to another position, keeping its length.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `op` | `"moveRegion"` | required | Operation name: 'moveRegion'. |
+| `start_sec` | number (≥ 0) | required | Start of the region to move, in seconds from the start of the audio as it is then. |
+| `end_sec` | number (≥ 0) | required | End of the region to move; must be after start_sec, in seconds from the start of the audio as it is then. |
+| `target_start_sec` | number (≥ 0) | required | Where the region's start lands, in seconds from the start of the audio as it is then. |
+
+### StretchRegionOp
+
+Lengthen or shorten one region without changing its pitch.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `op` | `"stretchRegion"` | required | Operation name: 'stretchRegion'. |
+| `start_sec` | number (≥ 0) | required | Start of the region, in seconds from the start of the audio as it is then. |
+| `end_sec` | number (≥ 0) | required | End of the region; must be after start_sec, in seconds from the start of the audio as it is then. |
+| `stretch_ratio` | number (≥ 0.25, ≤ 4.0) | required | Length of the region afterwards relative to before: 2 doubles it, 0.5 halves it. The audio around it keeps its speed, so the whole file gets longer or shorter by the difference. |
+
+### RearrangeOp
+
+Rebuild the audio from slices of itself, in the order given.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `op` | `"rearrange"` | required | Operation name: 'rearrange'. |
+| `intervals` | array of [Interval](#interval) (1 to 256 items) | required | Slices to concatenate in this order; they may repeat, overlap and reorder, e.g. a verse, a chorus, the verse again. |
+| `align_zeros` | boolean | `true` | Snap each cut to the nearest zero crossing to avoid clicks (default true). All channels are cut at the same samples. |
+
+### EditHitsOp
+
+Move, level or mute individual percussive hits.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `op` | `"editHits"` | required | Operation name: 'editHits'. |
+| `hits` | array of [HitEdit](#hitedit) (1 to 1024 items) | required | Edits by hit number; hits not listed stay as they are. |
+
+### SpectralEditOp
+
+Change one time x frequency rectangle of the spectrogram.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `op` | `"spectralEdit"` | required | Operation name: 'spectralEdit'. |
+| `start_sec` | number (≥ 0) | required | Start of the region, in seconds from the start of the audio as it is then. |
+| `end_sec` | number (≥ 0) | required | End of the region; must be after start_sec, in seconds from the start of the audio as it is then. |
+| `low_hz` | number (≥ 0) | required | Lower edge of the region in Hz. |
+| `high_hz` | number (> 0) | required | Upper edge of the region in Hz, up to Nyquist. |
+| `mode` | one of `"gain"`, `"attenuate"`, `"mute"`, `"heal"` | required | 'gain' (scale the region by gain_db), 'attenuate' (reduce it by gain_db), 'mute' (silence it) or 'heal' (fill it from its surroundings). |
+| `gain_db` | number (≥ -120, ≤ 24) | `0.0` | Level change in dB for modes 'gain' and 'attenuate' (default 0). |
+| `window` | one of `"hann"`, `"hamming"`, `"blackman"`, `"rectangular"` | `"hann"` | Analysis window of the transform (default 'hann'). |
+
+### Interval
+
+A window of the audio at the moment the op runs.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `start_sec` | number (≥ 0) | required | Window start in seconds. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. |
+
+### HitEdit
+
+The change to one detected percussive hit.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `hit` | integer (≥ 1) | required | Which hit: 1-based, in time order among the percussive hits detected on the audio as it is when the op runs. |
+| `time_offset_sec` | number (≥ -10, ≤ 10) | `0.0` | Move the hit by this many seconds; negative is earlier (default 0). |
+| `gain_db` | number (≥ -60, ≤ 24) | `0.0` | Change the hit's level in dB (default 0). |
+| `muted` | boolean | `false` | Remove the hit, leaving the tonal material under it (default false). |

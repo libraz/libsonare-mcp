@@ -2,28 +2,31 @@
 
 # `audio_visualize`
 
-**Draw audio as an image** · tool 11 of 32 · family `audio_*` · [all tools](index.md)
+**Draw audio as an image** · tool 11 of 34 · family `audio_*` · [all tools](index.md)
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Draws an audio file as a PNG you can look at: waveform, spectrogram, mel spectrogram, constant-Q (cqt), chroma, pitch curve, loudness over time, tempogram, self-similarity (song structure) or onset strength. The reply also carries the axis ranges, dB range and seconds per pixel, and 'save' keeps the PNG as a file. Use it to see what a recording looks like, spot clipping, noise, band limits, repeated sections or rhythm. Do not use it for exact numbers (audio_info, audio_analyze, audio_loudness, audio_pitch, audio_features) or for notes in a MIDI file (midi_visualize). Example: {"path": "song.wav", "kind": "spectrogram", "range": {"start": 0, "end": 30}}.
+Draws an audio file as a PNG you can look at: waveform, spectrogram, mel spectrogram, constant-Q (cqt), chroma, pitch curve, loudness over time, tempogram, self-similarity (song structure), onset strength, a reassigned spectrogram, or the stereo field as a vectorscope or phase scope. Mel can use PCEN and cqt can be variable-Q (gamma). The reply also carries the axis ranges, dB range and seconds per pixel, and 'save' keeps the PNG as a file. Use it to see what a recording looks like, spot clipping, noise, band limits, repeated sections or rhythm. Do not use it for exact numbers (audio_info, audio_analyze, audio_loudness, audio_pitch, audio_features) or for notes in a MIDI file (midi_visualize). Example: {"path": "song.wav", "kind": "spectrogram", "range": {"start_sec": 0, "end_sec": 30}}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `path` | string | required | Audio file to draw. |
-| `kind` | one of `"waveform"`, `"spectrogram"`, `"mel"`, `"cqt"`, `"chroma"`, `"pitch"`, `"loudness"`, `"tempogram"`, `"self_similarity"`, `"onsets"` | required | What to draw: waveform (amplitude), spectrogram (log-frequency dB), mel (mel spectrogram), cqt (constant-Q, note axis), chroma (12 pitch classes), pitch (f0 curve), loudness (momentary and short-term LUFS), tempogram (tempo over time), self_similarity (time-by-time chroma similarity), onsets (onset strength with detected onsets marked). |
-| `range` | [TimeRange](#timerange) | optional | Draw only this window ({start, end}, seconds or 'm:ss'). Omit for the whole file; a window of a few seconds to a minute reads best. |
+| `kind` | one of `"waveform"`, `"spectrogram"`, `"mel"`, `"cqt"`, `"chroma"`, `"pitch"`, `"loudness"`, `"tempogram"`, `"selfSimilarity"`, `"onsets"`, `"reassigned"`, `"vectorscope"`, `"phaseScope"` | required | What to draw: waveform (amplitude), spectrogram (log-frequency dB), mel (mel spectrogram), cqt (constant-Q, note axis), chroma (12 pitch classes), pitch (f0 curve), loudness (momentary and short-term LUFS), tempogram (tempo over time), selfSimilarity (time-by-time chroma similarity), onsets (onset strength with detected onsets marked), reassigned (spectrogram with each bin moved to its energy's true time and frequency, sharper than the plain one), vectorscope (stereo field: mid against side) and phaseScope (stereo phase: angle against radius); the two scopes need a stereo file. |
+| `pcen` | boolean | `false` | With kind mel: draw per-channel energy normalisation (PCEN), which flattens loudness and noise differences, instead of dB. |
+| `gamma` | number (≥ 0.0, ≤ 1000.0) | optional | With kind cqt: bandwidth offset in Hz of a variable-Q transform, which keeps low notes from smearing in time. Omit for the plain constant-Q transform. |
+| `range` | [TimeRange](#timerange) | optional | Draw only this window ({start_sec, end_sec}, in seconds). Omit for the whole file; a window of a few seconds to a minute reads best. |
 | `width` | integer (≥ 240, ≤ 1400) | `1200` | Image width in pixels (240-1400, default 1200). |
 | `height` | integer (≥ 160, ≤ 1400) | `480` | Image height in pixels (160-1400, default 480). |
 | `save` | boolean | `false` | Also write the PNG as a new file in the output directory (path in 'files'). |
 
 ### TimeRange
 
-A half-open audio window `[start, end)` in seconds.
+A half-open audio window `[start_sec, end_sec)` in seconds.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start` | number (≥ 0) or string | required | Window start, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'; must be after start. |
+| `start_sec` | number (≥ 0) | required | Window start in seconds from the file start. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. Clipped to the file length. |

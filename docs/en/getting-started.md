@@ -1,27 +1,20 @@
 # Getting started
 
-The server is installed from source. Its theory engine, libcantus, is taken from a sibling checkout until its Python package is published, so the two repositories sit side by side and libcantus's shared library is built first.
+The server is a Python package. It depends on libsonare 2.x for audio and on libcantus for music theory, and pip installs both from PyPI.
 
 ## Requirements
 
 - macOS or Linux.
 - Python 3.11 or later (see `requires-python` in `pyproject.toml`).
-- [rye](https://rye.astral.sh/) to create the virtual environment.
-- CMake and a C++ compiler, to build the libcantus shared library.
 - Optional: `ffmpeg` on `PATH`, to read formats beyond WAV, MP3, FLAC, Ogg, Opus and AIFF and to write M4A ([Audio formats](audio-formats.md)).
 
-libsonare comes from PyPI as a wheel and needs no build.
+Both libraries ship as wheels with their native code, so nothing is compiled.
 
 ## Install
 
 ```sh
-git clone https://github.com/libraz/libcantus.git
-git clone https://github.com/libraz/libsonare-mcp.git
-
-cd libcantus
-make build-shared        # builds build-shared/libcantus.{dylib,so}
-cd ../libsonare-mcp
-rye sync                 # creates .venv with libsonare, libcantus and the server
+python -m venv .venv
+.venv/bin/pip install libsonare-mcp
 ```
 
 Check the install:
@@ -32,7 +25,11 @@ Check the install:
 
 The engines load on first use. Once the server is registered, `music_capabilities` reports the libsonare and libcantus versions, or the reason libcantus could not be loaded.
 
-The server runs from this virtual environment. The launch command a client needs is the absolute path of `.venv/bin/python` with `-m libsonare_mcp`; `init` below writes exactly that.
+## Run the server
+
+The server speaks MCP over stdio, so a client starts it; there is nothing to leave running. The launch command is the absolute path of `.venv/bin/python` with `-m libsonare_mcp`, and the registration below writes exactly that. `uvx libsonare-mcp` starts the same server without an install, for a client entry that runs `uvx` with the argument `libsonare-mcp`.
+
+To work on the server itself, clone it next to libsonare and libcantus, build libcantus's shared library with `make build-shared` there, and run `rye sync` in this repository.
 
 ## Register the server with a client
 
@@ -94,23 +91,22 @@ Ask the client in plain words; the tool descriptions tell the model which tool f
 | "Show me a spectrogram of the first 30 seconds." | `audio_visualize` |
 | "Master it to −14 LUFS with a −1 dBTP ceiling." | `audio_master` |
 | "Play the result from 0:30 to 1:00." | `audio_play` |
-| "Make an 8-bar backing in A minor and render it." | `midi_compose`, then `midi_render` |
+| "Make an 8-bar backing in A minor and render it." | `midi_compose`, then `project_render` |
 
-Written files go to `./sonare-out/` under the directory the client started the server in, unless `SONARE_MCP_OUTPUT_DIR` says otherwise ([Files and the output directory](files-and-output.md)). When something does not open or a format is refused, `music_capabilities` reports the versions, the readable and writable formats, whether ffmpeg was found, the output directory and the limits in effect.
+Written files go to `./sonare-out/` under the directory the client started the server in, unless `SONARE_MCP_OUTPUT_DIR` says otherwise ([Files and the output directory](files-and-output.md)). The same environment holds the input limits, such as `SONARE_MCP_MAX_SECONDS` ([Configuration](configuration.md)). When something does not open or a format is refused, `music_capabilities` reports the versions, the readable and writable formats, whether ffmpeg was found, the output directory and the limits in effect.
 
 A call and its result, as the model sees them:
 
 ```json
-{"path": "click.wav", "ops": [{"op": "trim", "start": 0, "end": "0:04"}, {"op": "fade_out", "seconds": 1}], "format": "mp3"}
+{"path": "click.wav", "ops": [{"op": "trim", "start_sec": 0, "end_sec": 4}, {"op": "fadeOut", "duration_sec": 1}], "format": "mp3"}
 ```
 
 ```json
 {
-  "summary": "Applied trim, fade_out; wrote /home/me/sonare-out/click.edit.trim-fade.mp3 (4.000 s, 1 ch, 48000 Hz).",
-  "input": {"format": "wav", "duration": 16.0, "sample_rate": 48000, "channels": 1},
+  "summary": "Applied trim, fadeOut; wrote /home/me/sonare-out/click.edit.trim-fade.mp3 (4.000 s, 1 ch, 48000 Hz).",
   "applied": [
-    {"op": "trim", "start": 0.0, "end": 4.0},
-    {"op": "fade_out", "seconds": 1.0, "curve": "equal_power"}
+    {"op": "trim", "start_sec": 0.0, "end_sec": 4.0},
+    {"op": "fadeOut", "duration_sec": 1.0, "curve": "equalPower"}
   ],
   "files": [{"path": "/home/me/sonare-out/click.edit.trim-fade.mp3", "kind": "audio", "format": "mp3", "duration": 4.0, "sample_rate": 48000, "channels": 1}],
   "warnings": []
@@ -122,5 +118,3 @@ A call and its result, as the model sees them:
 - [Tools and how to choose](tools.md) — which tool does what, and the usual chains.
 - [Tool reference](tools/index.md) — every parameter of every tool.
 - [Configuration](configuration.md) — the environment variables.
-
-Once libsonare-mcp and libcantus are on PyPI, `uvx libsonare-mcp` is planned to replace the source install.

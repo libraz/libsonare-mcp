@@ -2,29 +2,31 @@
 
 # `audio_vocal`
 
-**Correct or change a voice** · tool 21 of 32 · family `audio_*` · [all tools](index.md)
+**Correct or change a voice** · tool 20 of 34 · family `audio_*` · [all tools](index.md)
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Edits the pitch of a vocal or other single melodic line. Mode 'autotune' snaps notes to a scale (detected or named key) with a strength and retune speed; 'tune_to_midi' moves each sung note onto the matching note of a reference melody from a .mid or score file; 'voice_change' shifts pitch and formants or applies a voice preset. The result reports the measured pitch change in cents. Use it for 'fix the pitch', 'tune this vocal to the melody', 'make the voice deeper' or 'robot voice'. Do not use it to measure intonation without changing the audio (use audio_pitch), for general EQ or effects (use audio_process) or to transpose a whole mix (use audio_edit pitch_shift). Stereo input is processed as its mono downmix. Example: {"path": "take.wav", "mode": "autotune", "autotune": {"key": "A minor", "strength": 0.8}}.
+Edits the pitch of a vocal or other single melodic line and writes a new file. Mode 'autotune' snaps notes to a scale (detected or named key); 'tuneToMidi' moves each sung note onto the matching note of a reference .mid; 'voiceChange' shifts pitch and formants or applies a voice preset; 'editNotes' detects the notes and moves, transposes, re-gains or mutes chosen ones in one call (a dry run lists the notes and their indices). The result reports the measured pitch change in cents. To put an edited take back into a project, pass the output to project_edit 'setClipSource'. Do not use it to measure intonation (audio_pitch), for EQ or effects (audio_process) or to transpose a whole mix (audio_edit). Stereo input is processed as its mono downmix. Example: {"path": "take.wav", "mode": "editNotes", "edit_notes": {"edits": [{"note_index": 3, "target_midi": 64}]}}.
 
 ## Parameters
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
+| `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `format` | one of `"wav"`, `"flac"`, `"ogg"`, `"opus"`, `"mp3"`, `"aiff"`, `"m4a"` | optional | Output format: wav, flac, ogg (Vorbis), opus, mp3, aiff, or m4a (AAC, needs ffmpeg). Default: the explicit output's extension, else the input's format, else wav. |
-| `bit_depth` | one of `16`, `24`, `"32f"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or '32f' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
+| `bit_depth` | one of `16`, `24`, `"float32"` | optional | PCM bit depth for wav/flac/aiff: 16, 24 or 'float32' (32-bit float; not flac). Default: the input's depth, else 24. Excludes quality. |
 | `quality` | number (≥ 0.0, ≤ 1.0) | optional | Lossy encoder setting for ogg/opus/mp3, 0..1 (soundfile compression_level: 0 = best quality, 1 = smallest file). Default 0.3. Excludes bit_depth. |
 | `sample_rate` | integer (≥ 8000, ≤ 384000) | optional | Output sample rate in Hz; the audio is resampled when it differs. Default: the input's rate. Opus is always 48000. |
 | `overwrite` | boolean | `false` | Replace an existing output file. Without it an existing file is an error. |
 | `dry_run` | boolean | `false` | Report the resolved output plan and paths without processing or writing. |
 | `output` | string | optional | Output file path. Default: an auto-named new file '&lt;input stem>.&lt;tool>.&lt;ext>' in the output directory. |
-| `path` | string | required | Input audio file path (a vocal or other monophonic line). |
-| `mode` | one of `"autotune"`, `"tune_to_midi"`, `"voice_change"` | required | 'autotune' snaps pitch to a scale, 'tune_to_midi' follows a reference melody, 'voice_change' shifts pitch and formants or applies a voice preset. |
+| `path` | string | required | Input audio file path: a vocal or other single line (editNotes with polyphonic also takes chords). |
+| `mode` | one of `"autotune"`, `"tuneToMidi"`, `"voiceChange"`, `"editNotes"` | required | 'autotune' snaps pitch to a scale, 'tuneToMidi' follows a reference melody, 'voiceChange' shifts pitch and formants or applies a voice preset, 'editNotes' moves, shifts or mutes individual detected notes. |
 | `autotune` | [AutotuneOptions](#autotuneoptions) | optional | Options for mode 'autotune' (all optional). |
-| `tune_to_midi` | [TuneToMidiOptions](#tunetomidioptions) | optional | Options for mode 'tune_to_midi'; 'reference' is required. |
-| `voice_change` | [VoiceChangeOptions](#voicechangeoptions) | optional | Options for mode 'voice_change'; a preset or a shift is required. |
-| `range` | [TimeRange](#timerange) | optional | Only process this window {start, end}; the output contains just the window. Times are seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. Default: the whole file. |
+| `tune_to_midi` | [TuneToMidiOptions](#tunetomidioptions) | optional | Options for mode 'tuneToMidi'; 'reference' is required. |
+| `voice_change` | [VoiceChangeOptions](#voicechangeoptions) | optional | Options for mode 'voiceChange'; a preset or a shift is required. |
+| `edit_notes` | [EditNotesOptions](#editnotesoptions) | optional | Options for mode 'editNotes'; edits are required unless dry_run. |
+| `range` | [TimeRange](#timerange) | optional | Only process this window ({start_sec, end_sec}, in seconds); the output contains just the window. Omit for the whole file. |
 
 ### AutotuneOptions
 
@@ -33,35 +35,65 @@ Options of mode 'autotune'.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `key` | string | `"detect"` | 'detect' to find the key from the audio, or a key such as 'C major' or 'F# minor' (modes: major, minor, dorian, phrygian, lydian, mixolydian, locrian). |
-| `strength` | number (≥ 0.0, ≤ 1.0) | `1.0` | How far each note is pulled to the scale, 0 (untouched) to 1 (full). |
+| `retune_amount` | number (≥ 0.0, ≤ 1.0) | `1.0` | How far each note is pulled to the scale, 0 (untouched) to 1 (full). |
 | `retune_speed_ms` | number (≥ 0.0, ≤ 1000.0) | `20.0` | Retune time constant in ms: 0 snaps instantly (robotic), larger glides. |
+| `target_midi` | number (≥ 0, ≤ 127) | optional | Pull every voiced frame to this one pitch (a MIDI number) instead of a scale; excludes 'key'. |
 
 ### TuneToMidiOptions
 
-Options of mode 'tune_to_midi'.
+Options of mode 'tuneToMidi'.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `reference` | string | required | The melody to follow: a .mid/.midi file or a score .json file path. Its times are measured from the start of the processed audio (the start of 'range'). |
-| `track` | integer (≥ 0) | `0` | 0-based index of the reference track that carries the melody (default 0). |
+| `reference` | string | required | The melody to follow: a .mid/.midi file whose times are on the audio file's own timeline (with 'range', the same seconds as the file, not the window). |
+| `track_index` | integer (≥ 0) | `0` | 0-based track of the .mid file that carries the melody (default 0). |
 | `unmatched_policy` | one of `"leave"`, `"mute"`, `"nearest"` | `"leave"` | What happens to a sung note that overlaps no reference note: 'leave' keeps it as sung, 'mute' silences it, 'nearest' follows the closest reference note. |
 | `max_correction_semitones` | number (≥ 0.0, ≤ 12.0) | `2.0` | Largest correction applied to one note, in semitones (0-12, default 2). |
 
 ### VoiceChangeOptions
 
-Options of mode 'voice_change'.
+Options of mode 'voiceChange'.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `preset` | string | optional | A voice changer preset name (see music_catalog kind 'voice_presets'). Excludes pitch_semitones and formant_factor. |
+| `preset` | string | optional | A voice changer preset name (music_catalog kind 'voicePresets'). Excludes config, pitch_semitones and formant_factor. |
+| `config` | object | optional | A whole voice changer document: retune, formant, eq, gate, compressor, de-esser, reverb, harmony, vocoder, character and pitch correction. Start from a preset's 'document' (music_catalog kind 'voicePresets' with an id) and change fields. Excludes preset, pitch_semitones and formant_factor. |
+| `midi` | string | optional | A .mid/.midi file whose notes play the voice changer (harmony voices, vocoder carrier), on the audio file's own timeline. Needs preset or config. |
+| `track_index` | integer (≥ 0) | `0` | 0-based track of 'midi' that carries the notes (default 0). |
 | `pitch_semitones` | number (≥ -24.0, ≤ 24.0) | optional | Pitch shift in semitones, +-24 (default 0). |
 | `formant_factor` | number (≥ 0.55, ≤ 1.65) | optional | Formant warp 0.55-1.65 applied after the pitch shift, relative to it (1 = formants follow the pitch; default 1). |
 
-### TimeRange
+### EditNotesOptions
 
-A half-open audio window `[start, end)` in seconds.
+Options of mode 'editNotes'.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start` | number (≥ 0) or string | required | Window start, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'. |
-| `end` | number (≥ 0) or string | required | Window end, seconds as a number, or a string 'm:ss', 'm:ss.fff' or 'h:mm:ss'; must be after start. |
+| `edits` | array of [NoteEdit](#noteedit) (≤ 256 items) | optional | Up to 256 note edits, one per note. Leave empty with dry_run to list the detected notes first. |
+| `polyphonic` | boolean | `false` | Detect several simultaneous notes (chords, a piano, a choir) instead of one line. Edits then support target_midi, transpose_semitones, formant_shift_semitones, gain_db and muted. |
+
+### TimeRange
+
+A half-open audio window `[start_sec, end_sec)` in seconds.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `start_sec` | number (≥ 0) | required | Window start in seconds from the file start. |
+| `end_sec` | number (≥ 0) | required | Window end in seconds; must be after start_sec. Clipped to the file length. |
+
+### NoteEdit
+
+The change to one detected note; omitted fields keep the note as sung.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `note_index` | integer (≥ 0) | required | 0-based index into the detected notes (a dry run lists them). |
+| `target_midi` | number (≥ 0, ≤ 127) | optional | Pitch to move the note to, as a MIDI number. |
+| `amount` | number (≥ 0, ≤ 1) | optional | With target_midi: how far to move, 0 to 1 (default 1). |
+| `speed_ms` | number (≥ 0, ≤ 1000.0) | optional | With target_midi: glide time in ms. |
+| `transpose_semitones` | number (≥ -24.0, ≤ 24.0) | optional | Shift the note by this many semitones, on top of any target. |
+| `formant_shift_semitones` | number (≥ -24.0, ≤ 24.0) | optional | Shift the note's formants; libsonare's range is checked per call. |
+| `vibrato_scale` | number (≥ 0, ≤ 4) | optional | Factor on the note's vibrato depth, 0-4. |
+| `drift_scale` | number (≥ 0, ≤ 4) | optional | Factor on the note's slow pitch drift, 0-4. |
+| `gain_db` | number (≥ -120.0, ≤ 24.0) | optional | Gain on the note in dB. |
+| `muted` | boolean | optional | Silence the note. |
