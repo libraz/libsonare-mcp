@@ -51,7 +51,7 @@ MIDI_SUFFIXES = (".mid", ".midi")
 DEFAULT_BAR = {"start_ppq": 0.0, "numerator": 4, "denominator": 4}
 TICKS_PER_QUARTER = 480
 # The SoundFont player reports a release tail of tens of seconds; a render ends this long
-# after the last clip instead.
+# after the last clip instead, until the core reports a tail that matches the audible release.
 SF2_TAIL_SEC = 3.0
 
 RefKind = Literal["audio", "midi", "project"]

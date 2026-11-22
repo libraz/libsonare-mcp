@@ -6,7 +6,7 @@
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Renders a project file, or a .mid file through the General MIDI bank, to a stereo audio file. 'instruments' plays chosen MIDI tracks through a synth preset or patch, the built-in oscillator synth, a SoundFont program or a sampler built from audio files, for this render only; other MIDI tracks play the General MIDI bank. 'range' keeps one window in quarter notes. Use it to hear a project, or before audio_master and the audio\_ measuring tools. It does not master (audio_master). Example: {"source": "song.sonare.json", "instruments": [{"track": "bass", "instrument": {"kind": "synth", "preset": "subBass"}}], "format": "wav"}.
+Renders a project file, or a .mid file through the General MIDI bank, to a stereo audio file. 'instruments' plays chosen MIDI tracks through a synth preset or patch, the built-in oscillator synth, a SoundFont program or a sampler built from audio files, for this render only; other MIDI tracks play the General MIDI bank. A render that plays the General MIDI bank or a SoundFont ends a fixed 3 s after the last clip, so a longer release is cut. 'range' keeps one window in quarter notes. Use it to hear a project, or before audio_master and the audio\_ measuring tools. It does not master (audio_master). Example: {"source": "song.sonare.json", "instruments": [{"track": "bass", "instrument": {"kind": "synth", "preset": "subBass"}}], "format": "wav"}.
 
 ## Parameters
 

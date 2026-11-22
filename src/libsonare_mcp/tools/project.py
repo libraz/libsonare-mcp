@@ -2558,7 +2558,9 @@ def tools() -> list[ToolDef]:
                 "stereo audio file. 'instruments' plays chosen MIDI tracks through a synth "
                 "preset or patch, the built-in oscillator synth, a SoundFont program or a "
                 "sampler built from audio files, for this render only; other MIDI tracks play "
-                "the General MIDI bank. 'range' keeps one window in quarter notes. Use it to "
+                "the General MIDI bank. A render that plays the General MIDI bank or a SoundFont "
+                f"ends a fixed {project.SF2_TAIL_SEC:g} s after the last clip, so a longer release "
+                "is cut. 'range' keeps one window in quarter notes. Use it to "
                 "hear a project, or before audio_master and the audio_ measuring tools. It "
                 "does not master (audio_master). Example: "
                 '{"source": "song.sonare.json", "instruments": [{"track": "bass", '
