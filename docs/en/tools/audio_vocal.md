@@ -6,7 +6,7 @@
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Edits the pitch of a vocal or other single melodic line and writes a new file. Mode 'autotune' snaps notes to a scale (detected or named key); 'tuneToMidi' moves each sung note onto the matching note of a reference .mid; 'voiceChange' shifts pitch and formants or applies a voice preset; 'editNotes' detects the notes and moves, transposes, re-gains or mutes chosen ones in one call (a dry run lists the notes and their indices). The result reports the measured pitch change in cents. To put an edited take back into a project, pass the output to project_edit 'setClipSource'. Do not use it to measure intonation (audio_pitch), for EQ or effects (audio_process) or to transpose a whole mix (audio_edit). Stereo input is processed as its mono downmix. Example: {"path": "take.wav", "mode": "editNotes", "edit_notes": {"edits": [{"note_index": 3, "target_midi": 64}]}}.
+Edits the pitch of a vocal or other single melodic line and writes a new file. Mode 'autoTune' corrects pitch, snapping notes to a scale (detected or named key); 'tuneToMidi' moves each sung note onto the matching note of a reference .mid; 'voiceChange' shifts pitch and formants or applies a voice preset; 'editNotes' detects the notes and moves, transposes, re-gains or mutes chosen ones in one call (a dry run lists the notes and their indices). The result reports the measured pitch change in cents. To put an edited take back into a project, pass the output to project_edit 'setClipSource'. Do not use it to measure intonation (audio_pitch), for EQ or effects (audio_process) or to transpose a whole mix (audio_edit). Stereo input is processed as its mono downmix. Example: {"path": "take.wav", "mode": "editNotes", "edit_notes": {"edits": [{"note_index": 3, "target_midi": 64}]}}.
 
 ## Parameters
 
@@ -21,16 +21,16 @@ Edits the pitch of a vocal or other single melodic line and writes a new file. M
 | `dry_run` | boolean | `false` | Report the resolved output plan and paths without processing or writing. |
 | `output` | string | optional | Output file path. Default: an auto-named new file '&lt;input stem>.&lt;tool>.&lt;ext>' in the output directory. |
 | `path` | string | required | Input audio file path: a vocal or other single line (editNotes with polyphonic also takes chords). |
-| `mode` | one of `"autotune"`, `"tuneToMidi"`, `"voiceChange"`, `"editNotes"` | required | 'autotune' snaps pitch to a scale, 'tuneToMidi' follows a reference melody, 'voiceChange' shifts pitch and formants or applies a voice preset, 'editNotes' moves, shifts or mutes individual detected notes. |
-| `autotune` | [AutotuneOptions](#autotuneoptions) | optional | Options for mode 'autotune' (all optional). |
+| `mode` | one of `"autoTune"`, `"tuneToMidi"`, `"voiceChange"`, `"editNotes"` | required | 'autoTune' corrects pitch to a scale, 'tuneToMidi' follows a reference melody, 'voiceChange' shifts pitch and formants or applies a voice preset, 'editNotes' moves, shifts or mutes individual detected notes. |
+| `auto_tune` | [AutoTuneOptions](#autotuneoptions) | optional | Options for mode 'autoTune' (all optional). |
 | `tune_to_midi` | [TuneToMidiOptions](#tunetomidioptions) | optional | Options for mode 'tuneToMidi'; 'reference' is required. |
 | `voice_change` | [VoiceChangeOptions](#voicechangeoptions) | optional | Options for mode 'voiceChange'; a preset or a shift is required. |
 | `edit_notes` | [EditNotesOptions](#editnotesoptions) | optional | Options for mode 'editNotes'; edits are required unless dry_run. |
 | `range` | [TimeRange](#timerange) | optional | Only process this window ({start_sec, end_sec}, in seconds); the output contains just the window. Omit for the whole file. |
 
-### AutotuneOptions
+### AutoTuneOptions
 
-Options of mode 'autotune'.
+Options of mode 'autoTune' (pitch correction).
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |

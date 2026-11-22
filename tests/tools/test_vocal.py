@@ -177,9 +177,9 @@ async def test_separate_nmf_init_and_stereo(call_tool, tmp_path) -> None:
 # --- audio_vocal ----------------------------------------------------------------------------
 
 
-async def test_vocal_autotune_named_key(call_tool, tmp_path) -> None:
+async def test_vocal_auto_tune_named_key(call_tool, tmp_path) -> None:
     path = write_wav(tmp_path / "flat.wav", voice(MELODY, detune=-0.4))
-    args = {"path": path, "mode": "autotune", "autotune": {"key": "C major", "retune_speed_ms": 0}}
+    args = {"path": path, "mode": "autoTune", "auto_tune": {"key": "C major", "retune_speed_ms": 0}}
     data, result = await call_tool("audio_vocal", args)
     ok(result)
     assert data["key"]["name"] == "C major"
@@ -188,14 +188,14 @@ async def test_vocal_autotune_named_key(call_tool, tmp_path) -> None:
     assert data["pitch_change_cents"]["median_cents"] > 20
 
 
-async def test_vocal_autotune_to_one_midi_pitch(call_tool, melody) -> None:
-    args = {"path": melody, "mode": "autotune", "autotune": {"target_midi": 64.0}}
+async def test_vocal_auto_tune_to_one_midi_pitch(call_tool, melody) -> None:
+    args = {"path": melody, "mode": "autoTune", "auto_tune": {"target_midi": 64.0}}
     data, result = await call_tool("audio_vocal", args)
     ok(result)
     out, sr = read_mono(data["files"][0]["path"])
     for index in (0, 3):
         assert median_midi(out, sr, *note_window(index)) == pytest.approx(64.0, abs=0.2)
-    both = {"path": melody, "mode": "autotune", "autotune": {"target_midi": 64, "key": "C major"}}
+    both = {"path": melody, "mode": "autoTune", "auto_tune": {"target_midi": 64, "key": "C major"}}
     _, result = await call_tool("audio_vocal", both)
     assert "target_midi and key exclude each other" in error_text(result)
 
@@ -394,9 +394,9 @@ async def test_vocal_edit_notes_into_project(call_tool, melody, fx, tmp_path) ->
 
 
 async def test_vocal_rejects_options_of_another_mode(call_tool, melody) -> None:
-    args = {"path": melody, "mode": "autotune", "edit_notes": {"edits": []}}
+    args = {"path": melody, "mode": "autoTune", "edit_notes": {"edits": []}}
     _, result = await call_tool("audio_vocal", args)
-    assert "'edit_notes' options do not apply to mode 'autotune'" in error_text(result)
+    assert "'edit_notes' options do not apply to mode 'autoTune'" in error_text(result)
 
 
 # --- audio_transcribe -----------------------------------------------------------------------

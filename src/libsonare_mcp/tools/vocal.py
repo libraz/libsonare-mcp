@@ -1,8 +1,8 @@
 """Voice tool: audio_vocal.
 
-audio_vocal runs auto-tune, tune-to-MIDI, a voice changer (preset, config document,
-MIDI-driven notes), or per-note edits through a vocal edit session or a polyphonic analysis,
-and reports the measured pitch change in cents from a pYIN track before and after.
+audio_vocal runs pitch correction to a scale, tune-to-MIDI, a voice changer (preset, config
+document, MIDI-driven notes), or per-note edits through a vocal edit session or a polyphonic
+analysis, and reports the measured pitch change in cents from a pYIN track before and after.
 
 Pitch tools work on the mono downmix. Heavy calls run in worker threads and report progress
 per stage.
@@ -77,8 +77,8 @@ def _parse_key(text: str) -> tuple[int, str]:
     return pitch_class % 12, mode.lower()
 
 
-class AutotuneOptions(StrictModel):
-    """Options of mode 'autotune'."""
+class AutoTuneOptions(StrictModel):
+    """Options of mode 'autoTune' (pitch correction)."""
 
     key: str = Field(
         default="detect",
@@ -115,7 +115,7 @@ class AutotuneOptions(StrictModel):
         return value
 
     @model_validator(mode="after")
-    def _one_target(self) -> AutotuneOptions:
+    def _one_target(self) -> AutoTuneOptions:
         if self.target_midi is not None and self.key != "detect":
             raise ValueError("target_midi and key exclude each other; pass one")
         return self
@@ -294,9 +294,9 @@ class EditNotesOptions(StrictModel):
         return value
 
 
-VocalMode = Literal["autotune", "tuneToMidi", "voiceChange", "editNotes"]
+VocalMode = Literal["autoTune", "tuneToMidi", "voiceChange", "editNotes"]
 _GROUPS = {
-    "autotune": "autotune",
+    "autoTune": "auto_tune",
     "tuneToMidi": "tune_to_midi",
     "voiceChange": "voice_change",
     "editNotes": "edit_notes",
@@ -312,13 +312,13 @@ class VocalArgs(AudioWriteArgs, DetailArgs):
     )
     mode: VocalMode = Field(
         description=(
-            "'autotune' snaps pitch to a scale, 'tuneToMidi' follows a reference melody, "
+            "'autoTune' corrects pitch to a scale, 'tuneToMidi' follows a reference melody, "
             "'voiceChange' shifts pitch and formants or applies a voice preset, 'editNotes' "
             "moves, shifts or mutes individual detected notes."
         )
     )
-    autotune: AutotuneOptions | None = Field(
-        default=None, description="Options for mode 'autotune' (all optional)."
+    auto_tune: AutoTuneOptions | None = Field(
+        default=None, description="Options for mode 'autoTune' (all optional)."
     )
     tune_to_midi: TuneToMidiOptions | None = Field(
         default=None, description="Options for mode 'tuneToMidi'; 'reference' is required."
@@ -538,10 +538,10 @@ def _edit_polyphonic_notes(
     return out, facts
 
 
-def _autotune(
-    data: np.ndarray, sr: int, before: Any, opts: AutotuneOptions
+def _auto_tune(
+    data: np.ndarray, sr: int, before: Any, opts: AutoTuneOptions
 ) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
-    """Mode 'autotune': to one pitch (``target_midi``) or to the scale of a key."""
+    """Mode 'autoTune': to one pitch (``target_midi``) or to the scale of a key."""
     if opts.target_midi is not None:
         target = {"midi": opts.target_midi, "name": note_name(round(opts.target_midi))}
         return (
@@ -549,7 +549,7 @@ def _autotune(
             opts.model_dump(exclude={"key"}),
             {"target": target},
         )
-    key: Any = "detect" if opts.key == "detect" else _autotune_key(opts.key)
+    key: Any = "detect" if opts.key == "detect" else _auto_tune_key(opts.key)
     tuned = libsonare.auto_tune(
         cast(Any, data),
         sr,
@@ -565,7 +565,7 @@ def _autotune(
     return np.asarray(tuned.samples, dtype=np.float32), applied, {"key": key_record}
 
 
-def _retune_to(data: np.ndarray, sr: int, before: Any, opts: AutotuneOptions) -> np.ndarray:
+def _retune_to(data: np.ndarray, sr: int, before: Any, opts: AutoTuneOptions) -> np.ndarray:
     """Pull every voiced frame to one MIDI pitch along the measured pYIN track."""
     return np.asarray(
         libsonare.pitch_correct_timevarying(
@@ -619,7 +619,7 @@ def _voice_change_with_notes(
     return np.concatenate(out)[latency : latency + len(data)]
 
 
-def _autotune_key(text: str) -> tuple[libsonare.PitchClass, Any]:
+def _auto_tune_key(text: str) -> tuple[libsonare.PitchClass, Any]:
     pitch_class, mode = _parse_key(text)
     return libsonare.PitchClass(pitch_class), mode
 
@@ -636,9 +636,9 @@ def _vocal_blocking(
     ctx.progress_from_thread(0.1, "analyze")
     before = _pyin(data, sr)
     facts: dict[str, Any] = {}
-    if args.mode == "autotune":
-        ctx.progress_from_thread(0.4, "autotune")
-        out, applied, facts = _autotune(data, sr, before, args.autotune or AutotuneOptions())
+    if args.mode == "autoTune":
+        ctx.progress_from_thread(0.4, "pitch correction")
+        out, applied, facts = _auto_tune(data, sr, before, args.auto_tune or AutoTuneOptions())
     elif args.mode == "tuneToMidi":
         opts_t = cast(TuneToMidiOptions, args.tune_to_midi)
         ctx.progress_from_thread(0.4, "notes")
@@ -831,7 +831,7 @@ async def _vocal(args: VocalArgs, ctx: ToolContext) -> ToolResult:
 
 
 def _vocal_probe(fx: Fixtures) -> dict[str, Any]:
-    return {"path": str(fx.sine_440), "mode": "autotune", "autotune": {"key": "A minor"}}
+    return {"path": str(fx.sine_440), "mode": "autoTune", "auto_tune": {"key": "A minor"}}
 
 
 # --- registry -------------------------------------------------------------------------------
@@ -845,7 +845,8 @@ def tools() -> list[ToolDef]:
             title="Correct or change a voice",
             description=(
                 "Edits the pitch of a vocal or other single melodic line and writes a new "
-                "file. Mode 'autotune' snaps notes to a scale (detected or named key); "
+                "file. Mode 'autoTune' corrects pitch, snapping notes to a scale (detected or "
+                "named key); "
                 "'tuneToMidi' moves each sung note onto the matching note of a reference .mid; "
                 "'voiceChange' shifts pitch and formants or applies a voice preset; "
                 "'editNotes' detects the notes and moves, transposes, re-gains or mutes chosen "

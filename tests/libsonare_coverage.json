@@ -2407,7 +2407,7 @@
  "StreamingRetune": {
   "param": "mode",
   "tool": "audio_vocal",
-  "value": "autotune"
+  "value": "autoTune"
  },
  "StreamingRetune.close": {
   "excluded": "handleLifecycle",
@@ -2416,7 +2416,7 @@
  "StreamingRetune.config": {
   "param": "mode",
   "tool": "audio_vocal",
-  "value": "autotune"
+  "value": "autoTune"
  },
  "StreamingRetune.grain_size_samples": {
   "excluded": "handleLifecycle",
@@ -2434,7 +2434,7 @@
  "StreamingRetune.process_mono": {
   "param": "mode",
   "tool": "audio_vocal",
-  "value": "autotune"
+  "value": "autoTune"
  },
  "StreamingRetune.reset": {
   "excluded": "handleLifecycle",
@@ -2443,7 +2443,7 @@
  "StreamingRetune.set_config": {
   "param": "mode",
   "tool": "audio_vocal",
-  "value": "autotune"
+  "value": "autoTune"
  },
  "StripRef": {
   "param": "op",
@@ -2870,7 +2870,7 @@
  "auto_tune": {
   "param": "mode",
   "tool": "audio_vocal",
-  "value": "autotune"
+  "value": "autoTune"
  },
  "bass_chroma": {
   "param": "features",
