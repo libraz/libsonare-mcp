@@ -62,9 +62,8 @@ class CompareArgs(DetailArgs):
         min_length=MIN_COMPARE_FILES,
         max_length=MAX_COMPARE_FILES,
         description=(
-            f"{MIN_COMPARE_FILES} to {MAX_COMPARE_FILES} audio files. In summary mode the "
-            "first file is the baseline the others are compared against; in reference mode "
-            "the second file is the reference."
+            f"{MIN_COMPARE_FILES} to {MAX_COMPARE_FILES} audio files. In every mode the first "
+            "file is the reference the others are measured against."
         ),
     )
     mode: CompareMode = Field(
@@ -73,9 +72,9 @@ class CompareArgs(DetailArgs):
             "'summary': meters, band balance, tempo and key per file plus differences, "
             "time offset and null residual against the first file. 'reference': exactly two "
             "files; runs the five reference pair analyses (loudness match, tonal balance, "
-            "log-band balance, match-EQ curve, delay) of the first file against the second. "
-            "'align': exactly two files [reference, take]; anchors that place the take under "
-            "the reference timeline, from their chroma. 'similarity': exactly two files; how "
+            "log-band balance, match-EQ curve, delay) of the second file against the first. "
+            "'align': exactly two files; anchors that place the second (a take) under "
+            "the first one's timeline, from their chroma. 'similarity': exactly two files; how "
             "well each stretch of the first file is matched by the second, from chroma "
             "(pitch content only, not timbre)."
         ),
@@ -92,8 +91,8 @@ class CompareArgs(DetailArgs):
         ge=0.0,
         le=1.0,
         description=(
-            "With write_ab: share of the reference in the blend; 0 is the first file alone and "
-            "1 the reference alone."
+            "With write_ab: share of the reference (the first file) in the blend; 0 is the "
+            "second file alone and 1 the reference alone."
         ),
     )
     max_offset_sec: float = Field(
@@ -333,7 +332,7 @@ def _pair_analyses(
         "tonal_balance": band_rows(balance),
         "tonal_balance_log_bands": band_rows(log_bands),
         "match_eq_curve": _eq_curve(eq),
-        # Positive: the first file's content comes later than the reference's.
+        # Positive: the compared file's content comes later than the reference's.
         "delay": {
             "delay_samples": -int(delay.delay_samples),
             "delay_sec": num(-int(delay.delay_samples) / sr, 5),
@@ -378,12 +377,12 @@ async def _compare(args: CompareArgs, ctx: ToolContext) -> ToolResult:
     def work() -> dict[str, Any]:
         rows = [_input_row(b) for b in buffers]
         if args.mode == "reference":
-            pair = _pair_analyses(buffers[0], buffers[1], args.max_offset_sec)
+            pair = _pair_analyses(buffers[1], buffers[0], args.max_offset_sec)
             row = _pair_row(
-                buffers[1],
                 buffers[0],
-                rows[1],
+                buffers[1],
                 rows[0],
+                rows[1],
                 args.max_offset_sec,
                 # _pair_row takes the core's delay, the reported one negated.
                 delay=-pair["delay"]["delay_samples"],
@@ -431,8 +430,8 @@ async def _write_ab(
     buffers: list[audio_io.AudioBuffer],
     warnings: list[str],
 ) -> dict[str, Any]:
-    """The first file, level-matched to the reference, blended with the reference."""
-    first, reference = buffers
+    """The second file, level-matched to the reference (the first), blended with it."""
+    reference, first = buffers
 
     def work() -> tuple[np.ndarray, int]:
         sr, ref_sr = first.sample_rate, reference.sample_rate
@@ -462,7 +461,7 @@ async def _write_ab(
         channels,
         sr,
         source=first.info,
-        stem=ctx.stem or "audio",
+        stem=audio_io.stem(first, "audio"),
         tag=audio_io.output_tag(COMPARE, "ab"),
         warnings=warnings,
     )
@@ -585,13 +584,17 @@ async def _compare_chroma(
 def _compare_summary(args: CompareArgs, out: dict[str, Any], rows: list[dict[str, Any]]) -> str:
     names = [r["path"].rsplit("/", 1)[-1] for r in rows]
     if args.mode == "reference":
-        ref = out["pair"]["reference_loudness"]
-        delay = out["pair"]["delay"]["delay_sec"]
-        return (
-            f"{names[0]} is {-ref['gain_to_match_db']:+.1f} LU relative to the reference "
-            f"{names[1]} ({ref['source_lufs']} vs {ref['reference_lufs']} LUFS); "
-            f"its content is {delay} s later than the reference."
+        # The all-channel integrated loudness, as inputs reports it; the pair analyses
+        # measure mono downmixes.
+        diff = out["differences"][0]
+        lu = diff["loudness_diff_lu"]
+        level = (
+            f"{names[1]} is {lu:+.1f} LU relative to the reference {names[0]} "
+            f"({rows[1]['integrated_lufs']} vs {rows[0]['integrated_lufs']} LUFS)"
+            if lu is not None
+            else f"{names[1]} against the reference {names[0]}: no integrated loudness"
         )
+        return f"{level}; its content is {diff['offset']['offset_sec']} s later than the reference."
     loud = [
         f"{n} {d['loudness_diff_lu']:+.1f} LU"
         for n, d in zip(names[1:], out["differences"], strict=True)
@@ -622,7 +625,7 @@ def tools() -> list[ToolDef]:
                 "aligning the delay, so a value near silence means the files are the same "
                 "audio). In reference mode it takes exactly two files and runs the full "
                 "reference analysis (loudness match, tonal balance, match-EQ curve, delay) of "
-                "the first against the second, as when checking a mix against a reference "
+                "the second against the first, as when checking a mix against a reference "
                 "track or an original against a mastered copy, and can write a level-matched "
                 "blend of the two (write_ab) for listening. Mode align gives the anchors that "
                 "place a take under a reference, and mode similarity shows how well the second "
@@ -630,7 +633,7 @@ def tools() -> list[ToolDef]:
                 "only. Do not use it for one file "
                 "(audio_info, audio_loudness) or to change anything (audio_master matches a "
                 "reference). Example: "
-                '{"paths": ["mix.wav", "reference.wav"], "mode": "reference"}.'
+                '{"paths": ["reference.wav", "mix.wav"], "mode": "reference"}.'
             ),
             input_model=CompareArgs,
             handler=_compare,

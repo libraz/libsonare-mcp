@@ -286,7 +286,7 @@ async def test_compare_reference_mode_runs_all_pair_analyses(fx, tmp_path, call_
     other = _shifted_copy(fx.lowpassed, tmp_path, seconds=0.1, gain=0.5)
     data, result = await call_tool(
         "audio_compare",
-        {"paths": [str(other), str(fx.lowpassed)], "mode": "reference", "detail": "full"},
+        {"paths": [str(fx.lowpassed), str(other)], "mode": "reference", "detail": "full"},
     )
     assert not result.is_error, data
     ref = data["reference"]
@@ -304,6 +304,31 @@ async def test_compare_reference_mode_runs_all_pair_analyses(fx, tmp_path, call_
     assert ref["delay"]["delay_samples"] == data["differences"][0]["offset"]["delay_samples"]
     assert len(ref["tonal_balance"]) == 4
     assert len(ref["match_eq_curve"]) == compare.EQ_CURVE_POINTS
+
+
+async def test_compare_reference_summary_quotes_the_integrated_loudness(fx, call_tool) -> None:
+    """The first file is the reference, and the summary's LUFS are the ones inputs reports."""
+    args = {"paths": [str(fx.progression_c), str(fx.song_am)], "mode": "reference"}
+    data, result = await call_tool("audio_compare", args)
+    assert not result.is_error, data
+    reference, compared = data["inputs"]
+    (diff,) = data["differences"]
+    assert (diff["path"], diff["vs"]) == (compared["path"], reference["path"])
+    assert data["summary"].startswith(
+        f"song_am.wav is {diff['loudness_diff_lu']:+.1f} LU relative to the reference "
+        f"progression_c.wav ({compared['integrated_lufs']} vs {reference['integrated_lufs']} LUFS)"
+    )
+
+
+@pytest.mark.needs_core
+async def test_compare_pair_loudness_is_the_integrated_loudness(fx, call_tool) -> None:
+    """The pair analyses meter every channel, so a stereo file's LUFS agree with inputs."""
+    args = {"paths": [str(fx.progression_c), str(fx.song_am)], "mode": "reference"}
+    data, _ = await call_tool("audio_compare", args)
+    reference, compared = data["inputs"]
+    loudness = data["reference"]["reference_loudness"]
+    assert loudness["source_lufs"] == pytest.approx(compared["integrated_lufs"], abs=0.1)
+    assert loudness["reference_lufs"] == pytest.approx(reference["integrated_lufs"], abs=0.1)
 
 
 async def test_compare_concise_reference_omits_the_long_tables(fx, call_tool) -> None:
@@ -399,7 +424,7 @@ async def test_compare_chroma_modes_need_exactly_two_files(mode, fx, call_tool) 
 
 
 async def test_compare_write_ab_writes_a_loudness_matched_blend(fx, call_tool, output_dir) -> None:
-    args = {"paths": [str(fx.song_am), str(fx.progression_c)], "mode": "reference"}
+    args = {"paths": [str(fx.progression_c), str(fx.song_am)], "mode": "reference"}
     data, result = await call_tool("audio_compare", {**args, "write_ab": True, "ab_mix_ratio": 1.0})
     assert not result.is_error, data
     (entry,) = data["files"]
