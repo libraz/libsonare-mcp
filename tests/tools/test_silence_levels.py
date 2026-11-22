@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ import pytest
 import soundfile as sf
 
 from libsonare_mcp.core import audio_io, processing
+from libsonare_mcp.server import build_server, collect_tools
 from libsonare_mcp.tools import diagnose
 
 pytestmark = pytest.mark.anyio
@@ -26,8 +28,8 @@ QUIET_DBFS = -150.0
 
 @pytest.fixture
 def call_tool(call_tool, module_server):
-    async def call(name: str, arguments: dict[str, Any] | None = None):
-        return await call_tool(name, arguments, server=module_server)
+    async def call(name: str, arguments: dict[str, Any] | None = None, server: Any = None):
+        return await call_tool(name, arguments, server=server or module_server)
 
     return call
 
@@ -127,3 +129,37 @@ def test_a_silent_report_states_silence() -> None:
     silent = processing.measure(np.zeros((2, SR * 2), np.float32), SR)
     sentence = processing.loudness_sentence(processing.report(silent, silent))
     assert sentence.startswith("Loudness silent -> silent,") and "None" not in sentence
+
+
+AUDIO_SUFFIXES = (".wav", ".flac", ".mp3", ".ogg", ".aiff")
+AUDIO_TOOLS = sorted(t.name for t in collect_tools() if t.name.startswith("audio_"))
+
+
+def _onto(value: Any, path: str) -> Any:
+    """``value`` with every existing audio file path in it replaced by ``path``."""
+    if isinstance(value, str) and value.endswith(AUDIO_SUFFIXES) and Path(value).exists():
+        return path
+    if isinstance(value, list):
+        return [_onto(v, path) for v in value]
+    if isinstance(value, dict):
+        return {k: _onto(v, path) for k, v in value.items()}
+    return value
+
+
+@pytest.fixture(scope="module")
+def full_server() -> Any:
+    return build_server()
+
+
+@pytest.mark.parametrize("tool", AUDIO_TOOLS)
+async def test_a_silent_file_reads_as_silence(call_tool, full_server, fx, tmp_path, tool) -> None:
+    silent = _write(tmp_path / "silent.wav", *SIGNALS["silence"](_tone()))
+    probe = next(t for t in collect_tools() if t.name == tool).budget_probe(fx)
+    args = _onto(probe, str(silent))
+    if "dry_run" in args:
+        args["dry_run"] = False
+    text, result = await call_tool(tool, args, server=full_server)
+    assert "internal error" not in str(text), text
+    if not result.is_error:
+        assert "NaN" not in json.dumps(text) and "Infinity" not in json.dumps(text)
+        assert "None" not in text["summary"], text["summary"]

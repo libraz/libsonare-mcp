@@ -12,7 +12,7 @@ import numpy as np
 from pydantic import Field
 
 from ..core import acoustics, audio_io, jobs
-from ..core.response import num
+from ..core.response import num, stated
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -141,8 +141,10 @@ def _estimate_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]
 def _acoustics_summary(mode: str, out: dict[str, Any]) -> str:
     if mode == "ir":
         return (
-            f"RT60 {out['rt60_sec']} s, EDT {out['edt_sec']} s, C50 {out['c50_db']} dB, "
-            f"C80 {out['c80_db']} dB (confidence {out['confidence']})."
+            f"RT60 {stated(out['rt60_sec'], 's', 'not measured')}, "
+            f"EDT {stated(out['edt_sec'], 's', 'not measured')}, "
+            f"C50 {stated(out['c50_db'], 'dB', 'not measured')}, "
+            f"C80 {stated(out['c80_db'], 'dB', 'not measured')} (confidence {out['confidence']})."
         )
     if out["volume_m3"] is None:
         return "The room could not be estimated: no measurable decay."

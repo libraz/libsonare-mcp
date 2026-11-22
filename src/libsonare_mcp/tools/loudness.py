@@ -21,6 +21,7 @@ from ..core.response import (
     Resolution,
     num,
     series_points,
+    stated,
     summary_first,
 )
 from ..core.schema import (
@@ -390,8 +391,9 @@ def _loudness_blocking(
     risky = [p["platform"] for p in measured["platforms"] if p["ceiling_risk"]]
     data: dict[str, Any] = {
         "summary": (
-            f"Integrated {lv['integrated_lufs']} LUFS, loudness range {lv['loudness_range_lu']} "
-            f"LU, true peak {lv['true_peak_dbtp']} dBTP. "
+            f"Integrated {stated(lv['integrated_lufs'], 'LUFS', 'silent')}, loudness range "
+            f"{stated(lv['loudness_range_lu'], 'LU', 'not measured')}, true peak "
+            f"{stated(lv['true_peak_dbtp'], 'dBTP', 'silent')}. "
             + (
                 f"True-peak ceiling risk after normalization on: {', '.join(risky)}."
                 if risky

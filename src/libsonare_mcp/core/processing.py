@@ -17,7 +17,7 @@ from pydantic import Field
 
 from . import audio_io, metering
 from .audio_io import AudioBuffer, AudioWriteArgs
-from .response import num
+from .response import num, stated
 from .schema import ToolContext
 from .timefmt import TimeRange
 
@@ -82,8 +82,7 @@ def loudness_sentence(report: dict[str, Any]) -> str:
 
 
 def _level(value: float | None, unit: str) -> str:
-    """A reported level for a sentence; null means the audio has no energy."""
-    return "silent" if value is None else f"{value} {unit}"
+    return stated(value, unit, "silent")
 
 
 def load(

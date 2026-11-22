@@ -231,5 +231,10 @@ def summary_first(data: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
     return out
 
 
+def stated(value: float | None, unit: str, missing: str) -> str:
+    """A reported number for a summary sentence; ``missing`` says what a null means there."""
+    return missing if value is None else f"{value} {unit}"
+
+
 def round_to(value: float, digits: int = 3) -> float:
     return round(float(value), digits)
