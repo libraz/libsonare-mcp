@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 import libcantus
 from pydantic import Field, model_validator
 
-from ..core import catalog, jobs
+from ..core import cantus_ops, catalog, jobs
 from ..core.catalog import PLAYABILITY_PROFILES, cantus, instrument_profile
 from ..core.errors import ToolError
 from ..core.piece import (
@@ -33,6 +33,7 @@ from ..core.piece import (
     describe,
     fmt,
     load_piece,
+    midi_file,
     probe_notes,
     smf_bytes,
     summary_first,
@@ -41,10 +42,12 @@ from ..core.piece import (
     write_target,
 )
 from ..core.pitch import PITCH_CLASS_NAMES, note_name
-from ..core.project import PROJECT_SUFFIX, save
+from ..core.project import MAX_TEMPO_BPM, PROJECT_SUFFIX, save
 from ..core.project_midi import replace_notes
 from ..core.schema import (
     DEFAULT_VELOCITY,
+    MAX_OPS,
+    MAX_SEED,
     Fixtures,
     PpqRange,
     StrictModel,
@@ -55,17 +58,17 @@ from ..core.schema import (
 
 EDIT = "midi_edit"
 
-MAX_SEED = 0xFFFFFFFF
-MAX_OPS = 64
-GRID_PATTERN = r"^1/(1|2|4|8|16|32|64)[t.]?$"
+_GRID_BODY = r"1/(1|2|4|8|16|32|64)"
+GRID_PATTERN = rf"^{_GRID_BODY}[t.]?$"
 GROOVE_PATTERN = r"^1/(4|8|16|32|64)$|^1/(8|16|32)t$"
 INTERVAL_PATTERN = r"^-?(?:P|M|m|AA|A|dd|d)[1-9][0-9]*$"
 FOLD_INSTRUMENTS = tuple(n for n in PLAYABILITY_PROFILES if n != "drums")
 _LETTER_PC = (0, 2, 4, 5, 7, 9, 11)
-_GRID = re.compile(r"^1/(1|2|4|8|16|32|64)([t.]?)$")
+_GRID = re.compile(rf"^{_GRID_BODY}([t.]?)$")
 _PITCHED_OPS = ("transpose", "transform", "arpeggiate", "foldToRange", "splitByPitch", "setProgram")
 # Ops that change tracks or maps: a .mid is rebuilt from its notes, a project is refused.
 _STRUCTURE_OPS = ("mergeTracks", "splitByPitch", "retime", "setTempo", "setProgram")
+# libcantus modeMask12 of the natural minor scale (pitch classes 0 2 3 5 7 8 10).
 MINOR_MASK = 1453
 
 NAMING_ALLOW: dict[str, str] = {
@@ -323,7 +326,7 @@ class SetTempoOp(StrictModel):
     op: Literal["setTempo"] = Field(description="Operation name: 'setTempo'.")
     tempo_bpm: float = Field(
         gt=0,
-        le=1000,
+        le=MAX_TEMPO_BPM,
         allow_inf_nan=False,
         description="Quarter notes per minute for the whole piece, whatever 'track' selects.",
     )
@@ -413,15 +416,7 @@ def _grid_ppq(text: str) -> float:
 
 
 def _events(rows: list[Note]) -> list[dict[str, Any]]:
-    return [
-        {
-            "pitch": n["pitch"],
-            "startBeat": n["start_ppq"],
-            "durationBeat": n["length_ppq"],
-            "velocity": n["velocity"],
-        }
-        for n in rows
-    ]
+    return [cantus_ops.note_event(n) for n in rows]
 
 
 def _from_events(events: list[dict[str, Any]], channel: int) -> list[Note]:
@@ -563,6 +558,10 @@ def _lib_error(where: str, exc: libcantus.CantusError) -> ToolError:
     )
 
 
+Handled = tuple[list[Part], str]
+"""What an op handler reports: the tracks it touched and a detail line."""
+
+
 @dataclass
 class _State:
     """The parts being edited plus what the ops report."""
@@ -613,7 +612,7 @@ class _State:
         self.applied.append(row)
 
 
-def _transpose(op: TransposeOp, st: _State, parts: list[Part], where: str) -> str:
+def _transpose(op: TransposeOp, st: _State, parts: list[Part], where: str) -> Handled:
     lc = cantus()
     if op.to_key is not None:
         target, _ = _key_pc(op.to_key)
@@ -631,7 +630,7 @@ def _transpose(op: TransposeOp, st: _State, parts: list[Part], where: str) -> st
                     p.notes,
                     lambda pitch, d=degrees: lc.shift_by_scale_degrees(pitch, d, key),
                 )
-            return f"{op.interval} diatonic ({degrees:+d} degrees)"
+            return parts, f"{op.interval} diatonic ({degrees:+d} degrees)"
         steps = interval["semitones"]
         label = f"{op.interval} ({steps:+d} semitones)"
     else:
@@ -640,10 +639,10 @@ def _transpose(op: TransposeOp, st: _State, parts: list[Part], where: str) -> st
         label = f"{steps:+d} semitones"
     for p in parts:
         p.notes = _shift(where, p.notes, lambda pitch, s=steps: pitch + s)
-    return label
+    return parts, label
 
 
-def _humanize(op: HumanizeOp, st: _State, parts: list[Part]) -> str:
+def _humanize(op: HumanizeOp, st: _State, parts: list[Part], where: str) -> Handled:
     lc = cantus()
     meter = st.meter()
     for p in parts:
@@ -660,10 +659,10 @@ def _humanize(op: HumanizeOp, st: _State, parts: list[Part]) -> str:
             return _from_events(moved, channel)
 
         p.notes = _per_channel(p.notes, run)
-    return f"timing +-{fmt(op.timing_ppq)} quarter notes, seed {op.seed}"
+    return parts, f"timing +-{fmt(op.timing_ppq)} quarter notes, seed {op.seed}"
 
 
-def _groove(op: GrooveOp, st: _State, parts: list[Part], where: str) -> str:
+def _groove(op: GrooveOp, st: _State, parts: list[Part], where: str) -> Handled:
     lc = cantus()
     donor = load_piece(EDIT, op.reference)
     own, theirs = st.meter(), donor.meter[0]
@@ -685,10 +684,10 @@ def _groove(op: GrooveOp, st: _State, parts: list[Part], where: str) -> str:
                 lc.apply_groove_template(_events(group), template, own), channel
             ),
         )
-    return f"feel of the source on a {op.subdivision} grid"
+    return parts, f"feel of the source on a {op.subdivision} grid"
 
 
-def _merge(op: MergeTracksOp, st: _State, where: str) -> tuple[list[Part], str]:
+def _merge(op: MergeTracksOp, st: _State, parts: list[Part], where: str) -> Handled:
     if op.tracks is not None:
         picked = [p for ref in op.tracks for p in st.piece.pick(EDIT, ref)]
     else:
@@ -712,7 +711,7 @@ def _merge(op: MergeTracksOp, st: _State, where: str) -> tuple[list[Part], str]:
     return [keep], f"{len(pool)} tracks into '{keep.name}'"
 
 
-def _split(op: SplitByPitchOp, st: _State, parts: list[Part]) -> str:
+def _split(op: SplitByPitchOp, st: _State, parts: list[Part], where: str) -> Handled:
     next_id = max(p.id for p in st.piece.parts) + 1
     for p in parts:
         high = Part(
@@ -725,10 +724,10 @@ def _split(op: SplitByPitchOp, st: _State, parts: list[Part]) -> str:
         p.name, p.notes = f"{p.name} low", [x for x in p.notes if x["pitch"] < op.pitch]
         for rows in (st.piece.parts, st.selected):
             rows.insert(rows.index(p) + 1, high)
-    return f"at {note_name(op.pitch)}"
+    return parts, f"at {note_name(op.pitch)}"
 
 
-def _retime(op: RetimeOp, st: _State, parts: list[Part]) -> str:
+def _retime(op: RetimeOp, st: _State, parts: list[Part], where: str) -> Handled:
     f = op.factor_ratio
     for p in parts:
         p.notes = _sorted(
@@ -745,7 +744,7 @@ def _retime(op: RetimeOp, st: _State, parts: list[Part]) -> str:
             "retime stretched only the selected tracks; the tempo map and time signatures "
             "are unchanged"
         )
-    return f"x{fmt(f)}"
+    return parts, f"x{fmt(f)}"
 
 
 def _project_refusal(where: str, op: str) -> ToolError:
@@ -756,6 +755,80 @@ def _project_refusal(where: str, op: str) -> ToolError:
     )
 
 
+def _apply_set_tempo(op: SetTempoOp, st: _State, parts: list[Part], where: str) -> Handled:
+    st.piece.tempo = [{"start_ppq": 0.0, "tempo_bpm": op.tempo_bpm}]
+    return [], f"{fmt(op.tempo_bpm)} BPM"
+
+
+def _apply_set_program(op: SetProgramOp, st: _State, parts: list[Part], where: str) -> Handled:
+    for p in parts:
+        p.program = op.program
+    return parts, f"program {op.program}"
+
+
+def _apply_quantize(op: QuantizeOp, st: _State, parts: list[Part], where: str) -> Handled:
+    for p in parts:
+        p.notes = _quantize(p.notes, _grid_ppq(op.grid), op.strength_ratio, op.swing_ratio)
+    return parts, f"grid {op.grid}, strength {fmt(op.strength_ratio)}"
+
+
+def _apply_velocity(op: VelocityOp, st: _State, parts: list[Part], where: str) -> Handled:
+    for p in parts:
+        p.notes = _velocity(p.notes, op)
+    return parts, "scale" if op.scale_ratio is not None else "set" if op.velocity else "compress"
+
+
+def _apply_filter(op: FilterOp, st: _State, parts: list[Part], where: str) -> Handled:
+    low = op.pitch_min if op.pitch_min is not None else 0
+    high = op.pitch_max if op.pitch_max is not None else 127
+    start, end = (op.range.start_ppq, op.range.end_ppq) if op.range else (0.0, math.inf)
+    before = sum(len(p.notes) for p in parts)
+    for p in parts:
+        p.notes = [
+            x for x in p.notes if low <= x["pitch"] <= high and start <= x["start_ppq"] < end
+        ]
+    return parts, f"kept {sum(len(p.notes) for p in parts)} of {before} notes"
+
+
+def _apply_fold(op: FoldToRangeOp, st: _State, parts: list[Part], where: str) -> Handled:
+    catalog.require_name(f"{EDIT}: {where}", "instrument", op.instrument, FOLD_INSTRUMENTS)
+    profile = instrument_profile(EDIT, op.instrument)
+    lc = cantus()
+    for p in parts:
+        p.notes = _shift(where, p.notes, lambda pitch: lc.fold_into_range(pitch, profile))
+    return parts, f"into the {op.instrument} range"
+
+
+def _apply_transform(op: TransformOp, st: _State, parts: list[Part], where: str) -> Handled:
+    for p in parts:
+        p.notes = _transform(where, p.notes, op)
+    return parts, op.kind
+
+
+def _apply_arpeggiate(op: ArpeggiateOp, st: _State, parts: list[Part], where: str) -> Handled:
+    for p in parts:
+        p.notes = _arpeggiate(p.notes, op.pattern, _grid_ppq(op.rate))
+    return parts, f"{op.pattern} at {op.rate}"
+
+
+_HANDLERS: dict[type, Callable[[Any, _State, list[Part], str], Handled]] = {
+    TransposeOp: _transpose,
+    QuantizeOp: _apply_quantize,
+    HumanizeOp: _humanize,
+    VelocityOp: _apply_velocity,
+    FilterOp: _apply_filter,
+    FoldToRangeOp: _apply_fold,
+    TransformOp: _apply_transform,
+    ArpeggiateOp: _apply_arpeggiate,
+    GrooveOp: _groove,
+    MergeTracksOp: _merge,
+    SplitByPitchOp: _split,
+    RetimeOp: _retime,
+    SetTempoOp: _apply_set_tempo,
+    SetProgramOp: _apply_set_program,
+}
+
+
 def _apply(n: int, op: Any, st: _State) -> None:
     """Apply op number ``n`` to the selected parts of ``st``."""
     where = f"ops[{n}] ({op.op})"
@@ -763,60 +836,7 @@ def _apply(n: int, op: Any, st: _State) -> None:
         if st.piece.kind == "project":
             raise _project_refusal(where, op.op)
         st.restructured = True
-    parts = st.parts_for(op.op)
-    if isinstance(op, MergeTracksOp):
-        parts, detail = _merge(op, st, where)
-    elif isinstance(op, SplitByPitchOp):
-        detail = _split(op, st, parts)
-    elif isinstance(op, RetimeOp):
-        detail = _retime(op, st, parts)
-    elif isinstance(op, SetTempoOp):
-        st.piece.tempo = [{"start_ppq": 0.0, "tempo_bpm": op.tempo_bpm}]
-        parts, detail = [], f"{fmt(op.tempo_bpm)} BPM"
-    elif isinstance(op, SetProgramOp):
-        for p in parts:
-            p.program = op.program
-        detail = f"program {op.program}"
-    elif isinstance(op, TransposeOp):
-        detail = _transpose(op, st, parts, where)
-    elif isinstance(op, QuantizeOp):
-        for p in parts:
-            p.notes = _quantize(p.notes, _grid_ppq(op.grid), op.strength_ratio, op.swing_ratio)
-        detail = f"grid {op.grid}, strength {fmt(op.strength_ratio)}"
-    elif isinstance(op, HumanizeOp):
-        detail = _humanize(op, st, parts)
-    elif isinstance(op, VelocityOp):
-        for p in parts:
-            p.notes = _velocity(p.notes, op)
-        detail = "scale" if op.scale_ratio is not None else "set" if op.velocity else "compress"
-    elif isinstance(op, FilterOp):
-        low = op.pitch_min if op.pitch_min is not None else 0
-        high = op.pitch_max if op.pitch_max is not None else 127
-        start, end = (op.range.start_ppq, op.range.end_ppq) if op.range else (0.0, math.inf)
-        before = sum(len(p.notes) for p in parts)
-        for p in parts:
-            p.notes = [
-                x for x in p.notes if low <= x["pitch"] <= high and start <= x["start_ppq"] < end
-            ]
-        detail = f"kept {sum(len(p.notes) for p in parts)} of {before} notes"
-    elif isinstance(op, FoldToRangeOp):
-        catalog.require_name(f"{EDIT}: {where}", "instrument", op.instrument, FOLD_INSTRUMENTS)
-        profile = instrument_profile(EDIT, op.instrument)
-        lc = cantus()
-        for p in parts:
-            p.notes = _shift(where, p.notes, lambda pitch: lc.fold_into_range(pitch, profile))
-        detail = f"into the {op.instrument} range"
-    elif isinstance(op, TransformOp):
-        for p in parts:
-            p.notes = _transform(where, p.notes, op)
-        detail = op.kind
-    elif isinstance(op, ArpeggiateOp):
-        for p in parts:
-            p.notes = _arpeggiate(p.notes, op.pattern, _grid_ppq(op.rate))
-        detail = f"{op.pattern} at {op.rate}"
-    else:
-        assert isinstance(op, GrooveOp)
-        detail = _groove(op, st, parts, where)
+    parts, detail = _HANDLERS[type(op)](op, st, st.parts_for(op.op), where)
     st.record(n, op.op, parts, detail)
 
 
@@ -825,7 +845,7 @@ def _apply_all(piece: Piece, selected: list[Part], ops: list[Any], ctx: ToolCont
     report = jobs.thread_progress(ctx, 0.1, 0.8)
     for n, op in enumerate(ops):
         jobs.stop_if_canceled(ctx)
-        report(n / max(len(ops), 1), op.op)
+        report(n / len(ops), op.op)
         try:
             _apply(n, op, st)
         except libcantus.CantusError as exc:
@@ -839,7 +859,7 @@ def _edit_blocking(
     piece = load_piece(ctx.tool, args.source)
     selected = piece.pick(ctx.tool, args.track)
     before = {p.id: [dict(n) for n in p.notes] for p in piece.parts}
-    state = _apply_all(piece, selected, list(args.ops), ctx)
+    state = _apply_all(piece, selected, args.ops, ctx)
     return piece, state, before
 
 
@@ -873,7 +893,7 @@ async def _edit(args: MidiEditInput, ctx: ToolContext) -> ToolResult:
         out = write_target(ctx.tool, args, piece.stem, "edit")
         if not args.dry_run:
             write_bytes(ctx.tool, out, data)
-        files = [{"path": str(out.path), "kind": "midi", "format": "mid"}]
+        files = [midi_file(out.path)]
     warnings = [*piece.warnings, *st.warnings]
     if piece.kind == "midi" and st.restructured:
         warnings.append(

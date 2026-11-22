@@ -48,7 +48,7 @@ Whether a part can be played on an instrument.
 | `kind` | `"playability"` | required | Check name: 'playability'. |
 | `source` | string or array of [InlineTrack](#inlinetrack) (1 to 64 items) | required | A .mid file, a project file (.sonare.json) or inline tracks [{name?, program?, channel?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. The drums instrument reads the drum notes, the others the non-drum notes. |
 | `instrument` | string | required | Instrument: bass4, bass5, guitar, guitarDropD, drums. |
-| `tempo_bpm` | number (> 0, ≤ 1000) | `120.0` | Tempo for the timing checks. |
+| `tempo_bpm` | number (> 0, ≤ 1000.0) | `120.0` | Tempo for the timing checks. |
 
 ### VoiceLeadingCheck
 

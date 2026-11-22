@@ -161,7 +161,7 @@ Replace the tempo map with one constant tempo.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `op` | `"setTempo"` | required | Operation name: 'setTempo'. |
-| `tempo_bpm` | number (> 0, ≤ 1000) | required | Quarter notes per minute for the whole piece, whatever 'track' selects. |
+| `tempo_bpm` | number (> 0, ≤ 1000.0) | required | Quarter notes per minute for the whole piece, whatever 'track' selects. |
 
 ### SetProgramOp
 

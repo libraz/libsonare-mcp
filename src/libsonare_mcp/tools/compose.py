@@ -21,24 +21,33 @@ import libcantus
 import libsonare
 from pydantic import Field, model_validator
 
-from ..core import audio_io, jobs, paths
+from ..core import audio_io, cantus_ops, jobs
 from ..core.catalog import DRUM_STYLES, cantus, list_entries, require_name
 from ..core.errors import ToolError, not_supported
 from ..core.leadsheet import Component, Leadsheet, derive_leadsheet
+from ..core.piece import (
+    OutputArgs,
+    check_mid_name,
+    derived_record,
+    midi_file,
+    write_bytes,
+    write_target,
+)
 from ..core.pitch import PITCH_CLASS_NAMES
 from ..core.project import (
     DEFAULT_TEMPO_BPM,
+    MAX_TEMPO_BPM,
     default_tempo,
     load,
     project_stem,
     reference_kind,
     seconds_to_ppq_fn,
 )
-from ..core.project_midi import MidiPart, notes, smf_bytes
+from ..core.project_midi import DEFAULT_BAR, MidiPart, bar_length_ppq, notes, smf_bytes
 from ..core.schema import (
     DEFAULT_VELOCITY,
     DRUM_CHANNEL,
-    DetailArgs,
+    MAX_SEED,
     Fixtures,
     InlineSource,
     InlineTrack,
@@ -50,8 +59,9 @@ from ..core.schema import (
 )
 
 TOOL = "midi_compose"
-MAX_SEED = 0xFFFFFFFF
 MAX_BARS = 128
+# Chord symbols the summary lists before it elides the rest.
+SHOWN_CHORDS = 16
 PARTS = (
     "progression",
     "bass",
@@ -76,7 +86,10 @@ BACKING_STYLES = {
     "rock": ("standard", "rootFifth"),
 }
 DEFAULT_KEY = "C major"
-DEFAULT_METER = {"numerator": 4, "denominator": 4}
+DEFAULT_METER = {
+    "numerator": int(DEFAULT_BAR["numerator"]),
+    "denominator": int(DEFAULT_BAR["denominator"]),
+}
 DEFAULT_BARS = 4
 DEFAULT_PROGRESSION_STYLE = "minimal"
 DEFAULT_VOICING_STYLE = "close"
@@ -143,7 +156,7 @@ class ChordArg(StrictModel):
         return self
 
 
-class MidiComposeInput(DetailArgs):
+class MidiComposeInput(OutputArgs):
     """Arguments of midi_compose."""
 
     part: Literal[*PARTS] = Field(  # type: ignore[valid-type]
@@ -180,7 +193,7 @@ class MidiComposeInput(DetailArgs):
     tempo_bpm: float | None = Field(
         default=None,
         gt=0,
-        le=1000,
+        le=MAX_TEMPO_BPM,
         description="Constant tempo in quarter notes per minute, written into the file. "
         "Default: the context's tempo map, else 120.",
     )
@@ -203,13 +216,6 @@ class MidiComposeInput(DetailArgs):
         description="Melody for counterMelody and harmonize (required there) and optionally "
         "melody (as the reference to derive from): inline tracks, or the path of a .mid or "
         "project file. The first non-drum track with notes is used.",
-    )
-    output: str | None = Field(
-        default=None,
-        description="Output .mid path. Omit to auto-name a file in the output directory.",
-    )
-    overwrite: bool = Field(
-        default=False, description="Replace an existing file at 'output' (default false)."
     )
     dry_run: bool = Field(
         default=False,
@@ -242,8 +248,7 @@ class MidiComposeInput(DetailArgs):
             )
         if self.style is not None and part in ("melody", "rhythm"):
             raise ValueError(f"part '{part}' has no styles; drop 'style'")
-        if self.output is not None and Path(self.output).suffix.lower() not in (".mid", ".midi"):
-            raise ValueError(f"output '{self.output}' must end in .mid; change the extension")
+        check_mid_name(self.output)
         return self
 
 
@@ -259,13 +264,9 @@ def _key_text(row: dict[str, Any]) -> str | None:
     return None if tonic is None or mode in (None, "unknown") else f"{tonic} {mode}"
 
 
-def _bar_ppq(meter: dict[str, int]) -> float:
-    return meter["numerator"] * 4.0 / meter["denominator"]
-
-
 def _bars_for(length_ppq: float, meter: dict[str, int]) -> int:
     """Whole bars needed to hold ``length_ppq`` (at least one)."""
-    return max(1, math.ceil(length_ppq / _bar_ppq(meter) - 1e-9))
+    return max(1, math.ceil(length_ppq / bar_length_ppq(meter) - 1e-9))
 
 
 def _resolve_key(text: str) -> dict[str, Any]:
@@ -282,31 +283,8 @@ def _resolve_key(text: str) -> dict[str, Any]:
 def _resolve_piece_key(piece: _Piece) -> dict[str, Any]:
     """The piece's resolved key; the piece's key text becomes its canonical name."""
     key = _resolve_key(piece.key)
-    piece.key = _key_name(key)
+    piece.key = cantus_ops.key_label(key)
     return key
-
-
-def _key_name(resolved: dict[str, Any]) -> str:
-    """A key name such as 'C major' from resolved key data."""
-    lib = cantus()
-    modes = {
-        "major": "major",
-        "natural": "minor",
-        "harmonic": "harmonic minor",
-        "melodic": "melodic minor",
-    }
-    mode = modes.get(resolved["variant"])
-    if mode is None:
-        mask = resolved["scale"]["modeMask12"]
-        mode = next(
-            (n for n in lib.NAMED_SCALES if lib.scale_by_name(n, 0)["modeMask12"] == mask),
-            "modal",
-        )
-    return f"{lib.format_note(resolved['tonic'])} {mode}"
-
-
-def _symbol(chord: dict[str, Any]) -> str:
-    return str(cantus().format_chord_symbol(chord))
 
 
 def _gen_ctx(args: MidiComposeInput, bpm: float) -> dict[str, Any]:
@@ -326,7 +304,7 @@ def _progression_styles() -> list[str]:
 def _chord_rows(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
-            "symbol": _symbol(s["chord"]),
+            "symbol": cantus_ops.chord_symbol(s["chord"]),
             "start_ppq": s["startBeat"],
             "end_ppq": s["endBeat"],
         }
@@ -470,26 +448,18 @@ def _melody_events(source: str | list[InlineTrack]) -> list[dict[str, Any]]:
                 continue
             rows = [n for n in notes(TOOL, scratch, track.id) if n["channel"] != DRUM_CHANNEL]
             if rows:
-                return [_event(n) for n in sorted(rows, key=lambda n: (n["start_ppq"], n["pitch"]))]
+                return [
+                    cantus_ops.note_event(n, velocity=False)
+                    for n in sorted(rows, key=lambda n: (n["start_ppq"], n["pitch"]))
+                ]
     else:
         for track in source:
             if not track.is_drum and track.notes:
                 rows = sorted(track.notes, key=lambda n: (n.start_ppq, n.pitch))
-                return [
-                    {"pitch": n.pitch, "startBeat": n.start_ppq, "durationBeat": n.length_ppq}
-                    for n in rows
-                ]
+                return [cantus_ops.note_event(n.model_dump(), velocity=False) for n in rows]
     raise ToolError(
         f"{TOOL}: the melody source has no notes outside drum tracks. Pass a pitched track."
     )
-
-
-def _event(row: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "pitch": row["pitch"],
-        "startBeat": row["start_ppq"],
-        "durationBeat": row["length_ppq"],
-    }
 
 
 @dataclass
@@ -498,6 +468,8 @@ class _Context:
 
     sheet: Leadsheet
     length_ppq: float | None
+    kind: str
+    path: Path
     warnings: list[str] = field(default_factory=list)
 
 
@@ -526,7 +498,7 @@ def _derive(args: MidiComposeInput) -> _Context | None:
     if args.chords is None and args.part in ("bass", "voicing", "counterMelody"):
         wanted.append("chords")
     sheet = derive_leadsheet(TOOL, args.context, wanted)
-    return _Context(sheet, _context_length(path, kind, sheet), list(sheet.warnings))
+    return _Context(sheet, _context_length(path, kind, sheet), kind, path, list(sheet.warnings))
 
 
 def _chords_from_context(context: _Context) -> list[dict[str, Any]]:
@@ -564,6 +536,7 @@ class _Piece:
     overridden: list[str] = field(default_factory=list)
     key_known: bool = False
     confidence: dict[str, float] = field(default_factory=dict)
+    derived: dict[str, Any] | None = None
 
     @property
     def bpm(self) -> float:
@@ -672,17 +645,7 @@ def _bass_events(
 
 def _timeline_for(segments: list[dict[str, Any]], total: float) -> Any:
     """A real ChordTimeline from chord segments (ChordSpans carry no end beat)."""
-    spans = []
-    for seg in segments:
-        chord = seg["chord"]
-        span: dict[str, Any] = {
-            "startBeat": seg["startBeat"],
-            "rootPc": chord["rootPc"],
-            "quality": chord["quality"],
-        }
-        if chord.get("bassPc") is not None:
-            span["bassPc"] = chord["bassPc"]
-        spans.append(span)
+    spans = [cantus_ops.chord_span(seg["chord"], seg["startBeat"]) for seg in segments]
     return cantus().chord_timeline_from_chords(spans, total)
 
 
@@ -701,6 +664,12 @@ def _given_chords(args: MidiComposeInput, context: _Context | None) -> list[dict
     return _segments_from_rows(rows, f"the context {context.sheet.path.name}")
 
 
+def _adopt_melody_stem(piece: _Piece, melody: str | list[InlineTrack]) -> None:
+    """A melody given as a file names the output after that file."""
+    if isinstance(melody, str):
+        piece.stem = Path(melody).stem
+
+
 def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
     lib = cantus()
     report = jobs.thread_progress(ctx)
@@ -710,6 +679,9 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
     piece = _setup(args, context)
     if context:
         piece.stem = project_stem(context.sheet.path)
+        piece.derived = derived_record(
+            "context", context.kind, context.path, piece.confidence, piece.overridden
+        )
     ts, bpm = piece.meter, piece.bpm
     gen = _gen_ctx(args, bpm)
     report(0.1, "preparing")
@@ -737,7 +709,7 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
         spans = lib.generate_progression(
             {"key": key, "style": prog_style, "bars": piece.n_bars, "ts": ts, "ctx": gen}
         )
-        segments = _spans_to_segments(spans, piece.n_bars * _bar_ppq(ts))
+        segments = _spans_to_segments(spans, piece.n_bars * bar_length_ppq(ts))
         piece.chords = _chord_rows(segments)
         voicing = "smooth" if part == "progression" else DEFAULT_VOICING_STYLE
         piece.parts.append(_Part("chords", 0, LEAD_PROGRAM, _chord_events(segments, voicing, key)))
@@ -782,8 +754,7 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
         key = _resolve_piece_key(piece)
         if args.melody is not None:
             reference_notes = _melody_events(args.melody)
-            if isinstance(args.melody, str):
-                piece.stem = Path(args.melody).stem
+            _adopt_melody_stem(piece, args.melody)
         else:
             cell = lib.generate_motif({"key": key, "bars": piece.n_bars, "ts": ts, "ctx": gen})
             reference_notes = list(lib.motif_to_note_events(cell))
@@ -802,8 +773,7 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
     else:  # counterMelody, harmonize
         assert args.melody is not None
         lead = _melody_events(args.melody)
-        if isinstance(args.melody, str):
-            piece.stem = Path(args.melody).stem
+        _adopt_melody_stem(piece, args.melody)
         total = max(n["startBeat"] + n["durationBeat"] for n in lead)
         piece.n_bars = _bars_for(total, ts)
         if part == "counterMelody":
@@ -841,7 +811,7 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
                 opts["reharmonize"] = reharmonize
             result = lib.harmonize_melody(opts)
             key = result["key"]
-            piece.key = _key_name(key)
+            piece.key = cantus_ops.key_label(key)
             shift = int(result["transposeSemitones"])
             if shift:
                 piece.warnings.append(
@@ -865,41 +835,15 @@ def _full(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{**e, "velocity": DEFAULT_VELOCITY} for e in events]
 
 
-def _derived_from(args: MidiComposeInput, piece: _Piece) -> list[dict[str, Any]]:
-    assert args.context is not None
-    kind, path = reference_kind(TOOL, args.context)
-    return [
-        {
-            "argument": "context",
-            "kind": kind,
-            "path": str(path),
-            "confidence": piece.confidence,
-            "overridden": piece.overridden,
-        }
-    ]
-
-
 async def _compose(args: MidiComposeInput, ctx: ToolContext) -> ToolResult:
     ctx.stem = "compose"
     piece = await jobs.run_blocking(_compose_sync, args, ctx, ctx=ctx)
     ctx.stem = piece.stem
-    target = paths.resolve_output(
-        ctx.tool,
-        args.output,
-        stem=piece.stem,
-        tag=args.part,
-        ext="mid",
-        overwrite=args.overwrite,
-        reserve=not args.dry_run,
-    )
+    target = write_target(ctx.tool, args, piece.stem, args.part)
     if not args.dry_run:
         data_bytes = await jobs.run_blocking(_smf, piece.parts, piece.tempo, piece.meter, ctx=ctx)
-
-        def write(tmp: Path) -> None:
-            tmp.write_bytes(data_bytes)
-
-        paths.atomic_write(ctx.tool, target, write)
-    files = [{"path": str(target.path), "kind": "midi", "format": "mid"}]
+        write_bytes(ctx.tool, target, data_bytes)
+    files = [midi_file(target.path)]
     tracks = [
         {
             "name": p.name,
@@ -912,7 +856,7 @@ async def _compose(args: MidiComposeInput, ctx: ToolContext) -> ToolResult:
     ]
     symbols = [c["symbol"] for c in piece.chords]
     verb = "Would write" if args.dry_run else "Wrote"
-    shown = " ".join(symbols[:16]) + (" ..." if len(symbols) > 16 else "")
+    shown = " ".join(symbols[:SHOWN_CHORDS]) + (" ..." if len(symbols) > SHOWN_CHORDS else "")
     summary = (
         f"{verb} {args.part} in {piece.key}, {piece.bpm:g} BPM, "
         f"{piece.meter['numerator']}/{piece.meter['denominator']}, seed {args.seed}: "
@@ -930,8 +874,8 @@ async def _compose(args: MidiComposeInput, ctx: ToolContext) -> ToolResult:
         "tracks": tracks,
         "files": files,
     }
-    if args.context is not None:
-        data["derived_from"] = _derived_from(args, piece)
+    if piece.derived is not None:
+        data["derived_from"] = [piece.derived]
     if args.detail == "full":
         data["tempo_segments"] = piece.tempo
         data["time_signature"] = piece.meter

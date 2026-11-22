@@ -36,6 +36,7 @@ from ..core.catalog import (
     check_voice_changer,
 )
 from ..core.errors import ToolError, not_supported
+from ..core.piece import check_mid_name
 from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange
 
@@ -126,11 +127,11 @@ def _unlink(path: Path | None) -> None:
         path.unlink(missing_ok=True)
 
 
-def _watch(key: int, entry: _Playback) -> None:
+def _watch(entry: _Playback) -> None:
     """Sole waiter of the process: forget it and delete its clip when it exits."""
     entry.proc.wait()
     with _LOCK:
-        _PLAYBACKS.pop(key, None)
+        _PLAYBACKS.pop(entry.proc.pid, None)
     _unlink(entry.clip)
     entry.finished.set()
 
@@ -188,7 +189,7 @@ def _start(player: str, argv: list[str], target: Path, clip: Path | None) -> _Pl
     entry = _Playback(proc=proc, clip=clip, finished=threading.Event())
     with _LOCK:
         _PLAYBACKS[proc.pid] = entry
-    threading.Thread(target=_watch, args=(proc.pid, entry), daemon=True).start()
+    threading.Thread(target=_watch, args=(entry,), daemon=True).start()
     return entry
 
 
@@ -359,9 +360,8 @@ class DeviceArgs(audio_io.AudioWriteArgs, DetailArgs):
             loose = sorted(given & set(DEVICE_WRITE_FIELDS) - {"output", "sample_rate"})
             if self.output is None and loose:
                 raise ValueError(f"{', '.join(loose)} need 'output' (the file to also write)")
-        mid_name = op == "captureMidi" and self.output is not None
-        if mid_name and Path(cast(str, self.output)).suffix.lower() not in (".mid", ".midi"):
-            raise ValueError(f"output '{self.output}' must end in .mid; change the extension")
+        if op == "captureMidi":
+            check_mid_name(self.output)
         return self
 
 

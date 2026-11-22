@@ -8,7 +8,7 @@ midi_read, midi_write and midi_edit have in common. Positions are quarter notes 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -295,3 +295,25 @@ def write_bytes(tool: str, target: paths.OutputPath, data: bytes) -> None:
         tmp.write_bytes(data)
 
     paths.atomic_write(tool, target, write)
+
+
+def midi_file(path: Path | str) -> dict[str, str]:
+    """The ``files`` entry of a written .mid."""
+    return {"path": str(path), "kind": "midi", "format": "mid"}
+
+
+def derived_record(
+    argument: str,
+    kind: str,
+    path: Path | str,
+    confidence: Mapping[str, float],
+    overridden: Sequence[str],
+) -> dict[str, Any]:
+    """A ``derived_from`` entry: the reference ``argument`` read and the values it did not set."""
+    return {
+        "argument": argument,
+        "kind": kind,
+        "path": str(path),
+        "confidence": dict(confidence),
+        "overridden": list(overridden),
+    }

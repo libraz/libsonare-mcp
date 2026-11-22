@@ -29,7 +29,9 @@ from pydantic import Field, field_validator, model_validator
 
 from ..core import cantus_ops, catalog, jobs, leadsheet, project, project_midi
 from ..core.errors import ToolError, suggest
-from ..core.project import DEFAULT_TEMPO_BPM
+from ..core.piece import derived_record, fmt
+from ..core.project import DEFAULT_TEMPO_BPM, MAX_TEMPO_BPM
+from ..core.response import num
 from ..core.schema import (
     DRUM_CHANNEL,
     MAX_LIMIT,
@@ -92,18 +94,12 @@ NAMING_ALLOW: dict[str, str] = {
 # Tonic spellings used when a detected key is turned back into a key name.
 _MAJOR_TONICS = ("C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
 _MINOR_TONICS = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B")
-_VARIANT_MODES = {
-    "major": "major",
-    "natural": "minor",
-    "harmonic": "harmonic minor",
-    "melodic": "melodic minor",
-}
-
 NoteRef = str | Annotated[int, Field(ge=0, le=127)]
 
 
-def _fmt(x: float) -> str:
-    return f"{x:.3f}".rstrip("0").rstrip(".")
+def _stem(source: Any) -> str:
+    """The output-name stem of a file source; inline sources and no source are 'theory'."""
+    return project.project_stem(Path(source)) if isinstance(source, str) else "theory"
 
 
 def _plural(n: int, noun: str) -> str:
@@ -144,23 +140,10 @@ def _ts_text(numerator: int, denominator: int) -> str:
 # --- notes from references --------------------------------------------------------------
 
 
-def _cantus_note(pitch: int, start_ppq: float, length_ppq: float, velocity: int) -> dict[str, Any]:
-    return {
-        "pitch": pitch,
-        "startBeat": start_ppq,
-        "durationBeat": length_ppq,
-        "velocity": velocity,
-    }
-
-
-def _sorted(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return sorted(rows, key=lambda r: (r["startBeat"], r["pitch"]))
-
-
 def _inline_notes(tracks: Sequence[InlineTrack], drums: bool) -> list[dict[str, Any]]:
-    return _sorted(
+    return cantus_ops.sorted_events(
         [
-            _cantus_note(n.pitch, n.start_ppq, n.length_ppq, n.velocity)
+            cantus_ops.note_event(n.model_dump())
             for t in tracks
             if t.is_drum == drums
             for n in t.notes
@@ -172,9 +155,9 @@ def _project_notes(
     tool: str, source: libsonare.Project, track_ids: Sequence[int], drums: bool
 ) -> list[dict[str, Any]]:
     """Notes of the listed tracks; drum notes are those on the GM drum channel."""
-    return _sorted(
+    return cantus_ops.sorted_events(
         [
-            _cantus_note(n["pitch"], n["start_ppq"], n["length_ppq"], n["velocity"])
+            cantus_ops.note_event(n)
             for track_id in track_ids
             for n in project_midi.notes(tool, source, track_id)
             if (n["channel"] == DRUM_CHANNEL) == drums
@@ -203,22 +186,6 @@ def _audio_has_no_notes(tool: str, what: str) -> ToolError:
 # --- keys and chords --------------------------------------------------------------------
 
 
-def _scale_labels() -> dict[int, str]:
-    """Mode mask to a readable scale name (first NAMED_SCALES entry per mask wins)."""
-    labels: dict[int, str] = {}
-    for name in libcantus.NAMED_SCALES:
-        labels.setdefault(libcantus.scale_by_name(name, 0)["modeMask12"], name)
-    return labels
-
-
-def _key_label(resolved: Mapping[str, Any]) -> str:
-    """A key name such as 'C major', 'A minor' or 'D dorian' from resolved key data."""
-    mode = _VARIANT_MODES.get(resolved["variant"]) or _scale_labels().get(
-        resolved["scale"]["modeMask12"], "modal"
-    )
-    return f"{libcantus.format_note(resolved['tonic'])} {mode}"
-
-
 def _key_name(root_pc: int, mode: str) -> str:
     """A resolvable key name for a tonic pitch class and a mode or scale name."""
     if mode == "major":
@@ -244,16 +211,8 @@ def _midi(tool: str, ref: str | int, what: str) -> int:
     return ref if isinstance(ref, int) else int(libcantus.note_to_midi(_note(tool, ref, what)))
 
 
-def _symbol(chord: Mapping[str, Any]) -> str:
-    return str(libcantus.format_chord_symbol(chord))
-
-
 def _span(symbol: str, start_ppq: float) -> dict[str, Any]:
-    chord = libcantus.parse_chord_symbol(symbol)
-    span = {"startBeat": start_ppq, "rootPc": chord["rootPc"], "quality": chord["quality"]}
-    if chord.get("bassPc") is not None:
-        span["bassPc"] = chord["bassPc"]
-    return span
+    return cantus_ops.chord_span(libcantus.parse_chord_symbol(symbol), start_ppq)
 
 
 def _span_pitch_classes(spans: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -367,7 +326,7 @@ def _spans_from_labels(labels: Sequence[ChordLabel], m: _Material) -> None:
         if a.end_ppq != b.start_ppq:
             kind = "overlaps" if a.end_ppq > b.start_ppq else "leaves a gap before"
             m.warnings.append(
-                f"chord '{a.symbol}' ({_fmt(a.start_ppq)}-{_fmt(a.end_ppq)}) {kind} "
+                f"chord '{a.symbol}' ({fmt(a.start_ppq)}-{fmt(a.end_ppq)}) {kind} "
                 f"'{b.symbol}'; each chord is taken to last until the next one starts"
             )
     m.spans = [_span(c.symbol, c.start_ppq) for c in ordered]
@@ -390,7 +349,15 @@ def _from_audio(
             components.append("meter")
     sheet = leadsheet.derive_leadsheet(tool, path, components)
     m.warnings += list(sheet.warnings)
-    m.derived_from.append(_derived(sheet, ["key"] if args.key is not None else []))
+    m.derived_from.append(
+        derived_record(
+            "source",
+            sheet.kind,
+            sheet.path,
+            sheet.confidence,
+            ["key"] if args.key is not None else [],
+        )
+    )
     m.audio_keys = list(sheet.key_candidates)
     _take_first_ts(m, sheet)
     if not timeline or not sheet.chord_segments:
@@ -406,23 +373,21 @@ def _from_reference(
     components: list[leadsheet.Component] = ["meter"] if args.time_signature is None else []
     sheet = leadsheet.derive_leadsheet(tool, str(path), components)
     m.warnings += list(sheet.warnings)
-    m.derived_from.append(_derived(sheet, ["meter"] if args.time_signature is not None else []))
+    m.derived_from.append(
+        derived_record(
+            "source",
+            sheet.kind,
+            sheet.path,
+            sheet.confidence,
+            ["meter"] if args.time_signature is not None else [],
+        )
+    )
     _take_first_ts(m, sheet)
     if len(sheet.time_signatures) > 1:
         m.warnings.append(
             f"the source changes meter {len(sheet.time_signatures) - 1} time(s); it is "
             f"analyzed in its first meter {m.ts}. Pass time_signature to choose another"
         )
-
-
-def _derived(sheet: leadsheet.Leadsheet, overridden: list[str]) -> dict[str, Any]:
-    return {
-        "argument": "source",
-        "kind": sheet.kind,
-        "path": str(sheet.path),
-        "confidence": dict(sheet.confidence),
-        "overridden": overridden,
-    }
 
 
 def _material(tool: str, args: AnalyzeArgs, aspects: list[Aspect]) -> _Material:
@@ -452,7 +417,7 @@ def _key_reading(
     if args.key is not None:
         resolved = libcantus.resolve_key(args.key)
         return resolved, {
-            "name": _key_label(resolved),
+            "name": cantus_ops.key_label(resolved),
             "source": "argument",
             "rationale": "Key given in the request.",
         }
@@ -460,8 +425,8 @@ def _key_reading(
         top = m.audio_keys[0]
         resolved = libcantus.resolve_key(_key_name(int(top["tonic_pc"]), str(top["mode"])))
         reading: dict[str, Any] = {
-            "name": _key_label(resolved),
-            "confidence": round(float(top["confidence"]), 3),
+            "name": cantus_ops.key_label(resolved),
+            "confidence": num(top["confidence"], 3),
             "source": "audio",
             "rationale": "Key estimated by libsonare from the audio.",
         }
@@ -469,7 +434,7 @@ def _key_reading(
             reading["alternatives"] = [
                 {
                     "name": _key_name(int(c["tonic_pc"]), str(c["mode"])),
-                    "confidence": round(float(c["confidence"]), 3),
+                    "confidence": num(c["confidence"], 3),
                 }
                 for c in m.audio_keys[1:]
             ]
@@ -488,19 +453,19 @@ def _key_reading(
     top = candidates[0]
     resolved = libcantus.resolve_key(_key_name(top["key"]["rootPc"], top["scaleName"]))
     reading = {
-        "name": _key_label(resolved),
-        "confidence": round(float(top["score"]), 3),
-        "fit": round(float(top["fit"]), 3),
+        "name": cantus_ops.key_label(resolved),
+        "confidence": num(top["score"], 3),
+        "fit": num(top["fit"], 3),
         "source": "detected",
         "rationale": top.get("rationale"),
     }
     if args.alternatives:
         reading["alternatives"] = [
             {
-                "name": _key_label(
+                "name": cantus_ops.key_label(
                     libcantus.resolve_key(_key_name(c["key"]["rootPc"], c["scaleName"]))
                 ),
-                "confidence": round(float(c["score"]), 3),
+                "confidence": num(c["score"], 3),
                 "rationale": c.get("rationale"),
             }
             for c in candidates[1:4]
@@ -515,13 +480,13 @@ def _chord_row(
     row: dict[str, Any] = {
         "start_ppq": seg["startBeat"],
         "end_ppq": seg["endBeat"],
-        "symbol": _symbol(chord),
+        "symbol": cantus_ops.chord_symbol(chord),
     }
     if full:
         row["root_pc"] = chord["rootPc"]
         row["quality"] = chord["quality"]
     if confidence is not None:
-        row["confidence"] = round(float(confidence), 3)
+        row["confidence"] = num(confidence, 3)
     return row
 
 
@@ -558,8 +523,8 @@ def _cadence_rows(found: Sequence[Mapping[str, Any]], full: bool) -> list[dict[s
         row = {
             "position_ppq": c["atBeat"],
             "type": cadence["type"],
-            "from": _symbol(c["from"]),
-            "to": _symbol(c["to"]),
+            "from": cantus_ops.chord_symbol(c["from"]),
+            "to": cantus_ops.chord_symbol(c["to"]),
             "evaded": cadence.get("evaded"),
             "rationale": cadence["rationale"],
         }
@@ -577,7 +542,7 @@ def _phrase_rows(found: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
             "end_ppq": p["endBeat"],
             "cadence": ((p.get("cadence") or {}).get("cadence") or {}).get("type"),
             "signals": p.get("signals"),
-            "confidence": round(float(p["confidence"]), 3),
+            "confidence": num(p["confidence"], 3),
             "rationale": p["rationale"],
         }
         for p in found
@@ -586,12 +551,12 @@ def _phrase_rows(found: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 def _rhythm(found: Mapping[str, Any], full: bool) -> dict[str, Any]:
     out: dict[str, Any] = {
-        "bar_count": round(float(found["bars"]), 3),
+        "bar_count": num(found["bars"], 3),
         "onset_count": found["onsets"],
-        "onsets_per_bar": round(float(found["onsetDensity"]), 3),
-        "rest_ratio": round(float(found["restRatio"]), 3),
-        "syncopation": round(float(found["syncopation"]), 3),
-        "off_grid_ratio": round(float(found["offGridRatio"]), 3),
+        "onsets_per_bar": num(found["onsetDensity"], 3),
+        "rest_ratio": num(found["restRatio"], 3),
+        "syncopation": num(found["syncopation"], 3),
+        "off_grid_ratio": num(found["offGridRatio"], 3),
         "rationale": found["rationale"],
     }
     if full:
@@ -645,7 +610,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
     if "key" in aspects and key_reading is not None:
         data["key"] = key_reading
         conf = key_reading.get("confidence")
-        shown = f" (confidence {_fmt(conf)})" if conf is not None else ""
+        shown = f" (confidence {fmt(conf)})" if conf is not None else ""
         parts.append(f"Key {key_reading['name']}{shown}")
 
     report(0.3, "chords")
@@ -673,7 +638,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
     if "chords" in aspects and segments:
         data["chord_count"] = total
         data["chords"] = [
-            _chord_row(s, full, c) for s, c in list(zip(segments, confidences, strict=True))[page]
+            _chord_row(s, full, c) for s, c in zip(segments[page], confidences[page], strict=True)
         ]
         parts.append(_plural(total, "chord segment"))
     if "modulations" in aspects:
@@ -684,8 +649,8 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
                 {
                     "start_ppq": k["startBeat"],
                     "end_ppq": k["endBeat"],
-                    "key": _key_label(k["key"]),
-                    "confidence": round(float(k["confidence"]), 3),
+                    "key": cantus_ops.key_label(k["key"]),
+                    "confidence": num(k["confidence"], 3),
                 }
                 for k in found
             ]
@@ -727,7 +692,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
             {
                 "start_ppq": r["startBeat"],
                 "end_ppq": r["endBeat"],
-                "symbol": _symbol(r["chord"]),
+                "symbol": cantus_ops.chord_symbol(r["chord"]),
                 "level": r["level"],
                 "rationale": r["rationale"],
             }
@@ -758,7 +723,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
 
 
 async def _analyze(args: AnalyzeArgs, ctx: ToolContext) -> ToolResult:
-    ctx.stem = project.project_stem(Path(args.source)) if isinstance(args.source, str) else "theory"
+    ctx.stem = _stem(args.source)
     data = await jobs.run_blocking(_analyze_sync, args, ctx, ctx=ctx)
     return ToolResult(data, paged=("chords", "roman", "reduction"))
 
@@ -834,7 +799,10 @@ class PlayabilityCheck(StrictModel):
         description="Instrument: " + ", ".join(catalog.PLAYABILITY_PROFILES) + "."
     )
     tempo_bpm: float = Field(
-        default=DEFAULT_TEMPO_BPM, gt=0, le=1000, description="Tempo for the timing checks."
+        default=DEFAULT_TEMPO_BPM,
+        gt=0,
+        le=MAX_TEMPO_BPM,
+        description="Tempo for the timing checks.",
     )
 
     @model_validator(mode="after")
@@ -911,7 +879,7 @@ def _check_part_writing(tool: str, c: PartWritingCheck, full: bool) -> dict[str,
 def _check_species(tool: str, c: SpeciesCheck, full: bool) -> dict[str, Any]:
     cf = [_note(tool, n, "cantus firmus note") for n in c.cantus_firmus]
     cp = [_note(tool, n, "counterpoint note") for n in c.counterpoint]
-    mode = _key_label(libcantus.resolve_key(c.key))
+    mode = cantus_ops.key_label(libcantus.resolve_key(c.key))
     found = libcantus.check_species(
         cf, cp, c.species, c.key, counterpoint_above=c.counterpoint_above
     )
@@ -952,10 +920,10 @@ def _check_playability(tool: str, c: PlayabilityCheck, full: bool) -> dict[str, 
     ]
     impossible = sum(1 for r in rows if r["impossible"])
     data: dict[str, Any] = {
-        "summary": f"{_plural(len(notes), 'note')} on {profile['name']} at {_fmt(c.tempo_bpm)} "
-        f"BPM: difficulty {_fmt(float(found['difficulty']))}, {_plural(len(rows), 'issue')} "
+        "summary": f"{_plural(len(notes), 'note')} on {profile['name']} at {fmt(c.tempo_bpm)} "
+        f"BPM: difficulty {fmt(float(found['difficulty']))}, {_plural(len(rows), 'issue')} "
         f"({impossible} impossible).",
-        "difficulty": round(float(found["difficulty"]), 4),
+        "difficulty": num(found["difficulty"], 4),
         "note_count": len(notes),
         "violations": rows,
     }
@@ -997,7 +965,7 @@ def _check_voice_leading(tool: str, c: VoiceLeadingCheck, full: bool) -> dict[st
     ]
     motion = sum(abs(m["motion_semitones"]) for m in moves)
     return {
-        "summary": f"Voice-leading cost {_fmt(cost)} (lower is smoother; total motion "
+        "summary": f"Voice-leading cost {fmt(cost)} (lower is smoother; total motion "
         f"{motion} semitones).",
         "cost": cost,
         "moves": moves,
@@ -1015,7 +983,7 @@ _CHECKS: dict[str, Callable[[str, Any, bool], dict[str, Any]]] = {
 
 async def _check(args: CheckArgs, ctx: ToolContext) -> ToolResult:
     source = getattr(args.check, "source", None)
-    ctx.stem = project.project_stem(Path(source)) if isinstance(source, str) else "theory"
+    ctx.stem = _stem(source)
     run = _CHECKS[args.check.kind]
     data = await jobs.run_blocking(run, ctx.tool, args.check, args.detail == "full", ctx=ctx)
     return ToolResult({**data, "check": args.check.kind})

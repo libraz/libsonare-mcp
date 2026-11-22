@@ -9,8 +9,9 @@ to libcantus fails the coverage test until it is placed on one side.
 
 from __future__ import annotations
 
+import functools
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import libcantus
@@ -85,8 +86,9 @@ EXCLUDED: dict[str, str] = {
 }
 
 
+@functools.cache
 def public_functions() -> dict[str, Callable[..., Any]]:
-    """Every public libcantus function by name."""
+    """Every public libcantus function by name; callers must not mutate it."""
     found: dict[str, Callable[..., Any]] = {}
     for name in libcantus.__all__:
         value = getattr(libcantus, name)
@@ -117,3 +119,58 @@ def describe(name: str) -> dict[str, Any]:
     ]
     doc = inspect.getdoc(fn) or ""
     return {"op": name, "parameters": parameters, "summary": doc.splitlines()[0] if doc else ""}
+
+
+_VARIANT_MODES = {
+    "major": "major",
+    "natural": "minor",
+    "harmonic": "harmonic minor",
+    "melodic": "melodic minor",
+}
+
+
+@functools.cache
+def _scale_labels() -> dict[int, str]:
+    """Mode mask to a readable scale name (first NAMED_SCALES entry per mask wins)."""
+    labels: dict[int, str] = {}
+    for name in libcantus.NAMED_SCALES:
+        labels.setdefault(libcantus.scale_by_name(name, 0)["modeMask12"], name)
+    return labels
+
+
+def key_label(resolved: Mapping[str, Any]) -> str:
+    """A key name such as 'C major', 'A minor' or 'D dorian' from resolved key data."""
+    mode = _VARIANT_MODES.get(resolved["variant"]) or _scale_labels().get(
+        resolved["scale"]["modeMask12"], "modal"
+    )
+    return f"{libcantus.format_note(resolved['tonic'])} {mode}"
+
+
+def chord_symbol(chord: Mapping[str, Any]) -> str:
+    """The symbol of a libcantus chord, such as 'Am7'."""
+    return str(libcantus.format_chord_symbol(chord))
+
+
+def chord_span(chord: Mapping[str, Any], start_beat: float) -> dict[str, Any]:
+    """A libcantus ChordSpan of ``chord`` starting at ``start_beat`` (spans carry no end)."""
+    span = {"startBeat": start_beat, "rootPc": chord["rootPc"], "quality": chord["quality"]}
+    if chord.get("bassPc") is not None:
+        span["bassPc"] = chord["bassPc"]
+    return span
+
+
+def note_event(row: Mapping[str, Any], *, velocity: bool = True) -> dict[str, Any]:
+    """A libcantus NoteEvent from a ``{pitch, start_ppq, length_ppq, velocity}`` row."""
+    event = {
+        "pitch": row["pitch"],
+        "startBeat": row["start_ppq"],
+        "durationBeat": row["length_ppq"],
+    }
+    if velocity:
+        event["velocity"] = row["velocity"]
+    return event
+
+
+def sorted_events(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """NoteEvents ordered by start, then pitch."""
+    return sorted(events, key=lambda e: (e["startBeat"], e["pitch"]))
