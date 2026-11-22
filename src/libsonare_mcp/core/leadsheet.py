@@ -19,7 +19,7 @@ Results are cached by file identity, components, candidate and libsonare build.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -36,6 +36,8 @@ KEY_CANDIDATES = 3
 
 # libsonare reports a stretch without a chord as quality "unknown" (named "N.C.").
 NO_CHORD = "unknown"
+# Decimals kept on a position derived from audio: a ten-thousandth of a quarter, under a tick.
+PPQ_DIGITS = 4
 
 
 @dataclass(frozen=True)
@@ -156,6 +158,14 @@ def ranked_keys(
     return (head, *rest)
 
 
+def _audio_ppq(rows: Iterable[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
+    """Rows read off the scratch Project of an audio file, positions to ``PPQ_DIGITS``."""
+    return tuple(
+        {k: round(float(v), PPQ_DIGITS) if k.endswith("_ppq") else v for k, v in r.items()}
+        for r in rows
+    )
+
+
 def _timed(
     rows: list[dict[str, Any]], to_ppq: Callable[[float], float] | None
 ) -> tuple[dict[str, Any], ...]:
@@ -163,7 +173,7 @@ def _timed(
         for row in rows:
             row["start_ppq"] = float(to_ppq(row["start_sec"]))
             row["end_ppq"] = float(to_ppq(row["end_sec"]))
-    return tuple(rows)
+    return _audio_ppq(rows)
 
 
 def _from_audio(
@@ -186,7 +196,7 @@ def _from_audio(
             )
         scratch.auto_tempo(mono, sr, candidate_index=tempo_candidate)
         out["tempo_candidates"] = tempo_rows
-        out["tempo_segments"] = tuple(project.read_tempo(scratch))
+        out["tempo_segments"] = _audio_ppq(project.read_tempo(scratch))
         confidence["tempo"] = tempo_rows[tempo_candidate]["confidence"]
         beats = libsonare.detect_beats(mono, sr)
         out["first_beat_sec"] = float(beats[0]) if len(beats) else None

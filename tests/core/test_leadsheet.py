@@ -12,6 +12,7 @@ from libsonare_mcp.core import project as proj
 from libsonare_mcp.core.errors import ToolError
 from libsonare_mcp.core.leadsheet import (
     COMPONENTS,
+    PPQ_DIGITS,
     Component,
     Leadsheet,
     derive_leadsheet,
@@ -156,6 +157,13 @@ def test_audio_segments_carry_ppq(fx) -> None:
     assert "start_ppq" in sheet.chord_segments[1], sheet.warnings
     assert sheet.chord_segments[1]["start_ppq"] == pytest.approx(4.0, abs=0.1)
     assert not sheet.warnings
+
+
+def test_audio_positions_keep_ppq_digits(fx) -> None:
+    sheet = derive_leadsheet(TOOL, str(fx.song_am), list(COMPONENTS))
+    tables = (sheet.tempo_segments, sheet.chord_segments, sheet.key_segments)
+    positions = [v for rows in tables for r in rows for k, v in r.items() if k.endswith("_ppq")]
+    assert positions and all(round(v, PPQ_DIGITS) == v for v in positions), positions
 
 
 def _onsets(x: np.ndarray, sr: int) -> np.ndarray:

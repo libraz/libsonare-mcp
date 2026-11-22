@@ -400,6 +400,28 @@ async def test_edit_tempo_on_a_midi_only_project(call_tool, fx, tmp_path) -> Non
     assert project.read_tempo(project.load("test", path).project) == segments
 
 
+async def test_project_read_positions_round_trip_through_project_edit(
+    call_tool, fx, tmp_path
+) -> None:
+    """Positions read from a project are reported unrounded, so writing them back is identity."""
+    source = song_copy(fx, tmp_path)
+    fine = [
+        {"start_ppq": 0.0, "tempo_bpm": 97.123456789},
+        {"start_ppq": 5.123456789, "tempo_bpm": 131.987654321},
+    ]
+    ops = [{"op": "setTempoSegments", "segments": fine}]
+    ok((await call_tool("project_edit", {"path": str(source), "ops": ops}))[1])
+    before = stored(source)
+    data, result = await call_tool("project_read", {"path": str(source), "detail": "full"})
+    ok(result)
+    keys = ("start_ppq", "tempo_bpm", "end_tempo_bpm")
+    read = [{k: row[k] for k in keys if k in row} for row in data["tempo"]]
+    assert read == fine
+    ops = [{"op": "setTempoSegments", "segments": read}]
+    ok((await call_tool("project_edit", {"path": str(source), "ops": ops}))[1])
+    assert stored(source) == before
+
+
 @pytest.mark.parametrize(
     ("op", "entry", "owner"),
     [
