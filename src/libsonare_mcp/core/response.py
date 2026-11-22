@@ -28,6 +28,30 @@ DEFAULT_MAX_CHARS = 20000
 CURSOR_KEYS: tuple[str, ...] = ("time_sec", "start_sec", "start_ppq", "position_ppq")
 
 
+def num(value: Any, digits: int = 3) -> float | None:
+    """Round a number; non-finite and missing values become ``None``."""
+    if value is None:
+        return None
+    number = float(value)
+    return round(number, digits) if math.isfinite(number) else None
+
+
+def page(
+    items: list[Any], offset: int, limit: int, field: str, truncated: list[dict[str, Any]]
+) -> list[Any]:
+    """The ``offset``/``limit`` slice of ``items``.
+
+    Records a cursor when more remain, and the total when ``offset`` is past the end.
+    """
+    sliced = items[offset : offset + limit]
+    record: dict[str, Any] = {"field": field, "returned": len(sliced), "total": len(items)}
+    if offset + len(sliced) < len(items):
+        truncated.append({**record, "next_offset": offset + len(sliced)})
+    elif offset > 0 and not sliced:
+        truncated.append(record)
+    return sliced
+
+
 def max_chars() -> int:
     """The response budget in characters."""
     return int(os.environ.get(MAX_CHARS_ENV, DEFAULT_MAX_CHARS))

@@ -55,6 +55,8 @@ TAG_FORMATS = frozenset({"wav", "flac", "ogg", "opus", "aiff"})
 DEFAULT_QUALITY = 0.3
 DEFAULT_BIT_DEPTH: BitDepth = 24
 OPUS_SAMPLE_RATE = 48000
+# The rate a tool renders or generates at when the request names none.
+DEFAULT_SAMPLE_RATE = 48000
 MP3_SAMPLE_RATES = (8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000)
 
 _SONARE_FORMATS = frozenset({"wav", "mp3"})
@@ -185,6 +187,31 @@ def mono(channels: np.ndarray) -> np.ndarray:
     if data.shape[0] == 1:
         return np.ascontiguousarray(data[0])
     return np.ascontiguousarray(data.mean(axis=0, dtype=np.float64).astype(np.float32))
+
+
+def interleave(channels: np.ndarray) -> Any:
+    """``(channels, frames)`` planes as one frame-interleaved contiguous vector."""
+    return cast(Any, np.ascontiguousarray(channels.T).reshape(-1))
+
+
+def as_f32(samples: Any) -> Any:
+    """``samples`` as a contiguous float32 array (no copy when it already is one)."""
+    return cast(Any, np.ascontiguousarray(samples, dtype=np.float32))
+
+
+def db_to_gain(db: float) -> float:
+    """A level change in dB as a linear amplitude factor."""
+    return float(10.0 ** (db / 20.0))
+
+
+def stem(buffer: AudioBuffer, fallback: str) -> str:
+    """The input file's stem, or ``fallback``'s when the buffer has no file."""
+    return buffer.info.path.stem if buffer.info.path is not None else Path(fallback).stem
+
+
+def cached(buffer: AudioBuffer, function: str, args: dict[str, Any], compute: Any) -> Any:
+    """``compute()``, cached per input file, window, function and arguments."""
+    return cache.analysis_cache().get_or_compute(buffer.key, function, args, buffer.window, compute)
 
 
 def sample_span_sec(record: Any, sample_rate: int) -> tuple[float, float]:

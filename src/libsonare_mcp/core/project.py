@@ -49,6 +49,7 @@ from .schema import DRUM_CHANNEL, MAX_NOTES, InlineTrack
 PROJECT_SUFFIX = ".sonare.json"
 MIDI_SUFFIXES = (".mid", ".midi")
 DEFAULT_BAR = {"start_ppq": 0.0, "numerator": 4, "denominator": 4}
+DEFAULT_TEMPO_BPM = 120.0
 TICKS_PER_QUARTER = 480
 # The SoundFont player reports a release tail of tens of seconds; a render ends this long
 # after the last clip instead, until the core reports a tail that matches the audible release.
@@ -553,6 +554,16 @@ def read_tempo(project: libsonare.Project) -> list[dict[str, float]]:
             row["end_tempo_bpm"] = segment["end_bpm"]
         out.append(row)
     return out
+
+
+def default_tempo() -> list[dict[str, float]]:
+    """A fresh one-segment tempo map at :data:`DEFAULT_TEMPO_BPM`, for a piece with none."""
+    return [{"start_ppq": 0.0, "tempo_bpm": DEFAULT_TEMPO_BPM}]
+
+
+def default_meter() -> list[dict[str, float | int]]:
+    """A fresh one-entry 4/4 time-signature map, for a piece with none."""
+    return [dict(DEFAULT_BAR)]
 
 
 def read_time_signatures(project: libsonare.Project) -> list[dict[str, float | int]]:

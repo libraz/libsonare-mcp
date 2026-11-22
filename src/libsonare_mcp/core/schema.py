@@ -73,6 +73,9 @@ class DetailArgs(StrictModel):
 
 
 MAX_NOTES = 100000
+# Bounds of every paged list's ``offset`` and ``limit`` arguments.
+MAX_OFFSET = 2**31 - 1
+MAX_LIMIT = 1000
 MAX_TRACKS = 64
 DEFAULT_VELOCITY = 96
 DRUM_CHANNEL = 9
@@ -214,3 +217,8 @@ class ToolDef:
     read_only: bool
     truncatable: tuple[str, ...]
     budget_probe: Callable[[Fixtures], dict[str, Any]]
+
+
+def op_field(name: str) -> Any:
+    """The ``op`` discriminator field of one operation model in an ``ops`` list."""
+    return Field(description=f"Operation name: '{name}'.")
