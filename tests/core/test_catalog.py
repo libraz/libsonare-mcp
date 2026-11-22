@@ -226,10 +226,19 @@ def test_paging_and_query() -> None:
     assert page["items"] == everything[10:15]
     reverbs = catalog.catalog_list("music_catalog", "processors", query="REVERB", limit=100)
     assert reverbs["total"] >= 6
-    assert all("reverb" in e["id"].lower() for e in reverbs["items"])
+    assert all("reverb" in e["id"].lower() or e.get("matching_params") for e in reverbs["items"])
     bass = catalog.catalog_list("music_catalog", "gmPrograms", query="33")
     assert bass["items"] == [{"program": 33, "name": "Electric Bass (finger)"}]
     assert catalog.catalog_list("music_catalog", "scales", offset=1000)["items"] == []
+
+
+def test_processor_query_matches_parameter_names() -> None:
+    found = catalog.catalog_list("music_catalog", "processors", query="Width", limit=100)
+    by_id = {e["id"]: e for e in found["items"]}
+    assert by_id["stereo.imager"]["matching_params"] == ["width"]
+    assert "matching_params" not in catalog.list_entries("processors")[0]
+    by_name = catalog.catalog_list("music_catalog", "processors", query="imager", limit=100)
+    assert all("matching_params" not in e for e in by_name["items"])
 
 
 def test_full_listing_returns_detailed_entries() -> None:

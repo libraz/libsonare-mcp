@@ -631,6 +631,19 @@ def _matches(entry: Mapping[str, Any], needle: str) -> bool:
     )
 
 
+def _filtered(kind: str, entry: dict[str, Any], needle: str) -> dict[str, Any] | None:
+    """The entry if it matches ``needle``; a processor also matches on its parameter names."""
+    if not needle:
+        return entry
+    params: list[str] = []
+    if kind == "processors":
+        names = {d["name"] for d in _processors()[entry["id"]]["params"]}
+        params = sorted(n for n in names if needle in n.lower())
+    if params:
+        return {**entry, "matching_params": params}
+    return entry if _matches(entry, needle) else None
+
+
 def catalog_list(
     tool: str,
     kind: str,
@@ -643,7 +656,8 @@ def catalog_list(
 ) -> dict[str, Any]:
     """The ``music_catalog`` payload: a filtered, paged listing, or one entry by ``ident``.
 
-    ``query`` is a case-insensitive substring over an entry's text fields. With ``ident``,
+    ``query`` is a case-insensitive substring over an entry's text fields; a processor also
+    matches on its parameter names, listed under ``matching_params``. With ``ident``,
     each form's list in a processor's ``params`` is filtered by ``query`` and paged by
     ``offset`` / ``limit``.
     ``full`` lists each paged item as its detailed entry.
@@ -667,7 +681,7 @@ def catalog_list(
             }
             entry["matching"] = [{"form": f, "param_count": len(ps)} for f, ps in matching.items()]
         return {"kind": kind, "id": ident, "entry": entry}
-    items = [e for e in list_entries(kind) if not needle or _matches(e, needle)]
+    items = [m for e in list_entries(kind) if (m := _filtered(kind, e, needle)) is not None]
     page = items[offset : offset + limit]
     if full:
         page = [_detail(kind, e) for e in page]

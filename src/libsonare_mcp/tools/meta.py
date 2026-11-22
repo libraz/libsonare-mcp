@@ -269,8 +269,9 @@ class CatalogInput(DetailArgs):
     query: str | None = Field(
         default=None,
         description=(
-            "Case-insensitive substring filter over the entries' text (or a processor's "
-            "parameters)."
+            "Case-insensitive substring filter over the entries' text. A processor listing "
+            "also matches parameter names and lists them as matching_params ('width' finds "
+            "the imagers); with an id, it filters that processor's parameters."
         ),
     )
     offset: int = Field(
