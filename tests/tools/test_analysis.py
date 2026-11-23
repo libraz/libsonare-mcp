@@ -878,3 +878,14 @@ async def test_offset_of_a_single_paged_list_leaves_the_other_lists(
     assert not result.is_error, data
     series = _budget_record(data, "f0_series")
     assert series["next_offset"] == series["returned"]
+
+
+@pytest.mark.parametrize("seconds", [0.05, 3.0])
+async def test_tempo_of_silence_is_a_zero_confidence_primary(call_tool, tmp_path, seconds) -> None:
+    silent = tmp_path / "silence.wav"
+    sf.write(silent, np.zeros(int(48000 * seconds), dtype=np.float32), 48000, subtype="FLOAT")
+    data, result = await call_tool("audio_analyze", {"path": str(silent), "aspects": ["tempo"]})
+    assert result.is_error is False, data
+    assert data["tempo"]["confidence"] == 0
+    assert [c["relation"] for c in data["tempo"]["alternatives"]] == ["primary"]
+    assert any("tempo confidence is 0.00" in w for w in data["warnings"])

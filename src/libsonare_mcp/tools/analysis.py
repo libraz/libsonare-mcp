@@ -383,6 +383,7 @@ def _analyze_blocking(
         found_tempo = audio_io.cached(
             buffer, "tempo_candidates", {}, lambda: leadsheet.tempo_candidates(mono, sr)
         )
+        assert found_tempo, "analyze_tempo always yields its primary candidate or raises"
         best = found_tempo[0]
         candidates = [
             {
