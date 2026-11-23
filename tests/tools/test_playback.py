@@ -134,6 +134,28 @@ async def test_play_with_range_cuts_a_temp_wav_removed_when_playback_ends(
     assert _eventually(lambda: not clip.exists())
 
 
+async def test_play_refuses_a_file_that_is_not_audio(call_tool, fake_player, tmp_path) -> None:
+    bogus = tmp_path / "notes.wav"
+    bogus.write_text("this is not audio")
+    data, result = await call_tool("audio_play", {"action": "play", "path": str(bogus)})
+    assert result.is_error
+    assert "audio_play" in data and "notes.wav" in data
+    assert fake_player == []
+
+
+async def test_play_reports_the_duration_to_the_millisecond(
+    call_tool, fake_player, tmp_path
+) -> None:
+    odd = tmp_path / "odd.wav"
+    sf.write(str(odd), [0.0] * 54443, 44100)
+    data, result = await call_tool("audio_play", {"action": "play", "path": str(odd)})
+    assert result.is_error is False, data
+    assert data["duration_sec"] == 1.235
+    window = {"start_sec": 0.0, "end_sec": 0.123456}
+    data, _ = await call_tool("audio_play", {"action": "play", "path": str(odd), "range": window})
+    assert data["duration_sec"] == 0.123
+
+
 async def test_stop_terminates_only_playbacks_this_server_started(
     call_tool, fx, fake_player
 ) -> None:

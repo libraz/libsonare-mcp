@@ -37,6 +37,7 @@ from ..core.catalog import (
 )
 from ..core.errors import ToolError, not_supported
 from ..core.piece import check_mid_name
+from ..core.response import num
 from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange
 
@@ -140,14 +141,6 @@ def _write_wav(buffer: audio_io.AudioBuffer, target: Path) -> None:
     sf.write(str(target), buffer.channels.T, buffer.sample_rate, subtype="PCM_16")
 
 
-def _file_seconds(path: Path) -> float | None:
-    """Length of a file soundfile can read; ``None`` for formats it cannot (m4a, ...)."""
-    try:
-        return float(sf.info(str(path)).duration)
-    except sf.LibsndfileError:
-        return None
-
-
 def _clip_to_temp(
     path: Path, window: TimeRange, warnings: list[str]
 ) -> tuple[Path, audio_io.AudioBuffer]:
@@ -236,7 +229,7 @@ async def _play(args: PlayArgs, ctx: ToolContext) -> ToolResult:
     warnings: list[str] = []
     if args.range is None:
         target, clip = path, None
-        duration = _file_seconds(path)
+        duration = (await jobs.run_blocking(audio_io.load_audio, TOOL, str(path), ctx=ctx)).duration
         window = None
     else:
         clip, buffer = await jobs.run_blocking(_clip_to_temp, path, args.range, warnings, ctx=ctx)
@@ -252,7 +245,7 @@ async def _play(args: PlayArgs, ctx: ToolContext) -> ToolResult:
         "player": player,
         "path": str(path),
         "range": window,
-        "duration_sec": duration,
+        "duration_sec": num(duration),
         "warnings": warnings,
     }
     if args.detail == "full":
