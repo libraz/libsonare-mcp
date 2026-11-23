@@ -135,3 +135,33 @@ async def test_thread_progress_maps_into_span() -> None:
     await jobs.run_blocking(work, ctx=ctx)
     assert seen == [(0.5, "decode"), (0.75, None), (1.0, "done")]
     jobs.thread_progress(None)(0.5, None)  # no context: a no-op
+
+
+async def test_call_cancelled_while_queued_is_not_counted_as_abandoned(monkeypatch) -> None:
+    monkeypatch.setenv(jobs.MAX_CONCURRENCY_ENV, "1")
+    jobs.reset()
+    release = threading.Event()
+    started = threading.Event()
+
+    def blocker() -> None:
+        started.set()
+        release.wait(10)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(functools.partial(jobs.run_blocking, blocker, ctx=ToolContext(tool="t")))
+        while not started.is_set():
+            await anyio.sleep(0.01)
+        with anyio.CancelScope() as scope:
+
+            async def queued() -> None:
+                await jobs.run_blocking(lambda: None, ctx=ToolContext(tool="t"))
+
+            async def cancel_soon() -> None:
+                await anyio.sleep(0.1)
+                scope.cancel()
+
+            tg.start_soon(cancel_soon)
+            await queued()
+        assert jobs.abandoned_threads() == 0
+        release.set()
+    assert jobs.abandoned_threads() == 0

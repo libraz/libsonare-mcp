@@ -69,10 +69,15 @@ async def run_blocking(
     docstring); exceptions from ``fn`` propagate unchanged.
     """
     global _abandoned_running
-    state = {"done": False, "abandoned": False}
+    state = {"started": False, "done": False, "abandoned": False}
 
     def work() -> T:
         global _abandoned_running
+        with _lock:
+            state["started"] = True
+            # Cancelled after dispatch but before the thread began: it runs abandoned.
+            if state["abandoned"]:
+                _abandoned_running += 1
         try:
             if ctx is None:
                 return fn(*args, **kwargs)
@@ -90,8 +95,9 @@ async def run_blocking(
         if ctx is not None:
             ctx.cancel_event.set()
         with _lock:
-            if not state["done"]:
-                state["abandoned"] = True
+            state["abandoned"] = True
+            # Work still waiting on the limiter never starts and is not counted.
+            if state["started"] and not state["done"]:
                 _abandoned_running += 1
         raise
 
