@@ -121,3 +121,15 @@ def test_a_value_that_rounds_to_zero_is_reported_as_positive_zero(value: float) 
     assert math.copysign(1.0, response.num(value, 3)) == 1.0
     assert math.copysign(1.0, response.round_to(value, 3)) == 1.0
     assert json.dumps(response.diff(1.0, 1.0004, 2)) == "0.0"
+
+
+def test_a_budget_cut_after_paging_leaves_one_cursor_for_the_field() -> None:
+    rows = [{"time_sec": float(i), "value": "x" * 40} for i in range(1000)]
+    truncated: list[dict[str, object]] = []
+    sliced = response.page(rows, 100, 300, "rows", truncated)
+    data = {"summary": "s", "rows": sliced, "truncated": truncated}
+    out = response.fit_budget(data, ("rows",), limit=4000, offsets={"rows": 100})
+    records = [r for r in out["truncated"] if r["field"] == "rows"]
+    assert len(records) == 1, records
+    assert records[0]["next_offset"] == 100 + len(out["rows"]) < 400
+    assert records[0]["total"] == 1000

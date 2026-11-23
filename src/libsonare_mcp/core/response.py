@@ -176,9 +176,13 @@ def _with_prefix(
     """``data`` with ``field`` cut to its first ``n`` items and a ``truncated`` record."""
     candidate = _copy_path(data, field)
     _set(candidate, field, items[:n])
-    record: dict[str, Any] = {"field": field, "returned": n, "total": len(items)}
+    # A cursor page() already recorded for this field is replaced, keeping its full total.
+    kept = [r for r in data.get("truncated", []) if r.get("field") != field]
+    paged = next((r for r in data.get("truncated", []) if r.get("field") == field), None)
+    total = paged["total"] if paged is not None else len(items)
+    record: dict[str, Any] = {"field": field, "returned": n, "total": total}
     record.update(_cursor(items, n, offset))
-    candidate["truncated"] = [*data.get("truncated", []), record]
+    candidate["truncated"] = [*kept, record]
     return candidate
 
 
