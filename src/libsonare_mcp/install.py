@@ -135,11 +135,16 @@ def _replace_text(path: Path, text: str, check: Callable[[str], object] | None =
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     _backup(path)
-    tmp = path.with_name(path.name + ".tmp")
+    # Write through a symlink to its target and keep the file's mode.
+    target = Path(os.path.realpath(path))
+    tmp = target.with_name(target.name + ".tmp")
+    if target.exists():
+        tmp.touch()
+        shutil.copymode(target, tmp)
     tmp.write_text(text, encoding="utf-8")
     if check is not None:
         check(tmp.read_text(encoding="utf-8"))
-    os.replace(tmp, path)
+    os.replace(tmp, target)
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:

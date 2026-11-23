@@ -122,3 +122,22 @@ def test_unloadable_libcantus_registers_nothing(
     ):
         install.init(["claude-desktop"])
     assert not _desktop(home).exists()
+
+
+def test_rewriting_a_config_keeps_its_file_mode(home: Path) -> None:
+    cfg = home / ".claude.json"
+    cfg.write_text("{}")
+    cfg.chmod(0o600)
+    install.init(["claude-code"])
+    assert cfg.stat().st_mode & 0o777 == 0o600
+
+
+def test_rewriting_a_symlinked_config_writes_through_the_link(home: Path) -> None:
+    real = home / "dotfiles" / "claude.json"
+    real.parent.mkdir()
+    real.write_text(json.dumps({"theme": "dark"}))
+    cfg = home / ".claude.json"
+    cfg.symlink_to(real)
+    install.init(["claude-code"])
+    assert cfg.is_symlink()
+    assert "libsonare-mcp" in json.loads(real.read_text())["mcpServers"]
