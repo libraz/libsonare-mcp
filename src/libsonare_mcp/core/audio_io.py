@@ -11,7 +11,6 @@ Every function here that reads a file blocks: call it through ``core.jobs.run_bl
 from __future__ import annotations
 
 import math
-import os
 import shutil
 import subprocess
 import tempfile
@@ -25,7 +24,7 @@ import numpy as np
 import soundfile as sf
 
 from . import cache, paths
-from .errors import ToolError
+from .errors import ToolError, env_number
 from .response import ABSENT, Absent, Reported, num
 from .schema import DetailArgs, ToolContext
 from .timefmt import TimeRange, check_range
@@ -82,8 +81,8 @@ _SUBTYPE_DEPTHS: dict[str, BitDepth] = {
 _FFMPEG_LIMIT_MARGIN_SEC = 1.0
 
 
-def _env_float(name: str, default: float) -> float:
-    return float(os.environ.get(name, default))
+def _env_float(name: str, default: float, minimum: float = 0.0) -> float:
+    return env_number(name, default, minimum=minimum, open_bound=True)
 
 
 def max_seconds() -> float:

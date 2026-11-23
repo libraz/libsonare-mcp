@@ -11,7 +11,6 @@ Abandoned threads still running are counted for ``music_capabilities``.
 
 from __future__ import annotations
 
-import os
 import threading
 from collections.abc import Callable
 from typing import Any, TypeVar
@@ -20,7 +19,7 @@ import anyio
 import anyio.to_thread
 
 from . import paths
-from .errors import canceled
+from .errors import canceled, env_number
 from .schema import ToolContext
 
 MAX_CONCURRENCY_ENV = "SONARE_MCP_MAX_CONCURRENCY"
@@ -34,8 +33,8 @@ _abandoned_running = 0
 
 
 def max_concurrency() -> int:
-    """The worker limit from ``SONARE_MCP_MAX_CONCURRENCY`` (at least 1)."""
-    return max(1, int(os.environ.get(MAX_CONCURRENCY_ENV, DEFAULT_MAX_CONCURRENCY)))
+    """The worker limit from ``SONARE_MCP_MAX_CONCURRENCY`` (a whole number, at least 1)."""
+    return int(env_number(MAX_CONCURRENCY_ENV, DEFAULT_MAX_CONCURRENCY, minimum=1, integer=True))
 
 
 def capacity() -> anyio.CapacityLimiter:

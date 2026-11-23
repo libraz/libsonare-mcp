@@ -17,12 +17,13 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
-import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
+
+from .errors import env_number
 
 MAX_CHARS_ENV = "SONARE_MCP_MAX_RESPONSE_CHARS"
 DEFAULT_MAX_CHARS = 20000
@@ -84,7 +85,7 @@ def page(
 
 def max_chars() -> int:
     """The response budget in characters."""
-    return int(os.environ.get(MAX_CHARS_ENV, DEFAULT_MAX_CHARS))
+    return int(env_number(MAX_CHARS_ENV, DEFAULT_MAX_CHARS, minimum=1, integer=True))
 
 
 def sanitize(value: Any, warnings: list[str], where: str = "") -> Any:

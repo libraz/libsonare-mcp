@@ -23,6 +23,8 @@ import numpy as np
 from libsonare import _ffi
 from pydantic import BaseModel
 
+from .errors import env_number
+
 CACHE_MB_ENV = "SONARE_MCP_CACHE_MB"
 DEFAULT_CACHE_MB = 1024
 ANALYSIS_ENTRIES = 512
@@ -172,7 +174,7 @@ _analysis: AnalysisCache | None = None
 
 def cache_budget_bytes() -> int:
     """The decode cache budget from ``SONARE_MCP_CACHE_MB`` (MiB)."""
-    return int(float(os.environ.get(CACHE_MB_ENV, DEFAULT_CACHE_MB)) * 1024 * 1024)
+    return int(env_number(CACHE_MB_ENV, DEFAULT_CACHE_MB, minimum=0) * 1024 * 1024)
 
 
 def decode_cache() -> DecodeCache[Any]:

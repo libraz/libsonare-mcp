@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import difflib
 import json
+import math
+import os
 import re
 import shutil
 from collections.abc import Callable, Iterable, Mapping
@@ -22,6 +24,35 @@ from pydantic import ValidationError
 
 class ToolError(Exception):
     """A failure whose message already says what is wrong and how to fix it."""
+
+
+def env_number(
+    name: str,
+    default: float,
+    *,
+    minimum: float,
+    integer: bool = False,
+    open_bound: bool = False,
+) -> float:
+    """Read a finite number from environment variable ``name`` (``default`` when unset).
+
+    The value must be at least ``minimum`` (above it when ``open_bound``) and, with
+    ``integer``, a whole number; anything else raises a ``ToolError`` naming the variable.
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    kind = "a whole number" if integer else "a number"
+    bound = f"{'above' if open_bound else 'at least'} {minimum:g}"
+    fix = f"Set {name} to {kind} {bound}, or unset it."
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ToolError(f"{name}: {raw!r} is not {kind}. {fix}") from None
+    below = value <= minimum if open_bound else value < minimum
+    if not math.isfinite(value) or below or (integer and not value.is_integer()):
+        raise ToolError(f"{name}: {raw!r} is not {kind} {bound}. {fix}")
+    return value
 
 
 # A name's words: split at '_', '.', '-' and lowerCamel humps.
