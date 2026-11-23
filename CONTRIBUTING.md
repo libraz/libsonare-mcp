@@ -45,7 +45,11 @@ uv run pytest tests/tools/test_analysis.py    # one file
 
 ## What CI requires
 
-There is no hosted CI workflow yet. `make ci` is the gate, and the maintainer runs it before merging. A failure in it is not a reason to hold a pull request back.
+| Workflow | Job | Runs on | Checks |
+| --- | --- | --- | --- |
+| `.github/workflows/ci.yml` | `Python 3.11`, `Python 3.14` | push to `main`, every pull request | ruff format check, ruff lint, pyright, pytest, tool reference check |
+
+The jobs run the same checks as `make ci`. A red check is not a reason to hold a pull request back.
 
 ## Checklist
 
