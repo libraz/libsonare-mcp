@@ -3,17 +3,32 @@
 from __future__ import annotations
 
 import bisect
+import math
 from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 
 
-class BeatGrid:
-    """Maps a time to a 1-based ``(bar, beat)`` using the analysis beats and downbeats.
+def anacrusis(lead_in: float, bar_length: float) -> float:
+    """The length of bar 0 when the first downbeat lies ``lead_in`` after the start.
 
-    The grid is extended backwards (by the median beat interval, then to a bar boundary) so
-    the first bar starts at or before the start of the audio, and forwards to its end.
+    The bar phase is extended back from the first downbeat: every whole bar that fits before
+    it is a numbered bar, the earliest being bar 1, and what remains before that, shorter
+    than a bar, is the incomplete bar 0. Zero when whole bars fill the lead-in. Any unit
+    (beats, quarter notes) works as long as both arguments share it.
+    """
+    rest = lead_in - math.floor(lead_in / bar_length + 1e-9) * bar_length
+    return 0.0 if rest < 1e-9 * bar_length else rest
+
+
+class BeatGrid:
+    """Maps a time to ``(bar, beat)`` using the analysis beats and downbeats.
+
+    The beats are extended backwards by the median interval to the start of the audio and
+    forwards to its end. Bars are numbered by ``anacrusis``: bar 0 is an incomplete bar
+    before the first whole bar and exists only then; ``beat`` counts from 1, and in bar 0 it
+    is the position the beat would have in a whole bar.
     """
 
     def __init__(
@@ -26,9 +41,12 @@ class BeatGrid:
         self.valid = len(beats) >= 2
         self.beats: list[float] = []
         self.starts: list[int] = []
+        self.numerator = 1
+        self.pickup = 0
         if not self.valid:
             return
         numerator = max(1, numerator)
+        self.numerator = numerator
         times = [float(t) for t in beats]
         interval = float(np.median(np.diff(times)))
         if interval <= 0:
@@ -38,15 +56,14 @@ class BeatGrid:
         while times[0] - lead * interval > 0.25 * interval:
             lead += 1
         first_down = (downbeats[0] if downbeats else 0) + lead
-        lead += (-first_down) % numerator
+        self.pickup = round(anacrusis(first_down, numerator))
         front = [times[0] - k * interval for k in range(lead, 0, -1)]
         tail = []
         while times[-1] + len(tail) * interval < duration:
             tail.append(times[-1] + (len(tail) + 1) * interval)
         self.beats = front + times + tail
         actual = [d + lead for d in downbeats] if downbeats else [lead]
-        starts = [actual[0] - j * numerator for j in range(actual[0] // numerator, 0, -1)]
-        starts += actual
+        starts = [*range(self.pickup, actual[0], numerator), *actual]
         while starts[-1] + numerator < len(self.beats):
             starts.append(starts[-1] + numerator)
         self.starts = starts
@@ -58,7 +75,7 @@ class BeatGrid:
         index = max(0, bisect.bisect_right(self.beats, t) - 1)
         bar = bisect.bisect_right(self.starts, index)
         if bar == 0:
-            return 1, 1
+            return 0, index + self.numerator - self.pickup + 1
         return bar, index - self.starts[bar - 1] + 1
 
     def tag(self, t: float) -> dict[str, Any]:

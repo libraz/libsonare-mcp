@@ -43,7 +43,7 @@ from ..core.schema import (
 from ..core.timefmt import TimeRange, format_time
 
 NAMING_ALLOW: dict[str, str] = {
-    "bar": "1-based bar number, a position index",
+    "bar": "bar number from 1, or 0 for an incomplete opening bar; a position index",
     "beat": "1-based beat number inside the bar, a position index",
     "confidence": "estimator score in [0, 1]",
     "correlation": "correlation coefficient in [-1, 1]",
