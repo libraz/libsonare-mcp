@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from libsonare_mcp.core.beat_grid import BeatGrid, anacrusis
 
 
@@ -57,3 +59,21 @@ def test_anacrusis_is_the_remainder_before_the_first_whole_bar_in_any_unit() -> 
     assert anacrusis(0.5, 3.0) == 0.5
     assert anacrusis(3.0, 3.0) == 0.0
     assert anacrusis(7.5, 3.0) == 1.5
+
+
+def test_extension_steps_by_the_mean_beat_interval() -> None:
+    """Frame-quantized beats alternate around the true interval; the grid steps by the mean.
+
+    The median of such intervals is one of the two quantized values, which moves the
+    extended beats away from the tempo the beats were played at.
+    """
+    beats = [4.969]
+    for k in range(29):
+        beats.append(beats[-1] + (0.5108 if k % 2 == 0 else 0.4876))
+    grid = BeatGrid(beats, list(range(0, len(beats), 4)), 4, 20.0)
+    step = (beats[-1] - beats[0]) / (len(beats) - 1)
+    lead = len(grid.beats) - len(beats) - sum(1 for t in grid.beats if t > beats[-1])
+    assert grid.beats[:lead] == pytest.approx([beats[0] - k * step for k in range(lead, 0, -1)])
+    tail = [t for t in grid.beats if t > beats[-1]]
+    assert tail == pytest.approx([beats[-1] + k * step for k in range(1, len(tail) + 1)])
+    assert grid.beats[lead : lead + len(beats)] == beats

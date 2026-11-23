@@ -25,7 +25,7 @@ def anacrusis(lead_in: float, bar_length: float) -> float:
 class BeatGrid:
     """Maps a time to ``(bar, beat)`` using the analysis beats and downbeats.
 
-    The beats are extended backwards by the median interval to the start of the audio and
+    The beats are extended backwards by the mean beat interval to the start of the audio and
     forwards to its end. Bars are numbered by ``anacrusis``: bar 0 is an incomplete bar
     before the first whole bar and exists only then; ``beat`` counts from 1, and in bar 0 it
     is the position the beat would have in a whole bar.
@@ -48,7 +48,9 @@ class BeatGrid:
         numerator = max(1, numerator)
         self.numerator = numerator
         times = [float(t) for t in beats]
-        interval = float(np.median(np.diff(times)))
+        # The mean interval, as the tempo map derives its bpm; a median of frame-quantized
+        # intervals lands on one quantized value.
+        interval = (times[-1] - times[0]) / (len(times) - 1)
         if interval <= 0:
             self.valid = False
             return
