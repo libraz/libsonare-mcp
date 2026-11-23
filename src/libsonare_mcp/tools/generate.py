@@ -32,6 +32,7 @@ from ..core.schema import (
 GENERATE = "audio_generate"
 
 MAX_GENERATE_SECONDS = 600.0
+MIN_GENERATE_SECONDS = 0.001
 CLICK_SECONDS = 0.05
 CLICK_HZ = 1000.0
 CLICK_LEVEL = 0.5
@@ -111,11 +112,12 @@ class GenerateArgs(AudioWriteArgs, DetailArgs):
     )
     duration_sec: float | None = Field(
         default=None,
-        gt=0,
+        ge=MIN_GENERATE_SECONDS,
         le=MAX_GENERATE_SECONDS,
-        description="Length in seconds. Required for every kind except click (default: "
-        "'bar_count' bars), roomIr (default: the response's natural length; a "
-        "given value trims or zero-pads it) and fromFeatures (the matrix sets the length).",
+        description=f"Length in seconds, at least {MIN_GENERATE_SECONDS:g}. Required for every "
+        "kind except click (default: 'bar_count' bars), roomIr (default: the response's "
+        "natural length; a given value trims or zero-pads it) and fromFeatures (the matrix "
+        "sets the length).",
     )
     sample_rate: int | None = Field(
         default=DEFAULT_SAMPLE_RATE,

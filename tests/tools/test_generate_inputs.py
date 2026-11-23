@@ -27,3 +27,20 @@ async def test_room_ir_like_respects_the_heavy_limit(fx, call_tool, monkeypatch)
         "audio_generate", {"kind": "roomIr", "like": str(fx.progression_c), "dry_run": True}
     )
     assert result.is_error and "at most 5 s" in data
+
+
+@pytest.mark.parametrize("kind", ["tone", "chirp", "noise", "silence"])
+@pytest.mark.parametrize("duration", [1e-9, 1e-5])
+async def test_tiny_duration_is_refused_naming_duration_sec(call_tool, kind, duration) -> None:
+    data, result = await call_tool(
+        "audio_generate", {"kind": kind, "duration_sec": duration, "dry_run": True}
+    )
+    assert result.is_error and "duration_sec" in data and "0.001" in data
+
+
+async def test_tiny_duration_is_refused_for_a_click_and_a_room_ir(call_tool) -> None:
+    for args in ({"kind": "click"}, {"kind": "roomIr"}):
+        data, result = await call_tool(
+            "audio_generate", {**args, "duration_sec": 1e-9, "dry_run": True}
+        )
+        assert result.is_error and "duration_sec" in data and "0.001" in data

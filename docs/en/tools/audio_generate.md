@@ -21,7 +21,7 @@ Synthesizes audio from scratch: a sine tone, a frequency sweep (chirp), white or
 | `dry_run` | boolean | `false` | Report the resolved output plan and paths without processing or writing. |
 | `output` | string | optional | Output file path. Default: an auto-named new file '&lt;input stem>.&lt;tool>.&lt;ext>' in the output directory. |
 | `kind` | one of `"tone"`, `"chirp"`, `"noise"`, `"click"`, `"silence"`, `"roomIr"`, `"fromFeatures"` | required | Signal: tone (sine), chirp (sweep), noise (white or pink), click (metronome with accented downbeats), silence, roomIr (synthetic room impulse response) or fromFeatures (audio rebuilt from a feature matrix saved by audio_features with aggregate 'export'). |
-| `duration_sec` | number (> 0, ≤ 600.0) | optional | Length in seconds. Required for every kind except click (default: 'bar_count' bars), roomIr (default: the response's natural length; a given value trims or zero-pads it) and fromFeatures (the matrix sets the length). |
+| `duration_sec` | number (≥ 0.001, ≤ 600.0) | optional | Length in seconds, at least 0.001. Required for every kind except click (default: 'bar_count' bars), roomIr (default: the response's natural length; a given value trims or zero-pads it) and fromFeatures (the matrix sets the length). |
 | `frequency_hz` | number (> 0) | optional | tone: frequency in Hz (default 440), below Nyquist. |
 | `amplitude` | number (> 0, ≤ 1) | optional | tone, chirp, noise: peak level 0..1 (default 0.5). |
 | `fmin_hz` | number (> 0) | optional | chirp: start frequency in Hz (default 20). fromFeatures mel / mfcc / cqt / vqt: lowest frequency of the features (default 0 for mel and mfcc, 32.7 for cqt and vqt). |
