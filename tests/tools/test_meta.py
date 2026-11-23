@@ -274,6 +274,18 @@ async def test_large_listing_is_truncated_with_a_cursor(call_tool) -> None:
     assert cut["returned"] == len(data["items"]) < cut["total"]
 
 
+async def test_truncated_listing_summary_does_not_claim_the_uncut_page(call_tool) -> None:
+    first, _ = await call_tool("music_catalog", {"kind": "theoryOps", "limit": 1000})
+    cut = next(t for t in first["truncated"] if t["field"] == "items")
+    assert cut["returned"] < 264
+    assert f"{cut['total']} of {cut['total']}" not in first["summary"]
+    assert "next_offset" in first["summary"]
+    second, _ = await call_tool(
+        "music_catalog", {"kind": "theoryOps", "limit": 1000, "offset": cut["next_offset"]}
+    )
+    assert second["items"][0] == catalog.list_entries("theoryOps")[cut["next_offset"]]
+
+
 async def test_writable_formats_follow_the_writer_format_list(call_tool, monkeypatch) -> None:
     """A format the writer gains shows up in capabilities without a second list to edit."""
     monkeypatch.setattr(audio_write, "WRITE_FORMATS", (*audio_write.WRITE_FORMATS, "caf"))

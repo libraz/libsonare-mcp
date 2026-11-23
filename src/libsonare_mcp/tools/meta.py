@@ -299,9 +299,13 @@ async def _catalog(args: CatalogInput, ctx: ToolContext) -> ToolResult:
         summary = f"Entry for {what}."
     else:
         total, shown = payload["total"], len(payload["items"])
-        summary = f"{shown} of {total} {args.kind} entries (offset {args.offset})."
+        summary = f"{total} {args.kind} entries; this page starts at offset {args.offset}."
         if args.offset + shown < total:
             summary += f" Call again with offset {args.offset + shown} for more."
+        # The response budget may cut the page after this summary is written.
+        summary += (
+            " When a 'truncated' record is present, its next_offset is where the next page starts."
+        )
     paged = catalog.PROCESSOR_PARAM_FIELDS if args.id is not None else ("items",)
     return ToolResult({"summary": summary, **payload}, paged=paged)
 
