@@ -20,7 +20,7 @@ All encoding goes through soundfile, except M4A, which goes through ffmpeg.
 
 | `format` | Encoding | Controlled by |
 | --- | --- | --- |
-| `wav` | PCM 16 or 24 bit, or 32-bit float | `bit_depth`: `16`, `24`, `"32f"` |
+| `wav` | PCM 16 or 24 bit, or 32-bit float | `bit_depth`: `16`, `24`, `"float32"` |
 | `aiff` | PCM 16 or 24 bit, or 32-bit float | `bit_depth` |
 | `flac` | 16 or 24 bit | `bit_depth`: `16`, `24` |
 | `ogg` | Vorbis | `quality` |

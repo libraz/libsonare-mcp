@@ -20,7 +20,7 @@ ffmpeg は任意です。無い場合、ffmpeg が必要なファイルは「ffm
 
 | `format` | エンコード | 指定する引数 |
 | --- | --- | --- |
-| `wav` | PCM 16 / 24 bit、32 bit 浮動小数点 | `bit_depth`: `16`、`24`、`"32f"` |
+| `wav` | PCM 16 / 24 bit、32 bit 浮動小数点 | `bit_depth`: `16`、`24`、`"float32"` |
 | `aiff` | PCM 16 / 24 bit、32 bit 浮動小数点 | `bit_depth` |
 | `flac` | 16 / 24 bit | `bit_depth`: `16`、`24` |
 | `ogg` | Vorbis | `quality` |
