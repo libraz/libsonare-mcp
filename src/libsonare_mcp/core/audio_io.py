@@ -79,6 +79,9 @@ _SUBTYPE_DEPTHS: dict[str, BitDepth] = {
 }
 
 
+_FFMPEG_LIMIT_MARGIN_SEC = 1.0
+
+
 def _env_float(name: str, default: float) -> float:
     return float(os.environ.get(name, default))
 
@@ -321,6 +324,8 @@ def _decode_ffmpeg(tool: str, path: Path) -> tuple[np.ndarray, int]:
     with tempfile.TemporaryDirectory(prefix="sonare-mcp-") as tmp:
         out = Path(tmp) / "decoded.wav"
         cmd = [exe, "-nostdin", "-v", "error", "-y", "-i", str(path), "-vn"]
+        # Decode just past the input limit so an oversized file is refused, not fully decoded.
+        cmd += ["-t", f"{max_seconds() + _FFMPEG_LIMIT_MARGIN_SEC:.3f}"]
         cmd += ["-c:a", "pcm_f32le", "-f", "wav", str(out)]
         timeout = ffmpeg_timeout()
         try:

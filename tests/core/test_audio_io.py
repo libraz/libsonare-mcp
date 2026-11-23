@@ -154,6 +154,27 @@ def test_unknown_format_goes_to_ffmpeg(tmp_path: Path, monkeypatch: pytest.Monke
     assert seen == [path] and buf.info.format == "m4a" and buf.info.route == "ffmpeg"
 
 
+def test_ffmpeg_decode_stops_shortly_after_the_input_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(audio_io.MAX_SECONDS_ENV, "30")
+    seen: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 1, b"", b"stop")
+
+    monkeypatch.setattr(audio_io, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(audio_io.subprocess, "run", fake_run)
+    path = tmp_path / "a.wma"
+    path.write_bytes(b"x" * 64)
+    with pytest.raises(ToolError, match="ffmpeg failed"):
+        audio_io.load_audio("t", str(path))
+    cmd = seen[0]
+    limit = float(cmd[cmd.index("-t") + 1])
+    assert 30 < limit <= 31 and cmd.index("-t") < cmd.index("-f")
+
+
 def test_ffmpeg_absent_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(audio_io, "ffmpeg_path", lambda: None)
     path = tmp_path / "a.m4a"
