@@ -583,9 +583,18 @@ class _State:
             self.warnings.append(f"{op} skipped the drum track {names}")
         return [p for p in self.selected if not p.is_drum]
 
-    def meter(self) -> dict[str, int]:
+    def meter(self, where: str) -> dict[str, int]:
+        """The first time signature, which bar-based edits use for the whole piece."""
         first = self.piece.meter[0]
-        return {"numerator": int(first["numerator"]), "denominator": int(first["denominator"])}
+        out = {"numerator": int(first["numerator"]), "denominator": int(first["denominator"])}
+        later = {(int(m["numerator"]), int(m["denominator"])) for m in self.piece.meter[1:]}
+        message = (
+            f"{where}: the piece changes meter; bar positions were computed in "
+            f"{out['numerator']}/{out['denominator']} throughout"
+        )
+        if later - {(out["numerator"], out["denominator"])} and message not in self.warnings:
+            self.warnings.append(message)
+        return out
 
     def detected_key(self, where: str) -> dict[str, Any]:
         """The key of the selected pitched notes, estimated by libcantus."""
@@ -653,7 +662,7 @@ def _transpose(op: TransposeOp, st: _State, parts: list[Part], where: str) -> Ha
 
 def _humanize(op: HumanizeOp, st: _State, parts: list[Part], where: str) -> Handled:
     lc = cantus()
-    meter = st.meter()
+    meter = st.meter(where)
     for p in parts:
 
         def run(group: list[Note], channel: int, part: Part = p) -> list[Note]:
@@ -674,7 +683,7 @@ def _humanize(op: HumanizeOp, st: _State, parts: list[Part], where: str) -> Hand
 def _groove(op: GrooveOp, st: _State, parts: list[Part], where: str) -> Handled:
     lc = cantus()
     donor = load_piece(EDIT, op.reference)
-    own, theirs = st.meter(), donor.meter[0]
+    own, theirs = st.meter(where), donor.meter[0]
     if (theirs["numerator"], theirs["denominator"]) != (own["numerator"], own["denominator"]):
         raise ToolError(
             f"{EDIT}: {where}: the groove source is in {theirs['numerator']}/"
