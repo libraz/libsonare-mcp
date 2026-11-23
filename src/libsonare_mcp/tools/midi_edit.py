@@ -714,11 +714,13 @@ def _merge(op: MergeTracksOp, st: _State, parts: list[Part], where: str) -> Hand
 def _split(op: SplitByPitchOp, st: _State, parts: list[Part], where: str) -> Handled:
     next_id = max(p.id for p in st.piece.parts) + 1
     for p in parts:
+        p.default_channel = p.channel
         high = Part(
             next_id,
             f"{p.name} high",
             p.program,
             [x for x in p.notes if x["pitch"] >= op.pitch],
+            p.channel,
         )
         next_id += 1
         p.name, p.notes = f"{p.name} low", [x for x in p.notes if x["pitch"] < op.pitch]

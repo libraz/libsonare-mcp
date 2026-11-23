@@ -55,14 +55,18 @@ class Part:
     name: str
     program: int | None
     notes: list[dict[str, Any]]
+    default_channel: int = 0
 
     @property
     def channel(self) -> int:
-        return int(self.notes[0]["channel"]) if self.notes else 0
+        """The channel of the notes; an empty part keeps the channel it was declared with."""
+        return int(self.notes[0]["channel"]) if self.notes else self.default_channel
 
     @property
     def is_drum(self) -> bool:
-        return bool(self.notes) and all(n["channel"] == DRUM_CHANNEL for n in self.notes)
+        if not self.notes:
+            return self.default_channel == DRUM_CHANNEL
+        return all(n["channel"] == DRUM_CHANNEL for n in self.notes)
 
 
 @dataclass
@@ -125,7 +129,7 @@ def smf_track_index(tool: str, smf: bytes, ref: TrackRef) -> int:
 
 def inline_parts(tool: str, tracks: Sequence[InlineTrack]) -> list[Part]:
     return [
-        Part(index, p.name, p.program, p.notes)
+        Part(index, p.name, p.program, p.notes, p.channel)
         for index, p in enumerate(core_inline_parts(tool, tracks), start=1)
     ]
 
