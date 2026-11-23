@@ -41,7 +41,7 @@ Shift pitches by semitones, a named interval, or to a target key.
 | `op` | `"transpose"` | required | Operation name: 'transpose'. |
 | `shift_semitones` | integer (≥ -96, ≤ 96) | optional | Shift by this many semitones (negative = down). |
 | `interval` | string | optional | Shift by a named interval such as 'M3', 'P5' or '-m6' (leading '-' = down). |
-| `to_key` | string | optional | Move the key to this key name (e.g. 'D major', 'F# minor') by the shortest distance, at most a tritone. The source key is detected from the notes. |
+| `to_key` | string | optional | Move the key to this key name (e.g. 'D major', 'F# minor') by the shortest distance, at most a tritone. The source key is detected from the notes; a target in the other mode counts from the detected key's relative key. |
 | `diatonic` | boolean | `false` | With 'interval': move by scale degrees inside the detected key (a 'M3' becomes two degrees up) instead of by fixed semitones. |
 
 ### QuantizeOp

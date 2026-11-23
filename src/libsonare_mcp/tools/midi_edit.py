@@ -101,7 +101,8 @@ class TransposeOp(StrictModel):
     to_key: str | None = Field(
         default=None,
         description="Move the key to this key name (e.g. 'D major', 'F# minor') by the shortest "
-        "distance, at most a tritone. The source key is detected from the notes.",
+        "distance, at most a tritone. The source key is detected from the notes; a target in "
+        "the other mode counts from the detected key's relative key.",
     )
     diatonic: bool = Field(
         default=False,
@@ -615,8 +616,16 @@ class _State:
 def _transpose(op: TransposeOp, st: _State, parts: list[Part], where: str) -> Handled:
     lc = cantus()
     if op.to_key is not None:
-        target, _ = _key_pc(op.to_key)
-        shortest = (target - int(st.detected_key(where)["rootPc"])) % 12
+        target, mode = _key_pc(op.to_key)
+        detected = st.detected_key(where)
+        # A target in the other mode is reached from the detected key's relative key.
+        source = int(detected["rootPc"])
+        detected_minor = detected["modeMask12"] == MINOR_MASK
+        if mode == "minor" and not detected_minor:
+            source += 9
+        elif mode != "minor" and detected_minor:
+            source += 3
+        shortest = (target - source) % 12
         steps = shortest - 12 if shortest > 6 else shortest
         label = f"to {op.to_key} ({steps:+d} semitones)"
     elif op.interval is not None:
