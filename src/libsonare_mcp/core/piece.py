@@ -134,9 +134,14 @@ def inline_parts(tool: str, tracks: Sequence[InlineTrack]) -> list[Part]:
     ]
 
 
-def _project_parts(tool: str, project: libsonare.Project) -> list[Part]:
+def midi_tracks(project: libsonare.Project) -> list[libsonare.ProjectTrack]:
+    """The tracks that carry notes: MIDI-kind tracks and any track holding a MIDI clip."""
     midi_clips = {c.track_id for c in project.clips() if c.source_kind == "midi"}
-    wanted = [t for t in project.tracks() if t.kind == "midi" or t.id in midi_clips]
+    return [t for t in project.tracks() if t.kind == "midi" or t.id in midi_clips]
+
+
+def _project_parts(tool: str, project: libsonare.Project) -> list[Part]:
+    wanted = midi_tracks(project)
     programs: dict[int, int | None] = {}
     if wanted:
         rows = summary(project)["tracks"]

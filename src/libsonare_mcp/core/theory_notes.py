@@ -13,7 +13,7 @@ from pydantic import Field
 
 from . import cantus_ops, project, project_midi
 from .errors import ToolError
-from .piece import fmt
+from .piece import fmt, midi_tracks
 from .schema import (
     DRUM_CHANNEL,
     MAX_NOTES,
@@ -94,7 +94,7 @@ def reference_notes(tool: str, kind: project.RefKind, path: Path, drums: bool) -
         ids = project.import_smf_tracks(tool, scratch, str(path))
         return project_notes(tool, scratch, ids, drums)
     loaded = project.load(tool, path)
-    ids = [t.id for t in loaded.project.tracks() if t.kind == "midi"]
+    ids = [t.id for t in midi_tracks(loaded.project)]
     return project_notes(tool, loaded.project, ids, drums)
 
 
