@@ -439,7 +439,8 @@ def slice_range(
     start, end, warning = check_range(tool, window, buffer.duration)
     if warning is not None and warnings is not None:
         warnings.append(warning)
-    first = round(start * buffer.sample_rate)
+    # A start within half a sample of the end still keeps the last sample.
+    first = min(round(start * buffer.sample_rate), buffer.frames - 1)
     last = max(first + 1, min(round(end * buffer.sample_rate), buffer.frames))
     return replace(buffer, channels=buffer.channels[:, first:last], window=(start, end))
 

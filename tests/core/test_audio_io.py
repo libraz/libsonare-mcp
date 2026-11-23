@@ -271,6 +271,16 @@ def test_cache_reuses_decode_until_file_changes(tmp_path: Path) -> None:
     assert second is not first and second.key != first.key
 
 
+def test_slice_starting_within_half_a_sample_of_the_end_keeps_the_last_sample(
+    tmp_path: Path,
+) -> None:
+    buf = audio_io.load_audio("t", str(write(tmp_path / "a.wav", stereo(1.0), subtype="FLOAT")))
+    start = 1.0 - 0.3 / SR
+    part = audio_io.slice_range("t", buf, TimeRange(start_sec=start, end_sec=2.0))
+    assert part.frames == 1
+    np.testing.assert_array_equal(part.channels, buf.channels[:, -1:])
+
+
 def test_slice_mono_and_sonare(tmp_path: Path) -> None:
     buf = audio_io.load_audio("t", str(write(tmp_path / "a.wav", stereo(2.0), subtype="FLOAT")))
     assert audio_io.slice_range("t", buf, None) is buf
