@@ -158,7 +158,14 @@ def _time_bounds(args: SplitArgs, buffer: AudioBuffer) -> list[int]:
             f"{SPLIT}: cut time {cuts[-1]:g} s is not inside the audio (length "
             f"{buffer.duration:.3f} s). Use times_sec below {buffer.duration:.3f}."
         )
-    return [round(t * buffer.sample_rate) for t in cuts]
+    bounds = [round(t * buffer.sample_rate) for t in cuts]
+    if bounds[0] <= 0 or any(b <= a for a, b in itertools.pairwise(bounds)):
+        raise ToolError(
+            f"{SPLIT}: times_sec has cuts that fall on the same sample or on the file start at "
+            f"{buffer.sample_rate} Hz. Keep the cuts at least {1 / buffer.sample_rate:.6f} s "
+            "apart and after 0."
+        )
+    return bounds
 
 
 def _section_bounds(buffer: AudioBuffer) -> tuple[list[int], list[str]]:
