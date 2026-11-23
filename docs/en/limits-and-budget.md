@@ -45,7 +45,7 @@ Tools with paging take `offset` (0 or more) and `limit` (1 to 1000). `detail: "c
 
 ## Time series
 
-Values over time (loudness, f0, spectral features) come back as summary statistics by default. `resolution` asks for the points as `[{t, value}]`:
+Values over time (loudness, f0, spectral features) come back as summary statistics by default. `resolution` asks for the points as `[{time_sec, value}]`, where `value` is named for its unit in some tools (`loudness_lufs`, `f0_hz`, `frequency_hz`):
 
 | `resolution` | Points per second |
 | --- | --- |
