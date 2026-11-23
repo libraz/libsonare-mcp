@@ -234,14 +234,19 @@ def _deviate_to_scale(notes: list[dict[str, Any]], classes: set[int]) -> None:
         note["deviation_cents"] = best * 100.0
 
 
-def _deviate_to_midi(tool: str, notes: list[dict[str, Any]], ref: PitchReference) -> None:
+def _deviate_to_midi(
+    tool: str, notes: list[dict[str, Any]], ref: PitchReference, offset: float
+) -> None:
     smf = paths.resolve_input(tool, cast(str, ref.midi)).read_bytes()
     index = smf_track_index(tool, smf, ref.track)
     targets = libsonare.note_targets_from_smf(smf, track_index=index)
     for note in notes:
         best, overlap = None, 0.0
         for target in targets:
-            shared = min(note["end_sec"], target.end_sec) - max(note["start_sec"], target.start_sec)
+            # Notes are on the window timeline; the reference is on the file timeline.
+            shared = min(note["end_sec"] + offset, target.end_sec) - max(
+                note["start_sec"] + offset, target.start_sec
+            )
             if shared > overlap:
                 best, overlap = target, shared
         if best is not None:
@@ -328,7 +333,7 @@ def _pitch_blocking(buffer: audio_io.AudioBuffer, args: PitchArgs) -> dict[str, 
         if ref.key is not None:
             _deviate_to_scale(notes, _scale_pitch_classes(tool, ref.key))
         else:
-            _deviate_to_midi(tool, notes, ref)
+            _deviate_to_midi(tool, notes, ref, offset)
         deviation = _deviation_stats(notes)
     rows = []
     for n in notes:
