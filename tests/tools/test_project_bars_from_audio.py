@@ -37,7 +37,7 @@ def _clicks(path: Path) -> str:
     for k, start in enumerate(np.arange(FIRST_CLICK_SEC, LENGTH_SEC, BEAT_SEC)):
         amp, hz = (0.9, 1500.0) if k % 4 == 0 else (0.35, 1000.0)
         click = (amp * np.sin(2 * np.pi * hz * t) * np.exp(-t / 0.008)).astype(np.float32)
-        i = int(round(start * SR))
+        i = round(start * SR)
         x[i : i + len(click)] += click[: len(x) - i]
     sf.write(path, x, SR)
     return str(path)
