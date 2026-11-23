@@ -266,7 +266,7 @@ def series_points(
     if times.size == 0:
         return []
     return [
-        {"time_sec": round(float(times[i] + offset), 3), value_key: num(values[i], digits)}
+        {"time_sec": num(times[i] + offset), value_key: num(values[i], digits)}
         for i in series_grid(times, resolution)
     ]
 

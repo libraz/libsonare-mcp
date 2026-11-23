@@ -38,6 +38,7 @@ from .audio_io import (
     tool_short_name,
 )
 from .errors import ToolError
+from .response import num
 from .schema import StrictModel
 
 AudioFormat = Literal["wav", "flac", "ogg", "opus", "mp3", "aiff", "m4a"]
@@ -422,7 +423,7 @@ def _entry(path: Path, plan: WritePlan, frames: int) -> dict[str, Any]:
         "path": str(path),
         "kind": "audio",
         "format": plan.format,
-        "duration": round(frames / plan.sample_rate, 6),
+        "duration": num(frames / plan.sample_rate, 6),
         "sample_rate": plan.sample_rate,
         "channels": plan.channels,
     }

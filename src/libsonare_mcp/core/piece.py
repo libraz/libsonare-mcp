@@ -32,6 +32,7 @@ from .project import (
 from .project_midi import MidiPart, notes
 from .project_midi import inline_parts as core_inline_parts
 from .project_midi import smf_bytes as core_smf_bytes
+from .response import num
 from .schema import DRUM_CHANNEL, DetailArgs, InlineSource, InlineTrack
 
 SOURCE_HELP = (
@@ -234,7 +235,7 @@ def track_rows(parts: Sequence[Part], full: bool) -> list[dict[str, Any]]:
             if full:
                 vel = [n["velocity"] for n in p.notes]
                 row["velocity_min"], row["velocity_max"] = min(vel), max(vel)
-                row["velocity_mean"] = round(sum(vel) / len(vel), 1)
+                row["velocity_mean"] = num(sum(vel) / len(vel), 1)
         rows.append(row)
     return rows
 
