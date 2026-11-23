@@ -15,7 +15,9 @@
 - `audio_acoustics` の `mode: "estimate"`
 - `audio_separate`、`audio_vocal`、`audio_transcribe`
 - `audio_split` の `by` が `sections`、`bars`、`beats` のとき
-- `audio_visualize` の `kind` が `cqt`、`pitch`、`self_similarity` のとき
+- `audio_visualize` の `kind` が `cqt`、`pitch`、`selfSimilarity` のとき
+- `audio_compare` の `mode` が `align` または `similarity` のとき
+- `audio_generate` の `kind` が `roomIr` で `like` を指定したとき
 
 上限を超えたファイルは、実際の長さと上限を書いて拒否します。長さの上限に当たったときは、収まる `range` を渡すか、環境変数で上限を上げてください。
 

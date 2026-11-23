@@ -15,7 +15,9 @@ The heavy limit applies to:
 - `audio_acoustics` with `mode: "estimate"`;
 - `audio_separate`, `audio_vocal` and `audio_transcribe`;
 - `audio_split` with `by` set to `sections`, `bars` or `beats`;
-- `audio_visualize` with `kind` set to `cqt`, `pitch` or `self_similarity`.
+- `audio_visualize` with `kind` set to `cqt`, `pitch` or `selfSimilarity`;
+- `audio_compare` with `mode` set to `align` or `similarity`;
+- `audio_generate` with `kind: "roomIr"` and `like`.
 
 A file over a limit is refused with its actual length and the limit. For the length limits, pass a `range` that fits, or raise the environment variable.
 
