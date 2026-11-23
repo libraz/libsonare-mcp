@@ -114,6 +114,11 @@ def note(tool: str, ref: str | int, what: str) -> dict[str, Any]:
         raise ToolError(
             f"{tool}: {what} '{ref}' has no octave. Write it like '{ref}4' or give a MIDI number."
         )
+    number = int(libcantus.note_to_midi(note))
+    if not 0 <= number <= 127:
+        raise ToolError(
+            f"{tool}: {what} '{ref}' is MIDI {number}, outside 0..127. Use a note from C-1 to G9."
+        )
     return note
 
 
