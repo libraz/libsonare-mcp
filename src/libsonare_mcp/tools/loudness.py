@@ -126,7 +126,7 @@ def _measure_levels(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
         "peak_db": num(metering.peak_db(buffer.channels, sr), 2),
         "rms_db": num(metering.rms_db(buffer.channels, sr), 2),
         "true_peak_dbtp": num(metering.true_peak_db(buffer.channels, sr), 2),
-        "dc_offset_ratio": num(max(abs(a.dc_offset()) for a in auds), 6),
+        "dc_offset_ratio": num(max((a.dc_offset() for a in auds), key=abs), 6),
         "clipped_samples": clip_total,
         "clipped_region_count": clip_regions,
         "silence_ratio": num(audio_io.to_sonare(buffer).silence_ratio(), 4),
@@ -164,8 +164,7 @@ def _file_report(
     if not full:
         for name in INFO_FULL_ONLY:
             del entry[name]
-    if buffer.window:
-        entry["range"] = {"start_sec": buffer.window[0], "end_sec": buffer.window[1]}
+    entry["window"] = audio_io.window_json(buffer)
     if buffer.duration < metering.MOMENTARY_WINDOW_SEC:
         notes.append(
             f"shorter than {metering.MOMENTARY_WINDOW_SEC:g} s: "

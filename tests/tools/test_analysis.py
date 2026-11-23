@@ -142,7 +142,7 @@ async def test_info_with_range(fx, call_tool) -> None:
     )
     entry = data["audio"][0]
     assert entry["duration_sec"] == pytest.approx(1.0, abs=0.001)
-    assert entry["range"] == {"start_sec": 1.0, "end_sec": 2.0}
+    assert entry["window"] == {"start_sec": 1.0, "end_sec": 2.0}
 
 
 @pytest.mark.parametrize(
