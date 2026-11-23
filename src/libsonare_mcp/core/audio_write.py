@@ -270,9 +270,10 @@ def resolve_plan(
             f"{tool}: output {output!r} has a .{suffix_fmt} extension but format is {fmt!r}. "
             "Make them agree."
         )
+    writable = writable_formats()
     if fmt is None:
         src = source.format if source is not None else None
-        if src in WRITE_FORMATS and (src != "m4a" or audio_io.ffmpeg_path() is not None):
+        if src in writable:
             fmt = src
         else:
             fmt = "wav"
@@ -286,6 +287,10 @@ def resolve_plan(
         raise ToolError(
             f"{tool}: m4a output needs ffmpeg, which is not on PATH. Install ffmpeg, or "
             "choose format wav, flac, ogg, opus or mp3."
+        )
+    if fmt not in writable:
+        raise ToolError(
+            f"{tool}: this host cannot write {fmt}. Choose one of {', '.join(writable)}."
         )
     if fmt == "mp3" and channels > 2:
         raise ToolError(

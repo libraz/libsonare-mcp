@@ -456,6 +456,34 @@ def test_defaults_follow_the_input(tmp_path: Path) -> None:
         assert sf.info(entry["path"]).subtype == subtype
 
 
+def test_a_container_the_host_lacks_falls_back_or_refuses_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = sf.available_subtypes
+
+    def without_opus(format: str | None = None) -> dict[str, str]:
+        return {k: v for k, v in real(format).items() if k != "OPUS"}
+
+    monkeypatch.setattr(audio_write.sf, "available_subtypes", without_opus)
+    assert "opus" not in audio_write.writable_formats()
+    warnings: list[str] = []
+    entry = audio_write.write_audio_output(
+        "audio_edit",
+        args(),
+        stereo(0.2),
+        SR,
+        source=AudioInfo(path=None, format="opus"),
+        stem="x",
+        tag="edit",
+        warnings=warnings,
+    )
+    assert entry["format"] == "wav" and warnings and "opus" in warnings[0]
+    with pytest.raises(ToolError, match=r"audio_edit: this host cannot write opus\. Choose"):
+        audio_write.write_audio_output(
+            "audio_edit", args(format="opus"), stereo(0.2), SR, source=None, stem="x", tag="e"
+        )
+
+
 def test_unwritable_input_format_falls_back_to_wav24(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(audio_io, "ffmpeg_path", lambda: None)
     info = AudioInfo(path=None, format="m4a")
