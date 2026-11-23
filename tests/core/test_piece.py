@@ -27,3 +27,10 @@ def test_smf_track_index_takes_the_ids_and_names_midi_read_lists(fx, ref, index)
 def test_smf_track_index_refuses_what_the_file_lacks(fx, ref, expected) -> None:
     with pytest.raises(ToolError, match=expected):
         piece.smf_track_index(TOOL, fx.smf_two_tracks.read_bytes(), ref)
+
+
+def test_a_bare_project_file_name_takes_the_project_stem(fx, tmp_path, monkeypatch) -> None:
+    target = tmp_path / ".sonare.json"
+    target.write_bytes(fx.project_song.read_bytes())
+    monkeypatch.setattr(piece, "_project_parts", lambda tool, project: [])
+    assert piece.load_piece("midi_edit", str(target)).stem == "project"

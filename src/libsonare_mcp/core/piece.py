@@ -19,11 +19,11 @@ from pydantic import Field
 from . import paths
 from .errors import ToolError, unknown_name_message
 from .project import (
-    PROJECT_SUFFIX,
     LoadedProject,
     default_meter,
     default_tempo,
     load,
+    project_stem,
     read_tempo,
     read_time_signatures,
     reference_kind,
@@ -169,7 +169,7 @@ def load_piece(tool: str, source: Source) -> Piece:
     else:
         loaded = load(tool, path)
         project, warnings = loaded.project, list(loaded.warnings)
-        stem = path.name.removesuffix(PROJECT_SUFFIX)
+        stem = project_stem(path)
     parts = _project_parts(tool, project)
     tempo, meter = read_tempo(project), read_time_signatures(project)
     if not tempo:

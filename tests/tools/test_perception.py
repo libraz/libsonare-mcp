@@ -569,3 +569,10 @@ async def test_budget_probe_fits(index, fx, call_tool) -> None:
     text = next(b.text for b in result.content if isinstance(b, types.TextContent))
     assert len(text) <= 20000
     _check_png(result)
+
+
+def test_a_bare_project_file_name_takes_the_project_stem(fx, tmp_path, monkeypatch) -> None:
+    target = tmp_path / ".sonare.json"
+    target.write_bytes(fx.project_song.read_bytes())
+    monkeypatch.setattr(perception, "notes", lambda tool, project, track_id: [])
+    assert perception._read_score(str(target)).stem == "project"

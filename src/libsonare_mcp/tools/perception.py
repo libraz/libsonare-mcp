@@ -27,11 +27,11 @@ from ..core.catalog import cantus
 from ..core.errors import ToolError, unknown_name_sentence
 from ..core.metering import METER_HOP_SEC, MOMENTARY_WINDOW_SEC, SHORT_TERM_WINDOW_SEC
 from ..core.project import (
-    PROJECT_SUFFIX,
     default_meter,
     default_tempo,
     load,
     ppq_to_seconds_fn,
+    project_stem,
     read_tempo,
     read_time_signatures,
     reference_kind,
@@ -860,7 +860,7 @@ def _read_score(source: str | Sequence[InlineTrack]) -> _Score:
         stem = path.stem
     else:
         project = load(MIDI_VISUALIZE, path).project
-        stem = path.name.removesuffix(PROJECT_SUFFIX)
+        stem = project_stem(path)
     midi_clips = {c.track_id for c in project.clips() if c.source_kind == "midi"}
     tracks = []
     for t in project.tracks():
