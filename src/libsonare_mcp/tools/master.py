@@ -341,8 +341,10 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
             planes, sr, base, overrides, ctx, jobs.thread_progress(ctx, 0.1, 0.5)
         )
         out["loudness_passes"] = [num(result.output_lufs, 2)]
+        reads_loudness = bool(np.isfinite(result.output_lufs))
         if (
             target is not None
+            and reads_loudness
             and result.loudness_target_limited
             and result.output_lufs < target - RETARGET_MIN_LU
         ):
@@ -353,7 +355,12 @@ async def _master(args: MasterArgs, ctx: ToolContext) -> ToolResult:
             out["loudness_passes"].append(num(second.output_lufs, 2))
             if abs(second.output_lufs - target) < abs(result.output_lufs - target):
                 result = second
-        if target is not None and result.output_lufs < target - TARGET_SHORTFALL_WARN_LU:
+        if target is not None and not reads_loudness:
+            warnings.append(
+                f"the output is silent or below the loudness gate, so the {target:g} LUFS target "
+                "could not apply. Check that the input has signal, or drop target_lufs"
+            )
+        elif target is not None and result.output_lufs < target - TARGET_SHORTFALL_WARN_LU:
             warnings.append(
                 f"the output reached {result.output_lufs:.2f} LUFS, short of the {target:g} "
                 "LUFS target: the true-peak ceiling limits it. Raise ceiling_dbtp or lower "
