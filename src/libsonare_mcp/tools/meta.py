@@ -210,7 +210,7 @@ async def _capabilities(args: CapabilitiesInput, ctx: ToolContext) -> ToolResult
         )
     if abandoned:
         warnings.append(f"{abandoned} canceled worker thread(s) are still running and hold a slot.")
-    output_dir = paths.output_dir()
+    output_dir = paths.output_dir(ctx.tool)
     data: dict[str, Any] = {
         "summary": (
             f"libsonare-mcp {__version__} with libsonare {sonare['library_version']} "

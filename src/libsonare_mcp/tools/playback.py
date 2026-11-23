@@ -167,7 +167,7 @@ def _clip_to_temp(
 def _clip_to_output(path: Path, window: TimeRange) -> Path:
     """Cut ``window`` into an auto-named WAV in the output directory, for a user to open."""
     buffer = audio_io.load_range(TOOL, str(path), window, [])
-    target = paths.reserve_name(path.stem, "play", "wav")
+    target = paths.reserve_name(TOOL, path.stem, "play", "wav")
     _write_wav(buffer, target)
     return target
 

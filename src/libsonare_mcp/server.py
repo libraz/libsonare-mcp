@@ -201,7 +201,7 @@ def _error(text: str) -> types.CallToolResult:
 def _spill_writer(tool: ToolDef, ctx: ToolContext):
     def spill(text: str):
         path = paths.reserve_name(
-            ctx.stem or tool.name, audio_io.tool_short_name(tool.name), "json"
+            tool.name, ctx.stem or tool.name, audio_io.tool_short_name(tool.name), "json"
         )
         path.write_text(text, encoding="utf-8")
         return path

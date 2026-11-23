@@ -50,7 +50,7 @@ async def test_capabilities_fields(call_tool) -> None:
     assert {"wav", "mp3", "flac"} <= set(data["formats"]["readable"])
     assert {"wav", "mp3", "flac"} <= set(data["formats"]["writable"])
     assert "ffmpeg" in data["formats"]
-    assert data["output_dir"] == str(paths.output_dir())
+    assert data["output_dir"] == str(paths.output_dir("music_capabilities"))
     limits = {item["name"]: item for item in data["limits"]}
     assert limits["max_seconds"]["env"] == audio_io.MAX_SECONDS_ENV
     assert limits["max_seconds"]["value"] == audio_io.max_seconds()

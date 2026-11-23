@@ -62,7 +62,14 @@ def resolve_input(tool: str, raw: str) -> Path:
     return path
 
 
-def output_dir() -> Path:
+def _unwritable(tool: str, directory: Path, exc: OSError) -> ToolError:
+    return ToolError(
+        f"{tool}: cannot write to {directory} ({exc.strerror or exc}). Pass an output in a "
+        f"writable directory, or set {OUTPUT_DIR_ENV}."
+    )
+
+
+def output_dir(tool: str) -> Path:
     """Directory auto-named outputs go to, created on first use.
 
     ``SONARE_MCP_OUTPUT_DIR``, else ``<cwd>/sonare-out`` when the cwd is writable and not
@@ -81,7 +88,7 @@ def output_dir() -> Path:
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise ToolError(
-            f"cannot create the output directory {directory} ({exc.strerror}). "
+            f"{tool}: cannot create the output directory {directory} ({exc.strerror}). "
             f"Set {OUTPUT_DIR_ENV} or pass an explicit 'output' path."
         ) from exc
     return directory
@@ -92,18 +99,18 @@ def _candidate(directory: Path, stem: str, tag: str, ext: str, n: int) -> Path:
     return directory / f"{stem}.{tag}{suffix}.{ext.lstrip('.')}"
 
 
-def suggest_name(stem: str, tag: str, ext: str, directory: Path | None = None) -> Path:
+def suggest_name(tool: str, stem: str, tag: str, ext: str, directory: Path | None = None) -> Path:
     """The first free auto-name, without reserving it (for error messages)."""
-    directory = directory or output_dir()
+    directory = directory or output_dir(tool)
     n = 1
     while _candidate(directory, stem, tag, ext, n).exists():
         n += 1
     return _candidate(directory, stem, tag, ext, n)
 
 
-def reserve_name(stem: str, tag: str, ext: str, directory: Path | None = None) -> Path:
+def reserve_name(tool: str, stem: str, tag: str, ext: str, directory: Path | None = None) -> Path:
     """Reserve ``<stem>.<tag>[-N].<ext>`` by creating it empty with ``O_EXCL``."""
-    directory = directory or output_dir()
+    directory = directory or output_dir(tool)
     n = 1
     while True:
         path = _candidate(directory, stem, tag, ext, n)
@@ -112,6 +119,8 @@ def reserve_name(stem: str, tag: str, ext: str, directory: Path | None = None) -
         except FileExistsError:
             n += 1
             continue
+        except OSError as exc:
+            raise _unwritable(tool, directory, exc) from exc
         os.close(fd)
         return path
 
@@ -142,13 +151,13 @@ def resolve_output(
     """Resolve an explicit ``output`` or reserve an auto-name in the output directory."""
     if output is None:
         if not reserve:
-            return OutputPath(suggest_name(stem, tag, ext), reserved=False)
-        return OutputPath(reserve_name(stem, tag, ext), reserved=True)
+            return OutputPath(suggest_name(tool, stem, tag, ext), reserved=False)
+        return OutputPath(reserve_name(tool, stem, tag, ext), reserved=True)
     path = expand(tool, output)
     if path.is_dir():
         raise ToolError(f"{tool}: output {path} is a directory; pass a file path.")
     if path.exists() and not overwrite:
-        free = suggest_name(stem, tag, ext)
+        free = suggest_name(tool, stem, tag, ext)
         raise ToolError(
             f"{tool}: output {path} already exists. Pass overwrite: true to replace it, "
             f"or omit 'output' to write to {free}."
@@ -183,7 +192,7 @@ def _refuse_if_canceled(tool: str) -> None:
         raise canceled(tool)
 
 
-def _temp_sibling(path: Path) -> Path:
+def _temp_sibling(tool: str, path: Path) -> Path:
     """Create an empty hidden sibling of ``path`` with the umask's file mode."""
     while True:
         tmp = path.with_name(f".{path.stem}.{secrets.token_hex(4)}{path.suffix}")
@@ -191,6 +200,8 @@ def _temp_sibling(path: Path) -> Path:
             fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
         except FileExistsError:
             continue
+        except OSError as exc:
+            raise _unwritable(tool, path.parent, exc) from exc
         os.close(fd)
         return tmp
 
@@ -198,7 +209,7 @@ def _temp_sibling(path: Path) -> Path:
 def atomic_write(tool: str, target: OutputPath, writer: Callable[[Path], None]) -> Path:
     """Write via a sibling temporary file with the same extension, then ``os.replace``."""
     path = target.path
-    tmp = _temp_sibling(path)
+    tmp = _temp_sibling(tool, path)
     try:
         writer(tmp)
         _refuse_if_canceled(tool)
@@ -222,7 +233,10 @@ def atomic_write_many(
     Every file is written into a temporary directory first; only when all succeed are
     they renamed into place. Existing targets are refused unless ``overwrite``.
     """
-    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise _unwritable(tool, directory, exc) from exc
     targets = [directory / name for name in writers]
     clashes = [str(t) for t in targets if t.exists()]
     if clashes and not overwrite:
@@ -230,7 +244,10 @@ def atomic_write_many(
             f"{tool}: {len(clashes)} output file(s) already exist ({', '.join(clashes[:3])}). "
             "Pass overwrite: true, or choose another 'prefix' or 'output_dir'."
         )
-    staging = Path(tempfile.mkdtemp(prefix=".staging.", dir=directory))
+    try:
+        staging = Path(tempfile.mkdtemp(prefix=".staging.", dir=directory))
+    except OSError as exc:
+        raise _unwritable(tool, directory, exc) from exc
     try:
         for name, writer in writers.items():
             writer(staging / name)

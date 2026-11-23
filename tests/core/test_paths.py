@@ -40,27 +40,27 @@ def test_resolve_input(tmp_path: Path) -> None:
 def test_output_dir_precedence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output_dir: Path
 ) -> None:
-    assert paths.output_dir() == output_dir
+    assert paths.output_dir("t") == output_dir
     assert output_dir.is_dir()
     monkeypatch.delenv(paths.OUTPUT_DIR_ENV)
     monkeypatch.chdir(tmp_path)
-    assert paths.output_dir() == tmp_path / "sonare-out"
+    assert paths.output_dir("t") == tmp_path / "sonare-out"
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.chdir("/")
-    assert paths.output_dir() == tmp_path / "home" / "Music" / "libsonare-mcp"
+    assert paths.output_dir("t") == tmp_path / "home" / "Music" / "libsonare-mcp"
 
 
 def test_reserve_name_collisions(output_dir: Path) -> None:
-    first = paths.reserve_name("song", "master", "wav")
-    second = paths.reserve_name("song", "master", "wav")
+    first = paths.reserve_name("t", "song", "master", "wav")
+    second = paths.reserve_name("t", "song", "master", "wav")
     assert first.name == "song.master.wav"
     assert second.name == "song.master-2.wav"
-    assert paths.suggest_name("song", "master", "wav").name == "song.master-3.wav"
+    assert paths.suggest_name("t", "song", "master", "wav").name == "song.master-3.wav"
 
 
 def test_reserve_name_is_exclusive_under_concurrency(output_dir: Path) -> None:
     with ThreadPoolExecutor(8) as pool:
-        names = list(pool.map(lambda _: paths.reserve_name("s", "edit", "wav"), range(32)))
+        names = list(pool.map(lambda _: paths.reserve_name("t", "s", "edit", "wav"), range(32)))
     assert len(set(names)) == 32
 
 
@@ -160,3 +160,34 @@ def test_single_and_multi_file_outputs_get_the_same_umask_mode(
         assert written.stat().st_mode & 0o777 == expected, output
     [many] = paths.atomic_write_many("t", tmp_path / "many", {"a.wav": ok}, overwrite=False)
     assert many.stat().st_mode & 0o777 == expected
+
+
+def test_an_unwritable_destination_is_a_tool_error_naming_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def ok(p: Path) -> None:
+        p.write_bytes(b"x")
+
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o555)
+    try:
+        target = paths.resolve_output(
+            "audio_edit", str(locked / "a.wav"), stem="a", tag="e", ext="wav", overwrite=False
+        )
+        with pytest.raises(ToolError, match=r"^audio_edit: cannot write to .*locked"):
+            paths.atomic_write("audio_edit", target, ok)
+        monkeypatch.setenv(paths.OUTPUT_DIR_ENV, str(locked))
+        with pytest.raises(ToolError, match=r"^audio_edit: cannot write to .*locked"):
+            paths.reserve_name("audio_edit", "a", "e", "wav")
+        with pytest.raises(ToolError, match=r"^audio_split: cannot write to .*locked"):
+            paths.atomic_write_many("audio_split", locked, {"a.wav": ok}, overwrite=False)
+    finally:
+        locked.chmod(0o755)
+    blocker = tmp_path / "file"
+    blocker.write_bytes(b"")
+    with pytest.raises(ToolError, match=r"^audio_split: cannot write to .*file"):
+        paths.atomic_write_many("audio_split", blocker / "sub", {"a.wav": ok}, overwrite=False)
+    monkeypatch.setenv(paths.OUTPUT_DIR_ENV, str(blocker / "sub"))
+    with pytest.raises(ToolError, match=r"^audio_edit: cannot create the output directory"):
+        paths.output_dir("audio_edit")

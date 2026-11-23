@@ -491,7 +491,7 @@ def _create_blocking(args: CreateArgs) -> dict[str, Any]:
     if args.dry_run:
         text = f"Would create a project from {len(inputs)} input(s); nothing was written."
     else:
-        output = args.output or str(paths.suggest_name(stem, AUTO_TAG, PROJECT_EXT))
+        output = args.output or str(paths.suggest_name(CREATE, stem, AUTO_TAG, PROJECT_EXT))
         written = project.save(CREATE, loaded, output=output, overwrite=args.overwrite)
         files.append(project_file(written))
         text = f"Created {written.name} from {len(inputs)} input(s) ({args.layout})."

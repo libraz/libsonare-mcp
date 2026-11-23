@@ -575,7 +575,7 @@ def write_audio_outputs(
     check_output_size(tool, f"the {len(datas)} {plan.format} outputs", total, width, _RATE_FIX)
     if warnings is not None:
         warnings.extend(plan.warnings)
-    directory = paths.expand(tool, args.output_dir) if args.output_dir else paths.output_dir()
+    directory = paths.expand(tool, args.output_dir) if args.output_dir else paths.output_dir(tool)
     names = _multi_names(tool, args, [label for label, _ in parts], stem, plan.format)
     if args.dry_run:
         return [
