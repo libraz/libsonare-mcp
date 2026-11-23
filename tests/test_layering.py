@@ -40,6 +40,7 @@ CORE_IMPORTS: dict[str, frozenset[str]] = {
     "render": frozenset({"errors", "pitch"}),
     "response": frozenset(),
     "schema": frozenset(),
+    "theory_notes": frozenset({"cantus_ops", "errors", "project", "project_midi", "schema"}),
     "timefmt": frozenset({"errors"}),
 }
 

@@ -101,6 +101,8 @@ TOOL_MODULES: tuple[str, ...] = (
     "libsonare_mcp.tools.project",
     "libsonare_mcp.tools.project_edit",
     "libsonare_mcp.tools.theory",
+    "libsonare_mcp.tools.theory_check",
+    "libsonare_mcp.tools.theory_lookup",
     "libsonare_mcp.tools.compose",
 )
 

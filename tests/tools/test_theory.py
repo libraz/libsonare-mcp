@@ -13,11 +13,15 @@ from pydantic import ValidationError
 import fixtures
 from libsonare_mcp.core import cantus_ops
 from libsonare_mcp.core.errors import ToolError
-from libsonare_mcp.tools import theory
+from libsonare_mcp.tools import theory, theory_check, theory_lookup
 
 pytestmark = pytest.mark.anyio
 
-MODULES = ("libsonare_mcp.tools.theory",)
+MODULES = (
+    "libsonare_mcp.tools.theory",
+    "libsonare_mcp.tools.theory_check",
+    "libsonare_mcp.tools.theory_lookup",
+)
 C_G_AM_F = ["C", "G", "Am", "F"]
 HAS_MIDI_EVENTS = hasattr(libsonare.Project, "midi_events")
 
@@ -42,7 +46,7 @@ def call_tool(call_tool, module_server):
 
 
 def test_tool_names_and_flags() -> None:
-    defs = {t.name: t for t in theory.tools()}
+    defs = {t.name: t for m in (theory, theory_check, theory_lookup) for t in m.tools()}
     assert list(defs) == ["theory_analyze", "theory_check", "theory_lookup"]
     assert all(t.read_only for t in defs.values())
 
@@ -93,15 +97,15 @@ def test_bind_arguments_places_unset_and_none() -> None:
         return None
 
     signature = inspect.signature(op)
-    assert theory.bind_arguments("t", "op", signature, {"a": 1, "c": None}) == (
+    assert theory_lookup.bind_arguments("t", "op", signature, {"a": 1, "c": None}) == (
         [1, libcantus.UNSET, None],
         {},
     )
-    assert theory.bind_arguments("t", "op", signature, {"a": 1, "k": 2}) == ([1], {"k": 2})
+    assert theory_lookup.bind_arguments("t", "op", signature, {"a": 1, "k": 2}) == ([1], {"k": 2})
     with pytest.raises(
         ToolError, match=r"op needs a\. Pass the arguments of op\(a, b\?, c\?, k\?\)"
     ):
-        theory.bind_arguments("t", "op", signature, {"b": 1})
+        theory_lookup.bind_arguments("t", "op", signature, {"b": 1})
 
 
 async def test_lookup_variadic_parameter_takes_an_array(call_tool) -> None:

@@ -1,15 +1,10 @@
-"""Theory tools over libcantus: theory_analyze, theory_check and theory_lookup.
+"""The theory_analyze tool over libcantus.
 
 ``theory_analyze`` reads a music reference (audio, .mid or project file), inline notes or chord
 labels. References go through ``core.leadsheet.derive_leadsheet``; audio yields chord-level
-aspects only (its key and chord estimates), the other references yield their notes.
-``theory_check`` runs one rule check on notes, voicings or a line. Both return typed readings
-in this server's naming, each with the library's rationale; an empty reading is reported as
-undetermined.
-
-``theory_lookup`` calls one function of ``core.cantus_ops.exposed_ops`` with named arguments
-and returns the library's result verbatim under ``result``. An omitted optional positional
-argument is libcantus ``UNSET``; an explicit null is passed as null.
+aspects only (its key and chord estimates), the other references yield their notes. It returns
+typed readings in this server's naming, each with the library's rationale; an empty reading is
+reported as undetermined.
 
 Positions are quarter-note PPQ, which is also libcantus's beat unit. libcantus failures reach
 the server unchanged and are reported by error code.
@@ -17,31 +12,22 @@ the server unchanged and are reported by error code.
 
 from __future__ import annotations
 
-import inspect
 import itertools
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 import libcantus
-import libsonare
 from pydantic import Field, field_validator, model_validator
 
-from ..core import cantus_ops, catalog, jobs, leadsheet, project, project_midi
-from ..core.errors import ToolError, suggest
+from ..core import cantus_ops, jobs, leadsheet, project
 from ..core.piece import derived_record, fmt
-from ..core.project import DEFAULT_TEMPO_BPM, MAX_TEMPO_BPM
 from ..core.response import num
 from ..core.schema import (
-    DRUM_CHANNEL,
     MAX_LIMIT,
-    MAX_NOTES,
     MAX_OFFSET,
     DetailArgs,
     Fixtures,
-    InlineSource,
-    InlineTrack,
-    OneOf,
     StrictModel,
     TimeSignature,
     ToolContext,
@@ -49,10 +35,17 @@ from ..core.schema import (
     ToolResult,
     no_repeats,
 )
+from ..core.theory_notes import (
+    SourceArg,
+    _audio_has_no_notes,
+    _check_note_total,
+    _inline_notes,
+    _plural,
+    _reference_notes,
+    _stem,
+)
 
 ANALYZE = "theory_analyze"
-CHECK = "theory_check"
-LOOKUP = "theory_lookup"
 
 MAX_CHORDS = 4096
 
@@ -81,42 +74,18 @@ NAMING_ALLOW: dict[str, str] = {
     "strength": "cadence strength score from libcantus",
     "syncopation": "score in [0, 1]",
     "onsets_per_bar": "mean onset count per bar",
-    "difficulty": "libcantus playability difficulty score",
-    "cost": "libcantus voice-leading cost, summed semitone motion with penalties",
-    "layer": "libcantus playability check layer number",
-    "fret": "fret number on the string",
-    "species": "counterpoint species number 1-5",
     "tempo": "confidence of the derived tempo in [0, 1]",
     "key": "confidence of the derived key in [0, 1]",
     "chords": "mean confidence of the derived chords in [0, 1]",
 }
 
+
 # Tonic spellings used when a detected key is turned back into a key name.
 _MAJOR_TONICS = ("C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
 _MINOR_TONICS = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B")
-NoteRef = str | Annotated[int, Field(ge=0, le=127)]
-
-
-def _stem(source: Any) -> str:
-    """The output-name stem of a file source; inline sources and no source are 'theory'."""
-    return project.project_stem(Path(source)) if isinstance(source, str) else "theory"
-
-
-def _plural(n: int, noun: str) -> str:
-    return f"{n} {noun}{'' if n == 1 else 's'}"
 
 
 # --- inline notes and chord labels ------------------------------------------------------
-
-
-SourceArg = InlineSource
-
-
-def _check_note_total(source: SourceArg | None) -> None:
-    if isinstance(source, list):
-        total = sum(len(t.notes) for t in source)
-        if total > MAX_NOTES:
-            raise ValueError(f"at most {MAX_NOTES} inline notes per call (received {total})")
 
 
 class ChordLabel(StrictModel):
@@ -137,52 +106,6 @@ def _ts_text(numerator: int, denominator: int) -> str:
     return f"{numerator}/{denominator}"
 
 
-# --- notes from references --------------------------------------------------------------
-
-
-def _inline_notes(tracks: Sequence[InlineTrack], drums: bool) -> list[dict[str, Any]]:
-    return cantus_ops.sorted_events(
-        [
-            cantus_ops.note_event(n.model_dump())
-            for t in tracks
-            if t.is_drum == drums
-            for n in t.notes
-        ]
-    )
-
-
-def _project_notes(
-    tool: str, source: libsonare.Project, track_ids: Sequence[int], drums: bool
-) -> list[dict[str, Any]]:
-    """Notes of the listed tracks; drum notes are those on the GM drum channel."""
-    return cantus_ops.sorted_events(
-        [
-            cantus_ops.note_event(n)
-            for track_id in track_ids
-            for n in project_midi.notes(tool, source, track_id)
-            if (n["channel"] == DRUM_CHANNEL) == drums
-        ]
-    )
-
-
-def _reference_notes(tool: str, kind: project.RefKind, path: Path, drums: bool) -> list[Any]:
-    """The notes of a .mid or project file (audio has none to read)."""
-    if kind == "midi":
-        scratch = libsonare.Project()
-        ids = project.import_smf_tracks(tool, scratch, str(path))
-        return _project_notes(tool, scratch, ids, drums)
-    loaded = project.load(tool, path)
-    ids = [t.id for t in loaded.project.tracks() if t.kind == "midi"]
-    return _project_notes(tool, loaded.project, ids, drums)
-
-
-def _audio_has_no_notes(tool: str, what: str) -> ToolError:
-    return ToolError(
-        f"{tool}: {what} needs notes, and an audio file has none to read. Transcribe it with "
-        "audio_transcribe and pass the .mid file, or pass a .mid, a project or inline notes."
-    )
-
-
 # --- keys and chords --------------------------------------------------------------------
 
 
@@ -193,22 +116,6 @@ def _key_name(root_pc: int, mode: str) -> str:
     if mode in ("minor", "naturalMinor"):
         return f"{_MINOR_TONICS[root_pc]} minor"
     return f"{_MAJOR_TONICS[root_pc]} {mode}"
-
-
-def _note(tool: str, ref: str | int, what: str) -> dict[str, Any]:
-    """A libcantus note with octave from a note name or a MIDI number."""
-    if isinstance(ref, int):
-        return libcantus.midi_to_note(ref)
-    note = libcantus.parse_note(ref)
-    if "octave" not in note:
-        raise ToolError(
-            f"{tool}: {what} '{ref}' has no octave. Write it like '{ref}4' or give a MIDI number."
-        )
-    return note
-
-
-def _midi(tool: str, ref: str | int, what: str) -> int:
-    return ref if isinstance(ref, int) else int(libcantus.note_to_midi(_note(tool, ref, what)))
 
 
 def _span(symbol: str, start_ppq: float) -> dict[str, Any]:
@@ -748,389 +655,6 @@ def _analyze_probe(fx: Fixtures) -> dict[str, Any]:
     }
 
 
-# --- theory_check -----------------------------------------------------------------------
-
-
-class PartWritingCheck(StrictModel):
-    """Four-part writing rules over a chord progression."""
-
-    kind: Literal["partWriting"] = Field(description="Check name: 'partWriting'.")
-    voicings: list[Annotated[list[NoteRef], Field(min_length=1, max_length=16)]] = Field(
-        min_length=1,
-        max_length=512,
-        description="One list of voices per chord, lowest first; notes are names with octave "
-        "('C3') or MIDI numbers.",
-    )
-    chords: list[str] = Field(
-        min_length=1, max_length=512, description="One chord symbol per voicing, e.g. ['C', 'Dm']."
-    )
-    key: str = Field(min_length=1, description="Key, e.g. 'C major'.")
-
-
-class SpeciesCheck(StrictModel):
-    """Species counterpoint against a cantus firmus."""
-
-    kind: Literal["species"] = Field(description="Check name: 'species'.")
-    cantus_firmus: list[NoteRef] = Field(
-        min_length=2, max_length=128, description="The fixed melody (names with octave or MIDI)."
-    )
-    counterpoint: list[NoteRef] = Field(
-        min_length=2, max_length=512, description="The line written against it."
-    )
-    species: Annotated[int, OneOf(1, 2, 3, 4, 5)] = Field(
-        description="Species 1-5 (note ratio 1:1, 2:1, 4:1, syncopated, free)."
-    )
-    key: str = Field(min_length=1, description="Mode of the exercise, e.g. 'D dorian'.")
-    counterpoint_above: bool = Field(
-        default=True, description="Whether the counterpoint sits above the cantus firmus."
-    )
-
-
-class PlayabilityCheck(StrictModel):
-    """Whether a part can be played on an instrument."""
-
-    kind: Literal["playability"] = Field(description="Check name: 'playability'.")
-    source: SourceArg = Field(
-        description="A .mid file, a project file (.sonare.json) or inline tracks [{name?, "
-        "program?, channel?, is_drum?, notes: [{pitch, start_ppq, length_ppq, velocity}]}]. "
-        "The drums instrument reads the drum notes, the others the non-drum notes."
-    )
-    instrument: str = Field(
-        description="Instrument: " + ", ".join(catalog.PLAYABILITY_PROFILES) + "."
-    )
-    tempo_bpm: float = Field(
-        default=DEFAULT_TEMPO_BPM,
-        gt=0,
-        le=MAX_TEMPO_BPM,
-        description="Tempo for the timing checks.",
-    )
-
-    @model_validator(mode="after")
-    def _note_total(self) -> PlayabilityCheck:
-        _check_note_total(self.source)
-        return self
-
-
-class VoiceLeadingCheck(StrictModel):
-    """The voice-leading cost between two voicings."""
-
-    kind: Literal["voiceLeading"] = Field(description="Check name: 'voiceLeading'.")
-    from_voicing: list[NoteRef] = Field(
-        min_length=1, max_length=16, description="Source voicing, one entry per voice."
-    )
-    to_voicing: list[NoteRef] = Field(
-        min_length=1, max_length=16, description="Target voicing with the same number of voices."
-    )
-
-
-CheckSpec = Annotated[
-    PartWritingCheck | SpeciesCheck | PlayabilityCheck | VoiceLeadingCheck,
-    Field(discriminator="kind"),
-]
-
-
-class CheckArgs(DetailArgs):
-    """Arguments of theory_check."""
-
-    check: CheckSpec = Field(
-        description="The check, an object with a 'kind' plus its fields: partWriting {voicings, "
-        "chords, key}; species {cantus_firmus, counterpoint, species, key, "
-        "counterpoint_above?}; playability {source, instrument, tempo_bpm?}; voiceLeading "
-        "{from_voicing, to_voicing}."
-    )
-
-
-def _violation(v: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "kind": v["kind"],
-        "voices": v.get("voices", []),
-        "from_index": v.get("fromIndex"),
-        "to_index": v.get("toIndex"),
-        "rationale": v["rationale"],
-    }
-
-
-def _violation_summary(what: str, rows: Sequence[Mapping[str, Any]], note: str = "") -> str:
-    if not rows:
-        return f"No {what} violations found{note}."
-    kinds: dict[str, int] = {}
-    for r in rows:
-        kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
-    listed = ", ".join(f"{k} x{n}" if n > 1 else k for k, n in kinds.items())
-    return f"{_plural(len(rows), what + ' violation')}: {listed}{note}."
-
-
-def _check_part_writing(tool: str, c: PartWritingCheck, full: bool) -> dict[str, Any]:
-    if len(c.voicings) != len(c.chords):
-        raise ToolError(
-            f"{tool}: partWriting needs one chord per voicing (received {len(c.voicings)} "
-            f"voicings and {len(c.chords)} chords). Pass lists of the same length."
-        )
-    voicings = [[_note(tool, n, f"voicing {i} note") for n in v] for i, v in enumerate(c.voicings)]
-    chords = [libcantus.parse_chord_symbol(s) for s in c.chords]
-    found = [_violation(v) for v in libcantus.check_part_writing(voicings, chords, c.key)]
-    return {
-        "summary": _violation_summary("part-writing", found),
-        "voicing_count": len(voicings),
-        "violations": found,
-    }
-
-
-def _check_species(tool: str, c: SpeciesCheck, full: bool) -> dict[str, Any]:
-    cf = [_note(tool, n, "cantus firmus note") for n in c.cantus_firmus]
-    cp = [_note(tool, n, "counterpoint note") for n in c.counterpoint]
-    mode = cantus_ops.key_label(libcantus.resolve_key(c.key))
-    found = libcantus.check_species(
-        cf, cp, c.species, c.key, counterpoint_above=c.counterpoint_above
-    )
-    rows = [_violation(v) for v in found]
-    return {
-        "summary": _violation_summary(f"species-{c.species} counterpoint", rows, f" (mode {mode})"),
-        "species": c.species,
-        "violations": rows,
-    }
-
-
-def _check_playability(tool: str, c: PlayabilityCheck, full: bool) -> dict[str, Any]:
-    profile = catalog.instrument_profile(tool, c.instrument)
-    drums = c.instrument == "drums"
-    if isinstance(c.source, list):
-        notes = _inline_notes(c.source, drums)
-    else:
-        kind, path = project.reference_kind(tool, c.source)
-        if kind == "audio":
-            raise _audio_has_no_notes(tool, "playability")
-        notes = _reference_notes(tool, kind, path, drums)
-    if not notes:
-        raise ToolError(
-            f"{tool}: the source has no {'drum' if drums else 'non-drum'} notes to check for "
-            f"{c.instrument}. Pass a source with such notes or pick another instrument."
-        )
-    found = libcantus.playability(notes, profile, c.tempo_bpm)
-    rows = [
-        {
-            "kind": issue["type"],
-            "note_indices": issue.get("notes") or [],
-            "start_ppq": issue.get("startBeat"),
-            "impossible": issue.get("impossible"),
-            "layer": issue.get("layer"),
-            "rationale": issue["message"],
-        }
-        for issue in found["issues"]
-    ]
-    impossible = sum(1 for r in rows if r["impossible"])
-    data: dict[str, Any] = {
-        "summary": f"{_plural(len(notes), 'note')} on {profile['name']} at {fmt(c.tempo_bpm)} "
-        f"BPM: difficulty {fmt(float(found['difficulty']))}, {_plural(len(rows), 'issue')} "
-        f"({impossible} impossible).",
-        "difficulty": num(found["difficulty"], 4),
-        "note_count": len(notes),
-        "violations": rows,
-    }
-    if full:
-        data["placements"] = [
-            {"note_index": p["note"], **_fingering(p.get("fingering"))} for p in found["placements"]
-        ]
-    return data
-
-
-def _fingering(fingering: Mapping[str, Any] | None) -> dict[str, Any]:
-    if not fingering:
-        return {}
-    out: dict[str, Any] = {}
-    if "string" in fingering:
-        out["string_index"] = fingering["string"]
-    if "fret" in fingering:
-        out["fret"] = fingering["fret"]
-    return out
-
-
-def _check_voice_leading(tool: str, c: VoiceLeadingCheck, full: bool) -> dict[str, Any]:
-    if len(c.from_voicing) != len(c.to_voicing):
-        raise ToolError(
-            f"{tool}: voiceLeading compares voicings with the same number of voices (received "
-            f"{len(c.from_voicing)} and {len(c.to_voicing)}). Pass lists of equal length."
-        )
-    src = [_midi(tool, n, "from_voicing note") for n in c.from_voicing]
-    dst = [_midi(tool, n, "to_voicing note") for n in c.to_voicing]
-    cost = float(libcantus.voice_leading_cost(src, dst))
-    moves = [
-        {
-            "voice_index": i,
-            "from": libcantus.format_note(libcantus.midi_to_note(s)),
-            "to": libcantus.format_note(libcantus.midi_to_note(t)),
-            "motion_semitones": t - s,
-        }
-        for i, (s, t) in enumerate(zip(src, dst, strict=True))
-    ]
-    motion = sum(abs(m["motion_semitones"]) for m in moves)
-    return {
-        "summary": f"Voice-leading cost {fmt(cost)} (lower is smoother; total motion "
-        f"{motion} semitones).",
-        "cost": cost,
-        "moves": moves,
-        "violations": [],
-    }
-
-
-_CHECKS: dict[str, Callable[[str, Any, bool], dict[str, Any]]] = {
-    "partWriting": _check_part_writing,
-    "species": _check_species,
-    "playability": _check_playability,
-    "voiceLeading": _check_voice_leading,
-}
-
-
-async def _check(args: CheckArgs, ctx: ToolContext) -> ToolResult:
-    source = getattr(args.check, "source", None)
-    ctx.stem = _stem(source)
-    run = _CHECKS[args.check.kind]
-    data = await jobs.run_blocking(run, ctx.tool, args.check, args.detail == "full", ctx=ctx)
-    return ToolResult({**data, "check": args.check.kind})
-
-
-def _check_probe(fx: Fixtures) -> dict[str, Any]:
-    first, second = ["C3", "G3", "E4"], ["D3", "A3", "F4"]
-    return {
-        "check": {
-            "kind": "partWriting",
-            "voicings": [first if i % 2 == 0 else second for i in range(400)],
-            "chords": ["C" if i % 2 == 0 else "Dm" for i in range(400)],
-            "key": "C major",
-        },
-        "detail": "full",
-    }
-
-
-# --- theory_lookup ----------------------------------------------------------------------
-
-
-class LookupArgs(DetailArgs):
-    """Arguments of theory_lookup."""
-
-    op: str = Field(
-        min_length=1,
-        max_length=100,
-        description="libcantus function name, e.g. 'parse_chord_symbol' or "
-        "'transpose_chord_symbol'; list them with music_catalog kind 'theoryOps'.",
-    )
-    args: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Arguments by parameter name, as music_catalog kind 'theoryOps' lists "
-        "them. An omitted optional parameter takes the library's own default; null is passed "
-        "as null. A variadic parameter takes a JSON array.",
-    )
-
-
-def _signature_text(op: str, signature: inspect.Signature) -> str:
-    names = []
-    for p in signature.parameters.values():
-        if p.kind is p.VAR_POSITIONAL:
-            names.append(f"{p.name}[]")
-        else:
-            names.append(p.name + ("" if p.default is p.empty else "?"))
-    return f"{op}({', '.join(names)})"
-
-
-def _did_you_mean(name: str, candidates: Iterable[str]) -> str:
-    close = suggest(name, candidates)
-    return f" (did you mean {', '.join(repr(c) for c in close)}?)" if close else ""
-
-
-def _bad_args(tool: str, op: str, signature: inspect.Signature, what: str) -> ToolError:
-    return ToolError(
-        f"{tool}: {what}. Pass the arguments of {_signature_text(op, signature)} by name "
-        "('?' marks an optional one)."
-    )
-
-
-def bind_arguments(
-    tool: str, op: str, signature: inspect.Signature, given: Mapping[str, Any]
-) -> tuple[list[Any], dict[str, Any]]:
-    """Positional and keyword arguments of ``op`` from arguments given by name.
-
-    An omitted optional positional parameter followed by a given one is sent as
-    ``libcantus.UNSET``; trailing omitted ones are left out, and null stays null.
-    """
-    params = signature.parameters
-    unknown = [k for k in given if k not in params]
-    if unknown:
-        hints = [f"{k!r}" + _did_you_mean(k, params) for k in unknown]
-        raise _bad_args(tool, op, signature, f"{op} has no parameter {', '.join(hints)}")
-    positional: list[Any] = []
-    keywords: dict[str, Any] = {}
-    gap = 0
-    missing: list[str] = []
-    for p in params.values():
-        if p.kind is p.VAR_POSITIONAL:
-            if p.name in given:
-                values = given[p.name]
-                if not isinstance(values, list):
-                    raise _bad_args(tool, op, signature, f"{p.name} must be a JSON array")
-                positional += [libcantus.UNSET] * gap + values
-                gap = 0
-        elif p.kind is p.KEYWORD_ONLY:
-            if p.name in given:
-                keywords[p.name] = given[p.name]
-            elif p.default is p.empty:
-                missing.append(p.name)
-        elif p.name in given:
-            positional += [libcantus.UNSET] * gap + [given[p.name]]
-            gap = 0
-        elif p.default is p.empty:
-            missing.append(p.name)
-        else:
-            gap += 1
-    if missing:
-        raise _bad_args(tool, op, signature, f"{op} needs {', '.join(missing)}")
-    try:
-        signature.bind(*positional, **keywords)
-    except TypeError as exc:
-        raise _bad_args(tool, op, signature, f"the arguments do not fit {op}: {exc}") from exc
-    return positional, keywords
-
-
-def _resolve_op(tool: str, op: str) -> tuple[Callable[..., Any], inspect.Signature]:
-    if op in cantus_ops.EXCLUDED:
-        raise ToolError(
-            f"{tool}: op '{op}' cannot be called through theory_lookup: "
-            f"{cantus_ops.EXCLUDED[op]}. Use theory_analyze or theory_check for the analyses "
-            "that need it."
-        )
-    exposed = cantus_ops.exposed_ops()
-    catalog.require_name(tool, "op", op, list(exposed))
-    return cantus_ops.public_functions()[op], exposed[op]
-
-
-def _result_summary(op: str, result: Any) -> str:
-    if result is None:
-        return f"{op} returned null (undetermined)."
-    if isinstance(result, list):
-        return f"{op} returned a list of {len(result)} item(s)."
-    if isinstance(result, dict):
-        return f"{op} returned an object with {len(result)} field(s)."
-    return f"{op} returned {result!r}."[:200]
-
-
-async def _lookup(args: LookupArgs, ctx: ToolContext) -> ToolResult:
-    ctx.stem = "theory"
-    fn, signature = _resolve_op(ctx.tool, args.op)
-    positional, keywords = bind_arguments(ctx.tool, args.op, signature, args.args)
-    result = await jobs.run_blocking(lambda: fn(*positional, **keywords), ctx=ctx)
-    data: dict[str, Any] = {
-        "summary": _result_summary(args.op, result),
-        "op": args.op,
-        "result": result,
-    }
-    if args.detail == "full":
-        data["signature"] = cantus_ops.describe(args.op)["parameters"]
-    return ToolResult(data)
-
-
-def _lookup_probe(fx: Fixtures) -> dict[str, Any]:
-    return {"op": "progressions", "args": {}}
-
-
 def tools() -> list[ToolDef]:
     """Tools defined by this module."""
     return [
@@ -1164,46 +688,5 @@ def tools() -> list[ToolDef]:
                 "modulations",
             ),
             budget_probe=_analyze_probe,
-        ),
-        ToolDef(
-            name=CHECK,
-            title="Check part writing, counterpoint and playability",
-            description=(
-                "Checks music against rules: four-part writing (parallel fifths and octaves, "
-                "spacing, voice crossing), species counterpoint (species 1-5 against a cantus "
-                "firmus), whether a bass, guitar or drum part is playable (range, stretch, limb "
-                "conflicts, difficulty), and the voice-leading cost between two voicings. "
-                "Violations come back as kind, voices, from_index, to_index and a rationale. "
-                "Not for naming the harmony (use theory_analyze) or for looking up facts (use "
-                "theory_lookup). Example: "
-                '{"check": {"kind": "partWriting", "voicings": [["C3","G3","E4"],'
-                '["D3","A3","F4"]], "chords": ["C","Dm"], "key": "C major"}}.'
-            ),
-            input_model=CheckArgs,
-            handler=_check,
-            read_only=True,
-            truncatable=("violations", "placements", "moves"),
-            budget_probe=_check_probe,
-        ),
-        ToolDef(
-            name=LOOKUP,
-            title="Call a libcantus theory function",
-            description=(
-                "Calls one libcantus music-theory function by its Python name with arguments "
-                "by parameter name and returns the library's result unchanged under 'result' "
-                "(libcantus's own camelCase keys). Covers chord and key parsing and spelling, "
-                "scales, intervals, Roman numerals, chord scales, substitutions, key "
-                "relations, transposition, note, MIDI and frequency conversion, instrument "
-                "ranges, tempo and duration math, and generators that take plain data. List "
-                "the functions and their parameters with music_catalog kind 'theoryOps'. "
-                "Functions that need handles, callbacks or model instances are refused; use "
-                "theory_analyze, theory_check or midi_compose for those. Example: "
-                '{"op": "transpose_chord_symbol", "args": {"text": "Am7", "semitones": 2}}.'
-            ),
-            input_model=LookupArgs,
-            handler=_lookup,
-            read_only=True,
-            truncatable=("result",),
-            budget_probe=_lookup_probe,
         ),
     ]
