@@ -54,7 +54,8 @@ def num(value: Any, digits: int = 3) -> Reported:
     number = float(value)
     if math.isnan(number):
         return ABSENT
-    return round(number, digits) if math.isfinite(number) else None
+    # Adding 0.0 turns the -0.0 a small negative value rounds to into 0.0.
+    return round(number, digits) + 0.0 if math.isfinite(number) else None
 
 
 def diff(a: Reported, b: Reported, digits: int = 2) -> Reported:
@@ -282,4 +283,4 @@ def stated(value: Reported, unit: str) -> str:
 
 
 def round_to(value: float, digits: int = 3) -> float:
-    return round(float(value), digits)
+    return round(float(value), digits) + 0.0

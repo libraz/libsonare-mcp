@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -113,3 +114,10 @@ def test_spills_when_the_rest_is_too_big(tmp_path: Path) -> None:
     assert out["files"] == [{"path": str(tmp_path / "spill.json"), "kind": "json"}]
     assert json.loads(written[0]) == data
     assert len(response.dumps(out)) <= 1000
+
+
+@pytest.mark.parametrize("value", [-0.0004, -0.0, -1e-12])
+def test_a_value_that_rounds_to_zero_is_reported_as_positive_zero(value: float) -> None:
+    assert math.copysign(1.0, response.num(value, 3)) == 1.0
+    assert math.copysign(1.0, response.round_to(value, 3)) == 1.0
+    assert json.dumps(response.diff(1.0, 1.0004, 2)) == "0.0"
