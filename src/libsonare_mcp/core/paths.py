@@ -126,11 +126,16 @@ def reserve_name(tool: str, stem: str, tag: str, ext: str, directory: Path | Non
 
 
 class OutputPath:
-    """A resolved output destination; ``reserved`` means it was auto-named and is empty."""
+    """A resolved output destination; ``reserved`` means it was auto-named and is empty.
 
-    def __init__(self, path: Path, reserved: bool) -> None:
+    ``replace`` allows the write to land over a file that exists by then; without it a
+    file that appeared after the check is refused rather than replaced.
+    """
+
+    def __init__(self, path: Path, reserved: bool, *, replace: bool) -> None:
         self.path = path
         self.reserved = reserved
+        self.replace = replace
 
     def release(self) -> None:
         """Drop an unused reservation (dry runs and failed writes)."""
@@ -151,8 +156,8 @@ def resolve_output(
     """Resolve an explicit ``output`` or reserve an auto-name in the output directory."""
     if output is None:
         if not reserve:
-            return OutputPath(suggest_name(tool, stem, tag, ext), reserved=False)
-        return OutputPath(reserve_name(tool, stem, tag, ext), reserved=True)
+            return OutputPath(suggest_name(tool, stem, tag, ext), reserved=False, replace=False)
+        return OutputPath(reserve_name(tool, stem, tag, ext), reserved=True, replace=True)
     path = expand(tool, output)
     if path.is_dir():
         raise ToolError(f"{tool}: output {path} is a directory; pass a file path.")
@@ -169,7 +174,7 @@ def resolve_output(
             f"{tool}: cannot create {path.parent} ({exc.strerror}). Pass an output in a "
             "writable directory."
         ) from exc
-    return OutputPath(path, reserved=False)
+    return OutputPath(path, reserved=False, replace=overwrite)
 
 
 _scope = threading.local()
@@ -206,6 +211,31 @@ def _temp_sibling(tool: str, path: Path) -> Path:
         return tmp
 
 
+def _exists(tool: str, path: Path) -> ToolError:
+    return ToolError(
+        f"{tool}: output {path} already exists. Pass overwrite: true to replace it, or choose "
+        "another output."
+    )
+
+
+def _land(tool: str, tmp: Path, path: Path, replace: bool) -> None:
+    """Move ``tmp`` to ``path``; without ``replace`` an existing ``path`` is refused atomically."""
+    if replace:
+        os.replace(tmp, path)
+        return
+    try:
+        os.link(tmp, path)
+    except FileExistsError as exc:
+        raise _exists(tool, path) from exc
+    except OSError:
+        # A file system without hard links: the check and the rename are no longer atomic.
+        if path.exists():
+            raise _exists(tool, path) from None
+        os.replace(tmp, path)
+        return
+    tmp.unlink()
+
+
 def atomic_write(tool: str, target: OutputPath, writer: Callable[[Path], None]) -> Path:
     """Write via a sibling temporary file with the same extension, then ``os.replace``."""
     path = target.path
@@ -213,7 +243,7 @@ def atomic_write(tool: str, target: OutputPath, writer: Callable[[Path], None]) 
     try:
         writer(tmp)
         _refuse_if_canceled(tool)
-        os.replace(tmp, path)
+        _land(tool, tmp, path, target.replace)
     except BaseException:
         tmp.unlink(missing_ok=True)
         target.release()
@@ -252,8 +282,15 @@ def atomic_write_many(
         for name, writer in writers.items():
             writer(staging / name)
         _refuse_if_canceled(tool)
-        for name in writers:
-            os.replace(staging / name, directory / name)
+        landed: list[Path] = []
+        try:
+            for name in writers:
+                _land(tool, staging / name, directory / name, overwrite)
+                landed.append(directory / name)
+        except BaseException:
+            for path in landed:
+                path.unlink(missing_ok=True)
+            raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return targets

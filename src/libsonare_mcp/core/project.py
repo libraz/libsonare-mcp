@@ -293,7 +293,8 @@ def save(
             _check_unchanged(tool, dest, loaded.mtime_ns)
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    return paths.atomic_write(tool, paths.OutputPath(dest, reserved=False), writer)
+    target = paths.OutputPath(dest, reserved=False, replace=in_place or overwrite)
+    return paths.atomic_write(tool, target, writer)
 
 
 # --- building ----------------------------------------------------------------------------

@@ -191,3 +191,37 @@ def test_an_unwritable_destination_is_a_tool_error_naming_the_directory(
     monkeypatch.setenv(paths.OUTPUT_DIR_ENV, str(blocker / "sub"))
     with pytest.raises(ToolError, match=r"^audio_edit: cannot create the output directory"):
         paths.output_dir("audio_edit")
+
+
+def test_a_file_created_during_the_write_is_not_replaced_without_overwrite(
+    tmp_path: Path,
+) -> None:
+    target_path = tmp_path / "out.wav"
+    target = paths.resolve_output(
+        "audio_edit", str(target_path), stem="a", tag="e", ext="wav", overwrite=False
+    )
+
+    def racing(p: Path) -> None:
+        p.write_bytes(b"mine")
+        target_path.write_bytes(b"theirs")
+
+    with pytest.raises(ToolError, match=r"^audio_edit: output .*out\.wav already exists"):
+        paths.atomic_write("audio_edit", target, racing)
+    assert target_path.read_bytes() == b"theirs"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["out.wav"]
+
+    many = tmp_path / "many"
+
+    def racing_many(p: Path) -> None:
+        p.write_bytes(b"mine")
+        (many / "b.wav").write_bytes(b"theirs")
+
+    def ok(p: Path) -> None:
+        p.write_bytes(b"mine")
+
+    with pytest.raises(ToolError, match=r"^audio_split: .*b\.wav already exists"):
+        paths.atomic_write_many(
+            "audio_split", many, {"a.wav": ok, "b.wav": racing_many}, overwrite=False
+        )
+    assert sorted(p.name for p in many.iterdir()) == ["b.wav"]
+    assert (many / "b.wav").read_bytes() == b"theirs"
