@@ -169,7 +169,7 @@ def _clip_metrics(clip: Any, n: int, regions: Any) -> dict[str, Any]:
         "clipped_ratio": num(regions.clipping_ratio, 6),
         "flat_top_run_count": clip.flat_run_count,
         "longest_flat_run_samples": clip.longest_flat_run_samples,
-        "flat_top_ratio": num(clip.flat_sample_count / n, 4),
+        "flat_top_ratio": num(clip.flat_sample_count / n, 6),
         "flat_level_ratio": num(clip.flat_level, 4),
     }
 
