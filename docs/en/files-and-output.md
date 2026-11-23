@@ -61,7 +61,7 @@ A file is written under a temporary name in the target directory and renamed int
 
 ## Dry runs
 
-Every writing tool accepts `dry_run: true`. It resolves everything a real call would (format, sample rate, bit depth, quality, output paths) and returns that plan without writing a file. Some tools return more: `audio_master` returns the suggested mastering chain with its reasons and a streaming normalization preview, and `project_edit` returns the project the ops would produce.
+Every tool that writes a file accepts `dry_run: true`, except `audio_play` (its only file is a temporary clip) and the `listDevices` op of `audio_device` (it writes nothing). It resolves everything a real call would (format, sample rate, bit depth, quality, output paths) and returns that plan without writing a file. Some tools return more: `audio_master` returns the suggested mastering chain with its reasons and a streaming normalization preview, and `project_edit` returns the project the ops would produce.
 
 ## Files that read-only tools write
 
