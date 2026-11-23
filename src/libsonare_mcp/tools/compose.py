@@ -21,7 +21,7 @@ import libcantus
 import libsonare
 from pydantic import Field, model_validator
 
-from ..core import audio_io, cantus_ops, jobs
+from ..core import audio_io, cantus_ops, jobs, theory_notes
 from ..core.catalog import DRUM_STYLES, cantus, list_entries, require_name
 from ..core.errors import ToolError, not_supported
 from ..core.leadsheet import Component, Leadsheet, derive_leadsheet
@@ -649,8 +649,19 @@ def _timeline_for(segments: list[dict[str, Any]], total: float) -> Any:
     return cantus().chord_timeline_from_chords(spans, total)
 
 
-def _given_chords(args: MidiComposeInput, context: _Context | None) -> list[dict[str, Any]]:
+def _given_chords(
+    args: MidiComposeInput, context: _Context | None, warnings: list[str]
+) -> list[dict[str, Any]]:
     """Chord segments from the explicit argument, else from the context."""
+    segments = _given_segments(args, context)
+    warnings += theory_notes.chord_continuity_warnings(
+        [(cantus_ops.chord_symbol(s["chord"]), s["startBeat"], s["endBeat"]) for s in segments],
+        "the part is generated from the chords as given",
+    )
+    return segments
+
+
+def _given_segments(args: MidiComposeInput, context: _Context | None) -> list[dict[str, Any]]:
     if args.chords is not None:
         rows = [c.model_dump() for c in args.chords]
         return _segments_from_rows(rows, "the 'chords' argument")
@@ -687,7 +698,7 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
     report(0.1, "preparing")
 
     if part in ("bass", "voicing"):
-        segments = _given_chords(args, context)
+        segments = _given_chords(args, context, piece.warnings)
         key = _resolve_piece_key(piece)
         piece.chords = _chord_rows(segments)
         if part == "bass":
@@ -779,7 +790,7 @@ def _compose_sync(args: MidiComposeInput, ctx: ToolContext) -> _Piece:
         if part == "counterMelody":
             key = _resolve_piece_key(piece)
             if args.chords is not None or (context and context.sheet.chord_segments):
-                segments = _given_chords(args, context)
+                segments = _given_chords(args, context, piece.warnings)
             else:
                 found = lib.chord_timeline_from_notes(lead, key=key, ts=ts)
                 segments = list(found["timeline"].segments)

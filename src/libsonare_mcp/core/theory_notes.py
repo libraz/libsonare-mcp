@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Any
@@ -12,6 +13,7 @@ from pydantic import Field
 
 from . import cantus_ops, project, project_midi
 from .errors import ToolError
+from .piece import fmt
 from .schema import (
     DRUM_CHANNEL,
     MAX_NOTES,
@@ -39,6 +41,22 @@ def check_note_total(source: SourceArg | None) -> None:
         total = sum(len(t.notes) for t in source)
         if total > MAX_NOTES:
             raise ValueError(f"at most {MAX_NOTES} inline notes per call (received {total})")
+
+
+def chord_continuity_warnings(
+    chords: Sequence[tuple[str, float, float]], consequence: str
+) -> list[str]:
+    """One warning per pair of neighbouring ``(symbol, start_ppq, end_ppq)`` chords that overlap
+    or leave a gap; ``consequence`` says what the tool does about it."""
+    ordered = sorted(chords, key=lambda c: c[1])
+    out: list[str] = []
+    for (sym_a, start_a, end_a), (sym_b, start_b, _) in itertools.pairwise(ordered):
+        if end_a != start_b:
+            kind = "overlaps" if end_a > start_b else "leaves a gap before"
+            out.append(
+                f"chord '{sym_a}' ({fmt(start_a)}-{fmt(end_a)}) {kind} '{sym_b}'; {consequence}"
+            )
+    return out
 
 
 # --- notes from references --------------------------------------------------------------

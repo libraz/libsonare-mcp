@@ -12,7 +12,6 @@ the server unchanged and are reported by error code.
 
 from __future__ import annotations
 
-import itertools
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -221,13 +220,10 @@ def _ts_opts(m: _Material, key: Any = None) -> dict[str, Any]:
 
 def _spans_from_labels(labels: Sequence[ChordLabel], m: _Material) -> None:
     ordered = sorted(labels, key=lambda c: c.start_ppq)
-    for a, b in itertools.pairwise(ordered):
-        if a.end_ppq != b.start_ppq:
-            kind = "overlaps" if a.end_ppq > b.start_ppq else "leaves a gap before"
-            m.warnings.append(
-                f"chord '{a.symbol}' ({fmt(a.start_ppq)}-{fmt(a.end_ppq)}) {kind} "
-                f"'{b.symbol}'; each chord is taken to last until the next one starts"
-            )
+    m.warnings += theory_notes.chord_continuity_warnings(
+        [(c.symbol, c.start_ppq, c.end_ppq) for c in ordered],
+        "each chord is taken to last until the next one starts",
+    )
     m.spans = [_span(c.symbol, c.start_ppq) for c in ordered]
     m.total_ppq = ordered[-1].end_ppq
 
