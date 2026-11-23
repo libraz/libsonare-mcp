@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 import libcantus
 from pydantic import Field, model_validator
 
-from ..core import cantus_ops, catalog, jobs, project
+from ..core import cantus_ops, catalog, jobs, project, theory_notes
 from ..core.errors import ToolError
 from ..core.piece import fmt
 from ..core.project import DEFAULT_TEMPO_BPM, MAX_TEMPO_BPM
@@ -27,18 +27,7 @@ from ..core.schema import (
     ToolDef,
     ToolResult,
 )
-from ..core.theory_notes import (
-    NoteRef,
-    SourceArg,
-    _audio_has_no_notes,
-    _check_note_total,
-    _inline_notes,
-    _midi,
-    _note,
-    _plural,
-    _reference_notes,
-    _stem,
-)
+from ..core.theory_notes import NoteRef, SourceArg
 
 CHECK = "theory_check"
 
@@ -110,7 +99,7 @@ class PlayabilityCheck(StrictModel):
 
     @model_validator(mode="after")
     def _note_total(self) -> PlayabilityCheck:
-        _check_note_total(self.source)
+        theory_notes.check_note_total(self.source)
         return self
 
 
@@ -160,7 +149,7 @@ def _violation_summary(what: str, rows: Sequence[Mapping[str, Any]], note: str =
     for r in rows:
         kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
     listed = ", ".join(f"{k} x{n}" if n > 1 else k for k, n in kinds.items())
-    return f"{_plural(len(rows), what + ' violation')}: {listed}{note}."
+    return f"{theory_notes.plural(len(rows), what + ' violation')}: {listed}{note}."
 
 
 def _check_part_writing(tool: str, c: PartWritingCheck, full: bool) -> dict[str, Any]:
@@ -169,7 +158,10 @@ def _check_part_writing(tool: str, c: PartWritingCheck, full: bool) -> dict[str,
             f"{tool}: partWriting needs one chord per voicing (received {len(c.voicings)} "
             f"voicings and {len(c.chords)} chords). Pass lists of the same length."
         )
-    voicings = [[_note(tool, n, f"voicing {i} note") for n in v] for i, v in enumerate(c.voicings)]
+    voicings = [
+        [theory_notes.note(tool, n, f"voicing {i} note") for n in v]
+        for i, v in enumerate(c.voicings)
+    ]
     chords = [libcantus.parse_chord_symbol(s) for s in c.chords]
     found = [_violation(v) for v in libcantus.check_part_writing(voicings, chords, c.key)]
     return {
@@ -180,8 +172,8 @@ def _check_part_writing(tool: str, c: PartWritingCheck, full: bool) -> dict[str,
 
 
 def _check_species(tool: str, c: SpeciesCheck, full: bool) -> dict[str, Any]:
-    cf = [_note(tool, n, "cantus firmus note") for n in c.cantus_firmus]
-    cp = [_note(tool, n, "counterpoint note") for n in c.counterpoint]
+    cf = [theory_notes.note(tool, n, "cantus firmus note") for n in c.cantus_firmus]
+    cp = [theory_notes.note(tool, n, "counterpoint note") for n in c.counterpoint]
     mode = cantus_ops.key_label(libcantus.resolve_key(c.key))
     found = libcantus.check_species(
         cf, cp, c.species, c.key, counterpoint_above=c.counterpoint_above
@@ -198,12 +190,12 @@ def _check_playability(tool: str, c: PlayabilityCheck, full: bool) -> dict[str, 
     profile = catalog.instrument_profile(tool, c.instrument)
     drums = c.instrument == "drums"
     if isinstance(c.source, list):
-        notes = _inline_notes(c.source, drums)
+        notes = theory_notes.inline_notes(c.source, drums)
     else:
         kind, path = project.reference_kind(tool, c.source)
         if kind == "audio":
-            raise _audio_has_no_notes(tool, "playability")
-        notes = _reference_notes(tool, kind, path, drums)
+            raise theory_notes.audio_has_no_notes(tool, "playability")
+        notes = theory_notes.reference_notes(tool, kind, path, drums)
     if not notes:
         raise ToolError(
             f"{tool}: the source has no {'drum' if drums else 'non-drum'} notes to check for "
@@ -223,9 +215,9 @@ def _check_playability(tool: str, c: PlayabilityCheck, full: bool) -> dict[str, 
     ]
     impossible = sum(1 for r in rows if r["impossible"])
     data: dict[str, Any] = {
-        "summary": f"{_plural(len(notes), 'note')} on {profile['name']} at {fmt(c.tempo_bpm)} "
-        f"BPM: difficulty {fmt(float(found['difficulty']))}, {_plural(len(rows), 'issue')} "
-        f"({impossible} impossible).",
+        "summary": f"{theory_notes.plural(len(notes), 'note')} on {profile['name']} at "
+        f"{fmt(c.tempo_bpm)} BPM: difficulty {fmt(float(found['difficulty']))}, "
+        f"{theory_notes.plural(len(rows), 'issue')} ({impossible} impossible).",
         "difficulty": num(found["difficulty"], 4),
         "note_count": len(notes),
         "violations": rows,
@@ -254,8 +246,8 @@ def _check_voice_leading(tool: str, c: VoiceLeadingCheck, full: bool) -> dict[st
             f"{tool}: voiceLeading compares voicings with the same number of voices (received "
             f"{len(c.from_voicing)} and {len(c.to_voicing)}). Pass lists of equal length."
         )
-    src = [_midi(tool, n, "from_voicing note") for n in c.from_voicing]
-    dst = [_midi(tool, n, "to_voicing note") for n in c.to_voicing]
+    src = [theory_notes.midi(tool, n, "from_voicing note") for n in c.from_voicing]
+    dst = [theory_notes.midi(tool, n, "to_voicing note") for n in c.to_voicing]
     cost = float(libcantus.voice_leading_cost(src, dst))
     moves = [
         {
@@ -286,7 +278,7 @@ _CHECKS: dict[str, Callable[[str, Any, bool], dict[str, Any]]] = {
 
 async def _check(args: CheckArgs, ctx: ToolContext) -> ToolResult:
     source = getattr(args.check, "source", None)
-    ctx.stem = _stem(source)
+    ctx.stem = theory_notes.stem(source)
     run = _CHECKS[args.check.kind]
     data = await jobs.run_blocking(run, ctx.tool, args.check, args.detail == "full", ctx=ctx)
     return ToolResult({**data, "check": args.check.kind})

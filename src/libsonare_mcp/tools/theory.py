@@ -20,7 +20,7 @@ from typing import Any, Literal
 import libcantus
 from pydantic import Field, field_validator, model_validator
 
-from ..core import cantus_ops, jobs, leadsheet, project
+from ..core import cantus_ops, jobs, leadsheet, project, theory_notes
 from ..core.piece import derived_record, fmt
 from ..core.response import num
 from ..core.schema import (
@@ -35,15 +35,7 @@ from ..core.schema import (
     ToolResult,
     no_repeats,
 )
-from ..core.theory_notes import (
-    SourceArg,
-    _audio_has_no_notes,
-    _check_note_total,
-    _inline_notes,
-    _plural,
-    _reference_notes,
-    _stem,
-)
+from ..core.theory_notes import SourceArg
 
 ANALYZE = "theory_analyze"
 
@@ -191,7 +183,7 @@ class AnalyzeArgs(DetailArgs):
     def _one_input(self) -> AnalyzeArgs:
         if (self.source is None) == (self.chords is None):
             raise ValueError("give exactly one of source and chords")
-        _check_note_total(self.source)
+        theory_notes.check_note_total(self.source)
         if self.chords is not None:
             needs_notes = [a for a in self.aspects or DEFAULT_ASPECTS if a in NOTE_ONLY_ASPECTS]
             if needs_notes:
@@ -245,7 +237,7 @@ def _from_audio(
 ) -> None:
     needs_notes = [a for a in aspects if a in NOTE_ONLY_ASPECTS]
     if needs_notes:
-        raise _audio_has_no_notes(tool, f"aspects {', '.join(needs_notes)}")
+        raise theory_notes.audio_has_no_notes(tool, f"aspects {', '.join(needs_notes)}")
     timeline = any(a in TIMELINE_ASPECTS for a in aspects)
     components: list[leadsheet.Component] = []
     if args.key is None and any(a in KEYED_ASPECTS for a in aspects):
@@ -276,7 +268,7 @@ def _from_audio(
 def _from_reference(
     tool: str, kind: project.RefKind, path: Path, args: AnalyzeArgs, m: _Material
 ) -> None:
-    m.notes = _reference_notes(tool, kind, path, drums=False)
+    m.notes = theory_notes.reference_notes(tool, kind, path, drums=False)
     components: list[leadsheet.Component] = ["meter"] if args.time_signature is None else []
     sheet = leadsheet.derive_leadsheet(tool, str(path), components)
     m.warnings += list(sheet.warnings)
@@ -302,7 +294,7 @@ def _material(tool: str, args: AnalyzeArgs, aspects: list[Aspect]) -> _Material:
     if args.chords is not None:
         _spans_from_labels(args.chords, m)
     elif isinstance(args.source, list):
-        m.notes = _inline_notes(args.source, drums=False)
+        m.notes = theory_notes.inline_notes(args.source, drums=False)
     else:
         assert args.source is not None
         kind, path = project.reference_kind(tool, args.source)
@@ -547,7 +539,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
         data["chords"] = [
             _chord_row(s, full, c) for s, c in zip(segments[page], confidences[page], strict=True)
         ]
-        parts.append(_plural(total, "chord segment"))
+        parts.append(theory_notes.plural(total, "chord segment"))
     if "modulations" in aspects:
         report(0.4, "modulations")
         found = libcantus.key_timeline_from_notes(m.notes, **_ts_opts(m))
@@ -562,7 +554,9 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
                 for k in found
             ]
             parts.append(
-                "no modulation" if len(found) == 1 else _plural(len(found) - 1, "key change")
+                "no modulation"
+                if len(found) == 1
+                else theory_notes.plural(len(found) - 1, "key change")
             )
         else:
             undetermined.append("modulations")
@@ -584,13 +578,15 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
         found = libcantus.detect_cadences(timeline, resolved)
         data["cadences"] = _cadence_rows(found, full)
         kinds = sorted({c["cadence"]["type"] for c in found})
-        parts.append(_plural(len(found), "cadence") + (f" ({', '.join(kinds)})" if kinds else ""))
+        parts.append(
+            theory_notes.plural(len(found), "cadence") + (f" ({', '.join(kinds)})" if kinds else "")
+        )
     if "phrases" in aspects and segments:
         report(0.7, "phrases")
         options = _ts_opts(m, resolved)
         found = libcantus.phrases_from_timeline(timeline, m.notes, **options)
         data["phrases"] = _phrase_rows(found)
-        parts.append(_plural(len(found), "phrase"))
+        parts.append(theory_notes.plural(len(found), "phrase"))
     if "reduction" in keyed:
         report(0.8, "reduction")
         found = libcantus.reduce_progression(timeline, resolved)
@@ -613,7 +609,9 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
     if "motifs" in aspects:
         found = libcantus.extract_motifs(m.notes)
         data["motifs"] = _motif_rows(found, full)
-        parts.append(_plural(len(found), "recurring motif") if found else "no recurring motif")
+        parts.append(
+            theory_notes.plural(len(found), "recurring motif") if found else "no recurring motif"
+        )
 
     if undetermined:
         parts.append("undetermined: " + ", ".join(dict.fromkeys(undetermined)))
@@ -630,7 +628,7 @@ def _analyze_sync(args: AnalyzeArgs, ctx: ToolContext) -> dict[str, Any]:
 
 
 async def _analyze(args: AnalyzeArgs, ctx: ToolContext) -> ToolResult:
-    ctx.stem = _stem(args.source)
+    ctx.stem = theory_notes.stem(args.source)
     data = await jobs.run_blocking(_analyze_sync, args, ctx, ctx=ctx)
     return ToolResult(data, paged=("chords", "roman", "reduction"))
 
