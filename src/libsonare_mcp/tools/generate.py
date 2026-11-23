@@ -528,6 +528,12 @@ def _load_matrix(args: GenerateArgs) -> np.ndarray:
             f"{GENERATE}: {path.name} is not a .npy file. Export the features with "
             "audio_features aggregate 'export' and export_format 'npy'."
         )
+    size = path.stat().st_size
+    if size > audio_io.MAX_FILE_BYTES:
+        raise ToolError(
+            f"{GENERATE}: features_path {path.name} is {size:,} bytes; this tool reads at most "
+            f"{audio_io.MAX_FILE_BYTES:,}. Export a shorter range."
+        )
     try:
         matrix = np.load(path, allow_pickle=False)
     except (OSError, ValueError) as exc:
@@ -539,6 +545,11 @@ def _load_matrix(args: GenerateArgs) -> np.ndarray:
         raise ToolError(
             f"{GENERATE}: the features in {path.name} must be a non-empty 2-D numeric matrix "
             f"(rows x frames); this one has shape {list(matrix.shape)}."
+        )
+    if not np.isfinite(matrix).all():
+        raise ToolError(
+            f"{GENERATE}: features_path {path.name} holds NaN or infinite values; the features "
+            "must be finite. Export them again from audio that analyses cleanly."
         )
     return np.ascontiguousarray(matrix, dtype=np.float32)
 
