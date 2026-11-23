@@ -472,6 +472,20 @@ async def test_capture_midi_dry_run_plans_the_file_without_a_device(
     assert not target.exists()
 
 
+async def test_live_through_dry_run_checks_the_chain(call_tool, no_backend, tmp_path: Path) -> None:
+    text = await _refused(
+        call_tool,
+        {
+            "op": "liveThrough",
+            "duration_sec": 1,
+            "chain": [{"processor": "no.such.processor"}],
+            "output": str(tmp_path / "live.wav"),
+            "dry_run": True,
+        },
+    )
+    assert "chain[0]" in text and "no.such.processor" in text
+
+
 async def test_dry_run_does_not_apply_to_list_devices(call_tool, no_backend) -> None:
     text = await _refused(call_tool, {"op": "listDevices", "dry_run": True})
     assert "dry_run do not apply" in text

@@ -34,6 +34,7 @@ from ..core.catalog import (
     ChainStep,
     VoiceChangerChoice,
     check_voice_changer,
+    validate_chain,
 )
 from ..core.errors import ToolError, not_supported
 from ..core.piece import check_mid_name
@@ -415,6 +416,8 @@ async def _device(args: DeviceArgs, ctx: ToolContext) -> ToolResult:
     plan = _check_output(args)
     if args.voice_change is not None:
         check_voice_changer(DEVICE_TOOL, args.voice_change)
+    if args.chain is not None:
+        validate_chain(DEVICE_TOOL, args.chain, form="realtime")
     if args.dry_run:
         return ToolResult(
             {
