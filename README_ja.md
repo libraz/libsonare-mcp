@@ -1,5 +1,6 @@
 # libsonare-mcp
 
+[![CI](https://img.shields.io/github/actions/workflow/status/libraz/libsonare-mcp/ci.yml?branch=main&label=CI)](https://github.com/libraz/libsonare-mcp/actions)
 [![License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/libraz/libsonare-mcp/blob/main/LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey)](https://github.com/libraz/libsonare-mcp)
@@ -15,7 +16,7 @@
 - **解析** — 候補付きの BPM、拍、拍子、キーの候補、小節と拍付きのコード、セクション、メロディ、ピッチと音程精度。[ツールの選び方](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/tools.md)
 - **ラウドネスと診断** — LUFS、true peak、LRA、ストリーミングでの扱いの予測と、クリップ、クリック、ハム、ノイズ、帯域上限の検出。[ツールの選び方](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/tools.md)
 - **変換と編集** — WAV、FLAC、Ogg、Opus、MP3、AIFF、M4A。トリム、カット、フェード、ノーマライズ、ピッチシフト、タイムストレッチ、分割。[音声形式](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/audio-formats.md)
-- **エフェクト、マスタリング、修復** — カタログの 95 個の processor、LUFS 目標・配信先・リファレンスへのマスタリング、ノイズ・クリック・ハムの除去。[ツールの選び方](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/tools.md)
+- **エフェクト、マスタリング、修復** — カタログの processor をつないだチェーン、LUFS 目標・配信先・リファレンスへのマスタリング、ノイズ・クリック・ハムの除去。[ツールの選び方](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/tools.md)
 - **見る・聴く** — エージェント向けのスペクトログラム、クロマ、ピアノロールなどの PNG と、人向けのローカルスピーカーでの再生。[ツールリファレンス（英語）](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/tools/index.md)
 - **MIDI とプロジェクト** — 読み書き、移調、クオンタイズ、ヒューマナイズ、音声からの採譜、プロジェクトファイルでのトラックとクリップの編成、ミキサーシーンでのミックス、General MIDI・シンセプリセット・SoundFont での音声化。[プロジェクトファイル](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/project-files.md)
 - **理論と生成** — キーとローマ数字の解析、カデンツ、声部書法と演奏可能性の検査、seed で再現できる進行・ベース・ドラム・メロディの生成。[ツールの選び方](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/tools.md)
@@ -61,12 +62,6 @@ make ci             # format-check、lint、test、docs-check をまとめて実
 ```
 
 上限と出力先を変える環境変数は [設定](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/configuration.md) にまとめています。
-
-## 関連プロジェクト
-
-- [libsonare](https://github.com/libraz/libsonare) — このサーバが呼び出す音声エンジンです。ドキュメントは [libsonare.libraz.net](https://libsonare.libraz.net/ja/) にあります。
-- [sonare-studio](https://github.com/libraz/sonare-studio) — libsonare の上に作ったブラウザ DAW です。
-- [libcantus](https://github.com/libraz/libcantus) — `theory_*` ツールと `midi_compose` が使う音楽理論エンジンです。
 
 ## ドキュメント
 

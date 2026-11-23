@@ -1,5 +1,6 @@
 # libsonare-mcp
 
+[![CI](https://img.shields.io/github/actions/workflow/status/libraz/libsonare-mcp/ci.yml?branch=main&label=CI)](https://github.com/libraz/libsonare-mcp/actions)
 [![License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/libraz/libsonare-mcp/blob/main/LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey)](https://github.com/libraz/libsonare-mcp)
@@ -15,7 +16,7 @@
 - **Analysis** — BPM with alternatives, beats, meter, key candidates, chords with bar and beat, sections, melody, pitch and intonation. [Tools and how to choose](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/tools.md)
 - **Loudness and diagnosis** — LUFS, true peak, LRA, streaming-platform previews, and detection of clipping, clicks, hum, noise and band limits. [Tools and how to choose](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/tools.md)
 - **Conversion and editing** — WAV, FLAC, Ogg, Opus, MP3, AIFF and M4A; trim, cut, fade, normalize, pitch shift, time stretch, split. [Audio formats](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/audio-formats.md)
-- **Effects, mastering and repair** — 95 catalog processors, mastering to a LUFS target, platform or reference, denoise, declick and dehum. [Tools and how to choose](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/tools.md)
+- **Effects, mastering and repair** — processor chains from the catalog, mastering to a LUFS target, platform or reference, denoise, declick and dehum. [Tools and how to choose](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/tools.md)
 - **Seeing and hearing** — spectrograms, chroma, piano rolls and other PNGs for the agent; playback on the local speakers for the person. [Tool reference](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/tools/index.md)
 - **MIDI and projects** — read, write, transpose, quantize, humanize, transcribe from audio, arrange tracks and clips in a project file, mix them with a mixer scene, render with General MIDI, synth presets or a SoundFont. [Project files](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/project-files.md)
 - **Theory and generation** — key and Roman-numeral analysis, cadences, part-writing and playability checks, and seeded generation of progressions, bass, drums and melodies. [Tools and how to choose](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/tools.md)
@@ -61,12 +62,6 @@ make ci             # format-check, lint, test and docs-check
 ```
 
 The environment variables that change limits and the output directory are listed in [Configuration](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/configuration.md).
-
-## Related projects
-
-- [libsonare](https://github.com/libraz/libsonare) — the audio engine this server calls; documentation at [libsonare.libraz.net](https://libsonare.libraz.net).
-- [sonare-studio](https://github.com/libraz/sonare-studio) — a browser DAW built on libsonare.
-- [libcantus](https://github.com/libraz/libcantus) — the music theory engine behind the `theory_*` tools and `midi_compose`.
 
 ## Documentation
 

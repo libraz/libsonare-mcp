@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import sys
 import types as types_module
 from pathlib import Path
@@ -54,6 +55,21 @@ DUMMY = ToolDef(
 def test_tool_order_has_34_unique_names() -> None:
     assert len(srv.TOOL_ORDER) == 34
     assert len(set(srv.TOOL_ORDER)) == 34
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL_COUNT_PAGES = {
+    "README.md": r"(\d+) tools",
+    "docs/en/introduction.md": r"(\d+) tools",
+    "README_ja.md": r"(\d+) 本のツール",
+    "docs/ja/introduction.md": r"(\d+) 本のツール",
+}
+
+
+@pytest.mark.parametrize("page", sorted(TOOL_COUNT_PAGES))
+def test_prose_tool_count_matches_the_server(page: str) -> None:
+    counts = re.findall(TOOL_COUNT_PAGES[page], (ROOT / page).read_text(encoding="utf-8"))
+    assert counts and {int(n) for n in counts} == {len(srv.TOOL_ORDER)}, page
 
 
 def test_collect_rejects_unknown_tool_name(monkeypatch: pytest.MonkeyPatch) -> None:
