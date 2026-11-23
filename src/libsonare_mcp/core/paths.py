@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import secrets
 import shutil
 import tempfile
 import threading
@@ -182,12 +183,22 @@ def _refuse_if_canceled(tool: str) -> None:
         raise canceled(tool)
 
 
+def _temp_sibling(path: Path) -> Path:
+    """Create an empty hidden sibling of ``path`` with the umask's file mode."""
+    while True:
+        tmp = path.with_name(f".{path.stem}.{secrets.token_hex(4)}{path.suffix}")
+        try:
+            fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+        except FileExistsError:
+            continue
+        os.close(fd)
+        return tmp
+
+
 def atomic_write(tool: str, target: OutputPath, writer: Callable[[Path], None]) -> Path:
     """Write via a sibling temporary file with the same extension, then ``os.replace``."""
     path = target.path
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=path.suffix, dir=path.parent)
-    os.close(fd)
-    tmp = Path(tmp_name)
+    tmp = _temp_sibling(path)
     try:
         writer(tmp)
         _refuse_if_canceled(tool)

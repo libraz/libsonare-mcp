@@ -141,3 +141,22 @@ def test_a_canceled_scope_lands_no_write(tmp_path: Path) -> None:
             paths.atomic_write_many("t", tmp_path / "many", {"a.wav": ok}, overwrite=False)
     assert not target.path.exists()
     assert list((tmp_path / "many").iterdir()) == []
+
+
+def test_single_and_multi_file_outputs_get_the_same_umask_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    umask = os.umask(0o022)
+    os.umask(umask)
+    expected = 0o666 & ~umask
+
+    def ok(p: Path) -> None:
+        p.write_bytes(b"x")
+
+    monkeypatch.setenv(paths.OUTPUT_DIR_ENV, str(tmp_path / "out"))
+    for output in (None, str(tmp_path / "explicit.wav")):
+        target = paths.resolve_output("t", output, stem="s", tag="e", ext="wav", overwrite=False)
+        written = paths.atomic_write("t", target, ok)
+        assert written.stat().st_mode & 0o777 == expected, output
+    [many] = paths.atomic_write_many("t", tmp_path / "many", {"a.wav": ok}, overwrite=False)
+    assert many.stat().st_mode & 0o777 == expected
