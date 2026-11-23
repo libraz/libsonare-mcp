@@ -15,7 +15,7 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 
 import numpy as np
 import soundfile as sf
@@ -41,7 +41,7 @@ from .errors import ToolError
 from .schema import StrictModel
 
 AudioFormat = Literal["wav", "flac", "ogg", "opus", "mp3", "aiff", "m4a"]
-WRITE_FORMATS: tuple[str, ...] = ("wav", "flac", "ogg", "opus", "mp3", "aiff", "m4a")
+WRITE_FORMATS: tuple[str, ...] = get_args(AudioFormat)
 PCM_FORMATS = frozenset({"wav", "flac", "aiff"})
 QUALITY_FORMATS = frozenset({"ogg", "opus", "mp3"})
 DEFAULT_QUALITY = 0.3
@@ -68,6 +68,24 @@ _SF_CONTAINERS = {
 _PCM_SUBTYPES: dict[Any, str] = {16: "PCM_16", 24: "PCM_24", "float32": "FLOAT"}
 _LOSSY_SUBTYPES = {"ogg": "VORBIS", "opus": "OPUS", "mp3": "MPEG_LAYER_III"}
 _RATE_FIX = "Pass a lower sample_rate or a shorter range"
+
+
+def writable_formats() -> list[str]:
+    """The entries of ``WRITE_FORMATS`` this host can encode, decided by the encoder's tables."""
+    containers = sf.available_formats()
+    writable = []
+    for fmt in WRITE_FORMATS:
+        if fmt == "m4a":
+            ok = audio_io.ffmpeg_path() is not None
+        else:
+            container = _SF_CONTAINERS[fmt]
+            subtype = _LOSSY_SUBTYPES.get(fmt)
+            ok = container in containers and (
+                subtype is None or subtype in sf.available_subtypes(container)
+            )
+        if ok:
+            writable.append(fmt)
+    return writable
 
 
 def _format_problem(

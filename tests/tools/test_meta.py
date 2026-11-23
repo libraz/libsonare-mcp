@@ -9,7 +9,7 @@ import libsonare
 import pytest
 from libsonare import _ffi
 
-from libsonare_mcp.core import audio_io, cache, catalog, jobs, paths, response
+from libsonare_mcp.core import audio_io, audio_write, cache, catalog, jobs, paths, response
 from libsonare_mcp.core.schema import ToolDef
 from libsonare_mcp.tools import meta
 
@@ -272,3 +272,13 @@ async def test_large_listing_is_truncated_with_a_cursor(call_tool) -> None:
     data, _ = await call_tool("music_catalog", {"kind": "theoryOps", "limit": 1000})
     cut = next(t for t in data["truncated"] if t["field"] == "items")
     assert cut["returned"] == len(data["items"]) < cut["total"]
+
+
+async def test_writable_formats_follow_the_writer_format_list(call_tool, monkeypatch) -> None:
+    """A format the writer gains shows up in capabilities without a second list to edit."""
+    monkeypatch.setattr(audio_write, "WRITE_FORMATS", (*audio_write.WRITE_FORMATS, "caf"))
+    monkeypatch.setitem(audio_write._SF_CONTAINERS, "caf", "CAF")
+    monkeypatch.setattr(audio_io, "ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    data, result = await call_tool("music_capabilities")
+    assert result.is_error is False, data
+    assert data["formats"]["writable"] == list(audio_write.WRITE_FORMATS)

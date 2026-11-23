@@ -95,22 +95,11 @@ def _formats() -> dict[str, Any]:
     ffmpeg = audio_io.ffmpeg_path()
     containers = soundfile.available_formats()
     readable = sorted({"wav", "mp3"} | {k.lower() for k in containers})
-    ogg_subtypes = soundfile.available_subtypes("OGG") if "OGG" in containers else {}
-    available = {
-        "wav": True,
-        "mp3": True,
-        "flac": "FLAC" in containers,
-        "aiff": "AIFF" in containers,
-        "ogg": "VORBIS" in ogg_subtypes,
-        "opus": "OPUS" in ogg_subtypes,
-        "m4a": ffmpeg is not None,
-    }
-    writable = [fmt for fmt in audio_write.WRITE_FORMATS if available.get(fmt)]
     return {
         "ffmpeg": ffmpeg,
         "readable": readable,
         "readable_via_ffmpeg": "any format ffmpeg decodes" if ffmpeg else None,
-        "writable": writable,
+        "writable": audio_write.writable_formats(),
         "write_notes": {
             "pcm_formats": sorted(audio_write.PCM_FORMATS),
             "quality_formats": sorted(audio_write.QUALITY_FORMATS),
