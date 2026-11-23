@@ -108,6 +108,12 @@ class Sf2Instrument(StrictModel):
         description="How GS insertion effects are realized: 'modern' or 'classic'.",
     )
 
+    @model_validator(mode="after")
+    def _bank_pair(self) -> Sf2Instrument:
+        if (self.bank_msb is None) != (self.bank_lsb is None):
+            raise ValueError("bank_msb and bank_lsb go together; pass both or neither")
+        return self
+
 
 class SampleZone(StrictModel):
     """One audio file mapped onto a key and velocity range."""
