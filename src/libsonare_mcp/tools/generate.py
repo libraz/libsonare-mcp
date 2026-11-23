@@ -459,6 +459,7 @@ def _room_ir(args: GenerateArgs, rate: int) -> tuple[np.ndarray, dict[str, Any]]
     material = args.material_preset or "none"
     if args.like is not None:
         take = audio_io.load_audio(GENERATE, args.like)
+        audio_io.check_heavy(GENERATE, take)
         estimate = libsonare.estimate_room(cast(Any, take.mono()), take.sample_rate)
         placement = {
             name: tuple(given)
