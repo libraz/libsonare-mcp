@@ -331,7 +331,7 @@ class DeviceArgs(audio_write.AudioWriteArgs, DetailArgs):
         given = self.model_fields_set - {"op", "detail"}
         allowed: dict[str, set[str]] = {
             "listDevices": set(),
-            "captureMidi": {"duration_sec", "midi_input_index", "output", "overwrite"},
+            "captureMidi": {"duration_sec", "midi_input_index", "output", "overwrite", "dry_run"},
             "record": {"duration_sec", "input_device_index", *DEVICE_WRITE_FIELDS},
             "liveThrough": {
                 "duration_sec",
@@ -382,10 +382,10 @@ _DEVICE_ENTRIES: dict[str, tuple[tuple[str, ...], str]] = {
 def _check_output(args: DeviceArgs) -> dict[str, Any] | None:
     """Validate the output path now, so a bad one fails before any device is touched.
 
-    Returns the planned audio file entry when there is one.
+    Returns the planned file entry when there is one.
     """
     if args.op == "captureMidi":
-        paths.resolve_output(
+        target = paths.resolve_output(
             DEVICE_TOOL,
             args.output,
             stem="capture",
@@ -394,7 +394,8 @@ def _check_output(args: DeviceArgs) -> dict[str, Any] | None:
             overwrite=args.overwrite,
             reserve=False,
         )
-    elif args.op == "record" or (args.op == "liveThrough" and args.output is not None):
+        return {"path": str(target.path), "kind": "midi", "format": "mid"}
+    if args.op == "record" or (args.op == "liveThrough" and args.output is not None):
         rate = args.sample_rate or DEFAULT_SAMPLE_RATE
         return audio_write.plan_audio_output(
             DEVICE_TOOL,
@@ -422,7 +423,7 @@ async def _device(args: DeviceArgs, ctx: ToolContext) -> ToolResult:
                 "op": args.op,
                 "duration_sec": args.duration_sec,
                 "files": [plan] if plan else [],
-                "warnings": plan["warnings"] if plan else [],
+                "warnings": plan.get("warnings", []) if plan else [],
             }
         )
     entries, what = _DEVICE_ENTRIES[args.op]
