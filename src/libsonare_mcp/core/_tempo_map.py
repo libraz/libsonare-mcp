@@ -70,6 +70,8 @@ def seconds_to_ppq_fn(source: TempoSource) -> Callable[[float], float]:
         if sec < 0:
             raise ToolError(f"tempo map: position {sec:g} s is before the start. Pass 0 or more.")
         target = sec * rate
+        if target == 0.0:
+            return 0.0
         low, high = 0.0, 1.0
         while engine.sample_at_ppq(high) < target:
             if high >= MAX_PPQ:

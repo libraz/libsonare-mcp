@@ -93,3 +93,7 @@ def test_a_negative_position_is_refused() -> None:
 def test_a_time_beyond_the_range_is_refused() -> None:
     with pytest.raises(ToolError, match=r"beyond the representable range"):
         seconds_to_ppq_fn(CONSTANT)(1e12)
+
+
+def test_time_zero_is_ppq_zero_on_a_record_tempo_map() -> None:
+    assert seconds_to_ppq_fn([{"start_ppq": 0.0, "tempo_bpm": 120.0}])(0.0) == 0.0
