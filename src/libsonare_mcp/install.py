@@ -110,15 +110,25 @@ def _select(names: list[str] | None) -> list[Client]:
 
 
 def _backup(path: Path) -> None:
-    if path.exists():
-        shutil.copy2(path, path.with_name(path.name + BACKUP_SUFFIX))
+    # The first backup holds the original; later runs leave it alone.
+    backup = path.with_name(path.name + BACKUP_SUFFIX)
+    if path.exists() and not backup.exists():
+        shutil.copy2(path, backup)
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        why = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+        raise InstallError(f"cannot read {path} ({why}); fix it before running again.") from exc
 
 
 def _read_json(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = json.loads(_read_text(path) or "{}")
     except json.JSONDecodeError as exc:
         raise InstallError(
             f"{path} is not valid JSON ({exc}); fix it before running again."
@@ -133,18 +143,23 @@ def _replace_text(path: Path, text: str, check: Callable[[str], object] | None =
 
     ``check`` is called on the text read back from the temporary file, before the swap.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _backup(path)
-    # Write through a symlink to its target and keep the file's mode.
-    target = Path(os.path.realpath(path))
-    tmp = target.with_name(target.name + ".tmp")
-    if target.exists():
-        tmp.touch()
-        shutil.copymode(target, tmp)
-    tmp.write_text(text, encoding="utf-8")
-    if check is not None:
-        check(tmp.read_text(encoding="utf-8"))
-    os.replace(tmp, target)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _backup(path)
+        # Write through a symlink to its target and keep the file's mode.
+        target = Path(os.path.realpath(path))
+        tmp = target.with_name(target.name + ".tmp")
+        if target.exists():
+            tmp.touch()
+            shutil.copymode(target, tmp)
+        tmp.write_text(text, encoding="utf-8")
+        if check is not None:
+            check(tmp.read_text(encoding="utf-8"))
+        os.replace(tmp, target)
+    except OSError as exc:
+        raise InstallError(
+            f"cannot write {path} ({exc.strerror or exc}); check its permissions and run again."
+        ) from exc
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
@@ -196,7 +211,7 @@ def _write_toml(path: Path, text: str) -> None:
 def _read_toml_text(path: Path) -> str:
     if not path.exists():
         return ""
-    text = path.read_text(encoding="utf-8")
+    text = _read_text(path)
     try:
         tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
