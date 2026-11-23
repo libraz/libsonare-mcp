@@ -44,6 +44,6 @@
 
 ## 理論
 
-**`theory_lookup` に操作を拒否されました。** コールバックを取る操作や、呼び出しをまたいでハンドルを保持する操作は実行できません。使える操作は `music_catalog` の kind `theoryOps` で一覧できます。コードのタイムライン、カデンツ、フレーズ、リダクションは `theory_analyze` で、生成は `midi_compose` で使えます。30 秒を超える呼び出しは止めます。
+**`theory_lookup` に操作を拒否されました。** コールバックを取る操作や、呼び出しをまたいでハンドルを保持する操作は実行できません。使える操作は `music_catalog` の kind `theoryOps` で一覧できます。コードのタイムライン、カデンツ、フレーズ、リダクションは `theory_analyze` で、生成は `midi_compose` で使えます。
 
 **英語以外の音名は使えますか。** 音名はそのまま libcantus に渡し、libcantus は複数の音名体系を判別します。`theory_lookup` の `query: "convert"` と `name_system` で、ある音名がどう読まれるかを確かめられます。

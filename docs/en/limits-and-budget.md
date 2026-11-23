@@ -64,7 +64,7 @@ Library calls run on worker threads, `SONARE_MCP_MAX_CONCURRENCY` at a time (def
 
 A canceled call returns at once. Operations that support cancellation stop early; the others run to the end on their thread and the result is discarded, keeping their slot until then. `music_capabilities` reports how many canceled threads are still running.
 
-`theory_lookup` runs libcantus in a subprocess with a 30-second timeout. `audio_device` calls are bounded by `duration_sec`, at most 600 seconds.
+`audio_device` calls are bounded by `duration_sec`, at most 600 seconds.
 
 ## Caches
 

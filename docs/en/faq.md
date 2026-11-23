@@ -44,6 +44,6 @@
 
 ## Theory
 
-**`theory_lookup` refused an op.** Operations that take callbacks or keep handles between calls cannot run through it. `music_catalog` with kind `theoryOps` lists the ops that can. Chord timelines, cadences, phrases and reductions are available from `theory_analyze`, and generation from `midi_compose`. A call that runs longer than 30 seconds is stopped.
+**`theory_lookup` refused an op.** Operations that take callbacks or keep handles between calls cannot run through it. `music_catalog` with kind `theoryOps` lists the ops that can. Chord timelines, cadences, phrases and reductions are available from `theory_analyze`, and generation from `midi_compose`.
 
 **Note names in other languages.** Note names are passed to libcantus as given, and it recognizes several naming systems; `theory_lookup` with `query: "convert"` and `name_system` shows how a name is read.
