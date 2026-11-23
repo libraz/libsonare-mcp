@@ -583,8 +583,9 @@ def _setup(args: MidiComposeInput, context: _Context | None) -> _Piece:
     key_known = key is not None
     if key is None:
         key = DEFAULT_KEY
-        if sheet and args.part != "harmonize":
-            warnings.append(f"the context gave no key; used {DEFAULT_KEY}")
+        if args.part != "harmonize" and (sheet or args.part != "drums"):
+            source = "the context gave no key" if sheet else "no key was given"
+            warnings.append(f"{source}; used {DEFAULT_KEY}")
 
     bars = args.bars
     if bars is None and context and context.length_ppq:
