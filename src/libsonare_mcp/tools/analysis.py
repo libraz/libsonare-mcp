@@ -12,7 +12,6 @@ two beats leaves both keys out.
 
 from __future__ import annotations
 
-import bisect
 from collections.abc import Sequence
 from typing import Any, Literal, cast, get_args
 
@@ -21,6 +20,7 @@ import numpy as np
 from pydantic import Field, field_validator
 
 from ..core import audio_io, jobs, leadsheet
+from ..core.beat_grid import BeatGrid, downbeat_indices
 from ..core.errors import ToolError
 from ..core.response import (
     DEFAULT_LIMIT,
@@ -75,65 +75,6 @@ def _pick(obj: Any, names: Sequence[str]) -> dict[str, Any]:
             num(value) if isinstance(value, float) and not isinstance(value, bool) else value
         )
     return out
-
-
-class BeatGrid:
-    """Maps a time to a 1-based ``(bar, beat)`` using the analysis beats and downbeats.
-
-    The grid is extended backwards (by the median beat interval, then to a bar boundary) so
-    the first bar starts at or before the start of the audio, and forwards to its end.
-    """
-
-    def __init__(
-        self,
-        beats: Sequence[float],
-        downbeats: Sequence[int],
-        numerator: int,
-        duration: float,
-    ) -> None:
-        self.valid = len(beats) >= 2
-        self.beats: list[float] = []
-        self.starts: list[int] = []
-        if not self.valid:
-            return
-        numerator = max(1, numerator)
-        times = [float(t) for t in beats]
-        interval = float(np.median(np.diff(times)))
-        if interval <= 0:
-            self.valid = False
-            return
-        lead = 0
-        while times[0] - lead * interval > 0.25 * interval:
-            lead += 1
-        first_down = (downbeats[0] if downbeats else 0) + lead
-        lead += (-first_down) % numerator
-        front = [times[0] - k * interval for k in range(lead, 0, -1)]
-        tail = []
-        while times[-1] + len(tail) * interval < duration:
-            tail.append(times[-1] + (len(tail) + 1) * interval)
-        self.beats = front + times + tail
-        actual = [d + lead for d in downbeats] if downbeats else [lead]
-        starts = [actual[0] - j * numerator for j in range(actual[0] // numerator, 0, -1)]
-        starts += actual
-        while starts[-1] + numerator < len(self.beats):
-            starts.append(starts[-1] + numerator)
-        self.starts = starts
-
-    def locate(self, t: float) -> tuple[int | None, int | None]:
-        """The ``(bar, beat)`` containing second ``t``, or ``(None, None)`` without a grid."""
-        if not self.valid:
-            return None, None
-        index = max(0, bisect.bisect_right(self.beats, t) - 1)
-        bar = bisect.bisect_right(self.starts, index)
-        if bar == 0:
-            return 1, 1
-        return bar, index - self.starts[bar - 1] + 1
-
-    def tag(self, t: float) -> dict[str, Any]:
-        """``{bar, beat}`` for a slice-relative time, as a response fragment (empty without a
-        grid: the position was not measured)."""
-        bar, beat = self.locate(t)
-        return {} if bar is None else {"bar": bar, "beat": beat}
 
 
 Aspect = Literal[
@@ -338,14 +279,6 @@ def _chord_functions(chords: list[Any], key: dict[str, Any]) -> list[Any]:
     return list(found) if len(found) == len(chords) else []
 
 
-def _downbeat_indices(result: Any) -> list[int]:
-    """Indices into ``result.beats`` of the beats that open a bar."""
-    if not result.beats or not result.downbeats:
-        return []
-    times = np.array([b.time_sec for b in result.beats])
-    return [int(np.argmin(np.abs(times - d.time_sec))) for d in result.downbeats]
-
-
 def _analyze_blocking(
     buffer: audio_io.AudioBuffer, args: AnalyzeArgs, ctx: ToolContext
 ) -> dict[str, Any]:
@@ -356,7 +289,7 @@ def _analyze_blocking(
     beat_times = [b.time_sec for b in result.beats]
     grid = BeatGrid(
         beat_times,
-        _downbeat_indices(result),
+        downbeat_indices(result),
         result.time_signature.numerator,
         buffer.duration,
     )

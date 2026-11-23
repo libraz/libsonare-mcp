@@ -21,6 +21,7 @@ CORE_IMPORTS: dict[str, frozenset[str]] = {
     "acoustics": frozenset(),
     "audio_io": frozenset({"cache", "errors", "paths", "response", "schema", "timefmt"}),
     "audio_write": frozenset({"audio_io", "errors", "paths", "response", "schema"}),
+    "beat_grid": frozenset(),
     "cache": frozenset({"errors"}),
     "cantus_ops": frozenset(),
     "catalog": frozenset({"cantus_ops", "errors", "schema"}),
