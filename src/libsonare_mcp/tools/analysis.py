@@ -603,6 +603,7 @@ async def _analyze_handler(args: AnalyzeArgs, ctx: ToolContext) -> ToolResult:
         await jobs.run_blocking(
             audio_io.load_range, ctx.tool, args.path, args.range, warnings, ctx=ctx
         ),
+        heavy=True,
     )
     await ctx.progress(0.1, "decoded")
     data = await jobs.run_blocking(_analyze_blocking, buffer, args, ctx, ctx=ctx)
