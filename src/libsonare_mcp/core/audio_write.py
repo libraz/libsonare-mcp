@@ -236,7 +236,7 @@ def resolve_plan(
     source: AudioInfo | None,
     output: str | None = None,
 ) -> WritePlan:
-    """Resolve format, sample rate, depth and quality against the input's defaults (§2.1)."""
+    """Resolve format, sample rate, depth and quality against the input's defaults."""
     warnings: list[str] = []
     fmt = args.format
     suffix_fmt = SUFFIX_FORMATS.get(Path(output).suffix.lower()) if output else None
@@ -470,7 +470,7 @@ def write_audio_output(
     tag: str,
     warnings: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Write one audio file per ``args`` and return its §1 ``files`` entry.
+    """Write one audio file per ``args`` and return its ``files`` entry.
 
     ``channels`` is ``(ch, n)`` float audio at ``sample_rate``; ``source`` supplies the
     format / depth / tag defaults (``None`` for generated audio); ``tag`` comes from
