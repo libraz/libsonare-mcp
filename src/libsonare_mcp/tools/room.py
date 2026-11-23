@@ -12,7 +12,7 @@ import numpy as np
 from pydantic import Field
 
 from ..core import acoustics, audio_io, jobs
-from ..core.response import num, stated
+from ..core.response import Reported, num, stated
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -138,21 +138,27 @@ def _estimate_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]
     }
 
 
+def _plain(value: Reported) -> str:
+    """A unitless reported number for a summary sentence."""
+    return stated(value, "").strip()
+
+
 def _acoustics_summary(mode: str, out: dict[str, Any]) -> str:
     if mode == "ir":
         return (
             f"RT60 {stated(out['rt60_sec'], 's')}, "
             f"EDT {stated(out['edt_sec'], 's')}, "
             f"C50 {stated(out['c50_db'], 'dB')}, "
-            f"C80 {stated(out['c80_db'], 'dB')} (confidence {out['confidence']})."
+            f"C80 {stated(out['c80_db'], 'dB')} (confidence {_plain(out['confidence'])})."
         )
     if not isinstance(out["volume_m3"], float):
         return "The room could not be estimated: no measurable decay."
     dims = out["dimensions"]
     return (
-        f"Equivalent room of about {out['volume_m3']} m3 ({dims['length_m']} x {dims['width_m']} "
-        f"x {dims['height_m']} m), direct-to-reverberant ratio {out['drr_db']} dB, "
-        f"confidence {out['confidence']}. The shape is a prior-anchored guess, not a measurement."
+        f"Equivalent room of about {out['volume_m3']} m3 ({_plain(dims['length_m'])} x "
+        f"{_plain(dims['width_m'])} x {_plain(dims['height_m'])} m), direct-to-reverberant "
+        f"ratio {stated(out['drr_db'], 'dB')}, confidence {_plain(out['confidence'])}. "
+        "The shape is a prior-anchored guess, not a measurement."
     )
 
 
