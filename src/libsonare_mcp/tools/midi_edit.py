@@ -42,7 +42,7 @@ from ..core.piece import (
     write_target,
 )
 from ..core.pitch import PITCH_CLASS_NAMES, note_name
-from ..core.project import MAX_TEMPO_BPM, PROJECT_SUFFIX, save
+from ..core.project import MAX_TEMPO_BPM, PROJECT_SUFFIX, project_file, save
 from ..core.project_midi import replace_notes
 from ..core.schema import (
     DEFAULT_VELOCITY,
@@ -873,15 +873,16 @@ async def _edit(args: MidiEditInput, ctx: ToolContext) -> ToolResult:
     n_after = sum(len(p.notes) for p in piece.parts)
     await ctx.progress(0.85, "writing")
     if piece.kind == "project":
-        assert piece.loaded is not None
+        # load_piece reads a project piece from its file, so it has a loaded project and a path.
+        assert piece.loaded is not None and piece.loaded.path is not None
         project = piece.loaded.project
         for p in changed:
             replace_notes(ctx.tool, project, p.id, p.notes)
         if args.dry_run:
-            target = args.output or str(piece.loaded.path)
+            target = args.output or piece.loaded.path
         else:
-            target = str(save(ctx.tool, piece.loaded, output=args.output, overwrite=args.overwrite))
-        files = [{"path": target, "kind": "project", "format": "sonare.json"}]
+            target = save(ctx.tool, piece.loaded, output=args.output, overwrite=args.overwrite)
+        files = [project_file(target)]
     else:
         if piece.kind == "midi" and not st.restructured:
             assert piece.project is not None

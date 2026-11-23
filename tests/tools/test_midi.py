@@ -9,6 +9,7 @@ import libsonare
 import pytest
 
 from libsonare_mcp.core import piece as core_piece
+from libsonare_mcp.core.project import project_file
 from libsonare_mcp.core.schema import ToolContext, ToolDef
 from libsonare_mcp.tools import midi, midi_edit
 
@@ -734,7 +735,7 @@ async def test_edit_project_rewrites_one_track_in_place(call_tool, fx, tmp_path)
         },
     )
     assert result.is_error is False, data
-    assert data["files"][0]["path"] == str(target)
+    assert data["files"] == [project_file(target)]
     after, _ = await call_tool("midi_read", {"source": str(target), "track": "bass"})
     assert after["tracks"][0]["pitch_low"] == 41 + 12
 

@@ -143,8 +143,8 @@ def project_stem(path: Path) -> str:
     return path.stem
 
 
-def project_file(path: Path) -> dict[str, Any]:
-    return {"path": str(path), "kind": "project"}
+def project_file(path: Path | str) -> dict[str, Any]:
+    return {"path": str(path), "kind": "project", "format": PROJECT_SUFFIX[1:]}
 
 
 def concise_summary(summary: dict[str, Any]) -> dict[str, Any]:

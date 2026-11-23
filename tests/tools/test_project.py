@@ -247,7 +247,7 @@ async def test_edit_batch_table(
             assert target.read_bytes() == existing
         return
 
-    assert data["files"] == [{"path": str(target), "kind": "project"}]
+    assert data["files"] == [{"path": str(target), "kind": "project", "format": "sonare.json"}]
     if output != "inPlace":
         assert source.read_bytes() == before
     p = project.load("test", target).project
