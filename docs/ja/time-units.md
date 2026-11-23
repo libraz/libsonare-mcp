@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 単位 | 秒、接尾辞 `_sec` | 四分音符（PPQ）、接尾辞 `_ppq` |
 | 区間の引数 | `range: {start_sec, end_sec}` | `range: {start_ppq, end_ppq}` |
-| ほかの名前 | `start_sec`、`end_sec`、`duration_sec`、`fade_in_sec` | `start_ppq`、`length_ppq`、`new_start_ppq`、`split_ppq`、`quantize_ppq` |
+| ほかの名前 | `start_sec`、`end_sec`、`duration_sec`、`before_sec`、`after_sec` | `start_ppq`、`length_ppq`、`new_start_ppq`、`split_ppq`、`quantize_ppq` |
 | 起点 | 0 = ファイルの最初のサンプル | 0 = 曲またはスコアの先頭 |
 
 ほかの量も同じ規則です。`_hz`、`_db`、`_lufs`、`_dbtp`、`_bpm`、`_ms`、`_semitones`、`_cents` を使います。接尾辞のない `gain` は線形の倍率で、デシベルではありません。

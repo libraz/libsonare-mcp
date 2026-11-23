@@ -6,7 +6,7 @@ Audio is addressed in seconds and musical material in quarter notes. The unit is
 | --- | --- | --- |
 | Unit | seconds, suffix `_sec` | quarter notes (PPQ), suffix `_ppq` |
 | Window argument | `range: {start_sec, end_sec}` | `range: {start_ppq, end_ppq}` |
-| Other names | `start_sec`, `end_sec`, `duration_sec`, `fade_in_sec` | `start_ppq`, `length_ppq`, `new_start_ppq`, `split_ppq`, `quantize_ppq` |
+| Other names | `start_sec`, `end_sec`, `duration_sec`, `before_sec`, `after_sec` | `start_ppq`, `length_ppq`, `new_start_ppq`, `split_ppq`, `quantize_ppq` |
 | Origin | 0 = the first sample of the file | 0 = the start of the song or score |
 
 Other quantities follow the same rule: `_hz`, `_db`, `_lufs`, `_dbtp`, `_bpm`, `_ms`, `_semitones`, `_cents`. A bare `gain` is a linear factor, never decibels.
