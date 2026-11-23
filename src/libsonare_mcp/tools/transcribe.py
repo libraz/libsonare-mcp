@@ -159,18 +159,6 @@ def _transcribe_blocking(
     return data, rows, origin, warnings
 
 
-def _check_processed_length(buffer: AudioBuffer) -> None:
-    """Apply the heavy-input limit to the audio transcribed, leading silence included."""
-    limit = audio_io.max_heavy_seconds()
-    processed = audio_io.window_offset(buffer) + buffer.duration
-    if processed > limit:
-        raise ToolError(
-            f"{TRANSCRIBE}: the range ends {processed:.1f} s into the file and the transcriber "
-            f"processes everything before it; this operation accepts at most {limit:g} s. "
-            f"Pass a 'range' that ends at {limit:g} s or earlier."
-        )
-
-
 async def _transcribe(args: TranscribeArgs, ctx: ToolContext) -> ToolResult:
     warnings: list[str] = []
     buffer = await jobs.run_blocking(
@@ -179,7 +167,9 @@ async def _transcribe(args: TranscribeArgs, ctx: ToolContext) -> ToolResult:
     stem = audio_io.stem(buffer, args.path)
     ctx.stem = stem
     audio_io.require_channels(TRANSCRIBE, buffer)
-    _check_processed_length(buffer)
+    audio_io.check_heavy(
+        TRANSCRIBE, buffer, seconds=audio_io.window_offset(buffer) + buffer.duration
+    )
     audio_io.mono_warning(TRANSCRIBE, buffer, warnings)
     target = write_target(TRANSCRIBE, args, stem, audio_write.output_tag(TRANSCRIBE))
     entry = midi_file(target.path)

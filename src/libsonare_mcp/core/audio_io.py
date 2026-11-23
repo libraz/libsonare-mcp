@@ -456,13 +456,23 @@ def load_range(
     return slice_range(tool, load_audio(tool, path_str), window, warnings)
 
 
-def check_heavy(tool: str, buffer: AudioBuffer) -> None:
-    """Reject audio longer than ``SONARE_MCP_MAX_HEAVY_SECONDS`` for heavy analyses."""
+def check_heavy(tool: str, buffer: AudioBuffer, *, seconds: float | None = None) -> None:
+    """Reject audio longer than ``SONARE_MCP_MAX_HEAVY_SECONDS`` for heavy analyses.
+
+    ``seconds`` is the audio processed from the file start through the end of the range, for
+    an operation that also processes the lead-in before the range.
+    """
     limit = max_heavy_seconds()
-    if buffer.duration > limit:
+    if seconds is None and buffer.duration > limit:
         raise ToolError(
             f"{tool}: the audio is {buffer.duration:.1f} s long; this operation accepts at "
             f"most {limit:g} s. Pass a 'range' of {limit:g} s or less."
+        )
+    if seconds is not None and seconds > limit:
+        raise ToolError(
+            f"{tool}: the range ends {seconds:.1f} s into the file and this operation processes "
+            f"everything before it; it accepts at most {limit:g} s. Pass a 'range' that ends at "
+            f"{limit:g} s or earlier."
         )
 
 
