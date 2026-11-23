@@ -22,6 +22,7 @@ import libsonare
 from pydantic import Field, model_validator
 
 from ..core import audio_io, cantus_ops, jobs, theory_notes
+from ..core.cantus_ops import MAX_BARS
 from ..core.catalog import DRUM_STYLES, cantus, list_entries, require_name
 from ..core.errors import ToolError, not_supported
 from ..core.leadsheet import Component, Leadsheet, derive_leadsheet
@@ -59,7 +60,6 @@ from ..core.schema import (
 )
 
 TOOL = "midi_compose"
-MAX_BARS = 128
 # Chord symbols the summary lists before it elides the rest.
 SHOWN_CHORDS = 16
 PARTS = (

@@ -16,6 +16,9 @@ from typing import Any
 
 import libcantus
 
+MAX_BARS = 128
+"""The most bars a generator is asked for in one call."""
+
 _ASSERT = "validation helper; it checks a value and returns nothing useful"
 _HANDLE = "creates or takes a handle, which cannot cross a JSON call"
 _MODEL = "takes or returns a libcantus model instance (hybrid or handle), which is not JSON"

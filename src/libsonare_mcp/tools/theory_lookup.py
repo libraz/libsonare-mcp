@@ -43,7 +43,8 @@ class LookupArgs(DetailArgs):
         default_factory=dict,
         description="Arguments by parameter name, as music_catalog kind 'theoryOps' lists "
         "them. An omitted optional parameter takes the library's own default; null is passed "
-        "as null. A variadic parameter takes a JSON array.",
+        f"as null. A variadic parameter takes a JSON array. A 'bars' value is at most "
+        f"{cantus_ops.MAX_BARS}.",
     )
 
 
@@ -137,9 +138,23 @@ def _result_summary(op: str, result: Any) -> str:
     return f"{op} returned {result!r}."[:200]
 
 
+def _check_bars(tool: str, given: Mapping[str, Any]) -> None:
+    """Refuse a ``bars`` value above the cap, as an argument or inside an options object."""
+    for name, value in given.items():
+        found = {name: value} if name == "bars" else {}
+        if isinstance(value, Mapping) and "bars" in value:
+            found = {f"{name}.bars": value["bars"]}
+        for path, bars in found.items():
+            if isinstance(bars, int | float) and bars > cantus_ops.MAX_BARS:
+                raise ToolError(
+                    f"{tool}: args.{path} is {bars}. Ask for at most {cantus_ops.MAX_BARS} bars."
+                )
+
+
 async def _lookup(args: LookupArgs, ctx: ToolContext) -> ToolResult:
     ctx.stem = "theory"
     fn, signature = _resolve_op(ctx.tool, args.op)
+    _check_bars(ctx.tool, args.args)
     positional, keywords = bind_arguments(ctx.tool, args.op, signature, args.args)
     result = await jobs.run_blocking(lambda: fn(*positional, **keywords), ctx=ctx)
     data: dict[str, Any] = {

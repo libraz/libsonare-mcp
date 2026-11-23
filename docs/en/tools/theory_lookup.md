@@ -14,4 +14,4 @@ Calls one libcantus music-theory function by its Python name with arguments by p
 | --- | --- | --- | --- |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `op` | string | required | libcantus function name, e.g. 'parse_chord_symbol' or 'transpose_chord_symbol'; list them with music_catalog kind 'theoryOps'. |
-| `args` | object | optional | Arguments by parameter name, as music_catalog kind 'theoryOps' lists them. An omitted optional parameter takes the library's own default; null is passed as null. A variadic parameter takes a JSON array. |
+| `args` | object | optional | Arguments by parameter name, as music_catalog kind 'theoryOps' lists them. An omitted optional parameter takes the library's own default; null is passed as null. A variadic parameter takes a JSON array. A 'bars' value is at most 128. |
