@@ -80,6 +80,8 @@ DEFAULT_FEATURES: list[Feature] = ["centroid", "bandwidth", "rolloff", "flatness
 TONNETZ_LABELS = ["fifth_x", "fifth_y", "minor_x", "minor_y", "major_x", "major_y"]
 TEMPO_BPM_RANGE = (30.0, 300.0)
 TEMPOGRAM_WIN = 384
+# Frames of lag window at this rate or below; above it the window grows to cover the same time.
+TEMPOGRAM_WIN_RATE = 48000
 TEMPOGRAMS = ("tempogram", "tempogramRatio")
 # Tempograms whose statistics and series are reduced to the strongest tempo per frame.
 COMPACTED_TEMPOGRAMS = ("tempogram", "fourierTempogram")
@@ -170,6 +172,11 @@ def _spectrum_bands(buffer: audio_io.AudioBuffer) -> tuple[np.ndarray, list[str]
     return db, [f"band_{e:g}_hz" for e in edges]
 
 
+def _tempogram_window(sr: int) -> int:
+    """Lag window in frames: at least the time it spans at ``TEMPOGRAM_WIN_RATE``."""
+    return max(TEMPOGRAM_WIN, round(TEMPOGRAM_WIN * sr / TEMPOGRAM_WIN_RATE))
+
+
 def _feature_matrix(
     buffer: audio_io.AudioBuffer, name: str, tempogram_mode: str | None = None
 ) -> tuple[np.ndarray, list[str]]:
@@ -222,16 +229,17 @@ def _feature_matrix(
     if name == "spectrum":
         return _spectrum_bands(buffer)
     envelope = audio.onset_strength()
+    window = _tempogram_window(sr)
     if name == "plp":
         return _matrix(libsonare.plp(envelope, sr, HOP)), [name]
     if name == "fourierTempogram":
-        matrix = _matrix(libsonare.fourier_tempogram(envelope, sr, HOP, TEMPOGRAM_WIN))
+        matrix = _matrix(libsonare.fourier_tempogram(envelope, sr, HOP, window))
         return matrix, [f"bin_{i}" for i in range(matrix.shape[0])]
     if name == "cyclicTempogram":
-        matrix = _matrix(libsonare.cyclic_tempogram(envelope, sr, HOP, TEMPOGRAM_WIN))
+        matrix = _matrix(libsonare.cyclic_tempogram(envelope, sr, HOP, window))
         return matrix, [f"bin_{i}" for i in range(matrix.shape[0])]
     mode: dict[str, Any] = {} if tempogram_mode is None else {"mode": tempogram_mode}
-    base = libsonare.tempogram(envelope, sr, HOP, TEMPOGRAM_WIN, **mode)
+    base = libsonare.tempogram(envelope, sr, HOP, window, **mode)
     if name == "tempogramRatio":
         ratios = np.asarray(libsonare.tempogram_ratio(base, sr, HOP), dtype=np.float32)
         return ratios.reshape(-1, 1), [f"factor_{i}" for i in range(ratios.size)]
@@ -250,7 +258,7 @@ def _compact(
         if name == "tempogram":
             bpm = 60.0 * sr / (HOP * rows)
         else:
-            bpm = 60.0 * rows * sr / (HOP * TEMPOGRAM_WIN)
+            bpm = 60.0 * rows * sr / (HOP * _tempogram_window(sr))
     allowed = (bpm >= TEMPO_BPM_RANGE[0]) & (bpm <= TEMPO_BPM_RANGE[1])
     best = np.argmax(np.where(allowed[:, None], matrix, -np.inf), axis=0)
     return bpm[best].astype(np.float32).reshape(1, -1), ["tempo_bpm"]
