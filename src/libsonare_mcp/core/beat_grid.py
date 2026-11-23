@@ -78,6 +78,13 @@ class BeatGrid:
             return 0, index + self.numerator - self.pickup + 1
         return bar, index - self.starts[bar - 1] + 1
 
+    def bar_starts(self) -> list[tuple[int, float]]:
+        """``(bar, start second)`` of every bar in order; bar 0, when there is one, starts at 0."""
+        if not self.valid:
+            return []
+        rows = [(bar, self.beats[s]) for bar, s in enumerate(self.starts, start=1)]
+        return [(0, 0.0), *rows] if self.pickup else rows
+
     def tag(self, t: float) -> dict[str, Any]:
         """``{bar, beat}`` for a slice-relative time, as a response fragment (empty without a
         grid: the position was not measured)."""

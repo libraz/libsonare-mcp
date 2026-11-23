@@ -26,5 +26,5 @@ Cuts one audio file into several files at given times, at silences, at detected 
 | `by` | one of `"times"`, `"silence"`, `"sections"`, `"bars"`, `"beats"` | required | How to find the cut points: 'times' (the given seconds), 'silence' (one file per non-silent stretch), 'sections' (detected song sections), 'bars' or 'beats' (every N bars / beats of the detected grid). |
 | `times_sec` | array of number (≥ 0) (1 to 998 items) | optional | For by='times': increasing cut points inside the audio, in seconds. |
 | `every_count` | integer (≥ 1, ≤ 1000) | `4` | For by='bars' / 'beats': a file every this many bars / beats (default 4). |
-| `from_bar` | integer (≥ 1) | `1` | For by='bars': 1-based bar at which counting starts; audio before it becomes its own file when greater than 1 (default 1). |
+| `from_bar` | integer (≥ 0) | `1` | For by='bars': bar at which counting starts, numbered as audio_analyze numbers bars: whole bars count from 1 and an incomplete opening bar is 0. Audio before it becomes its own file, except a bar 0 before from_bar 1, which joins the first file (default 1). |
 | `top_db` | number (> 0, ≤ 120) | `40.0` | For by='silence': dB below the peak that counts as silence (default 40). |

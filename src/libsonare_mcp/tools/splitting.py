@@ -18,6 +18,7 @@ from pydantic import Field, model_validator
 from ..core import audio_io, audio_write, cache, jobs, leadsheet
 from ..core.audio_io import LOW_CONFIDENCE, AudioBuffer
 from ..core.audio_write import MultiAudioWriteArgs
+from ..core.beat_grid import BeatGrid, downbeat_indices
 from ..core.errors import ToolError
 from ..core.response import num
 from ..core.schema import (
@@ -36,7 +37,7 @@ MAX_TAKES = 16
 
 NAMING_ALLOW: dict[str, str] = {
     "quality": "a lossy encoder setting from 0 to 1, not a physical quantity",
-    "from_bar": "a 1-based bar number, an ordinal rather than a quantity",
+    "from_bar": "a bar number (0 for an incomplete opening bar), an ordinal rather than a quantity",
     "index": "the 1-based position of an output file, an ordinal rather than a quantity",
 }
 
@@ -81,9 +82,11 @@ class SplitArgs(MultiAudioWriteArgs, DetailArgs):
     )
     from_bar: int = Field(
         default=1,
-        ge=1,
-        description="For by='bars': 1-based bar at which counting starts; audio before it "
-        "becomes its own file when greater than 1 (default 1).",
+        ge=0,
+        description="For by='bars': bar at which counting starts, numbered as audio_analyze "
+        "numbers bars: whole bars count from 1 and an incomplete opening bar is 0. Audio before "
+        "it becomes its own file, except a bar 0 before from_bar 1, which joins the first file "
+        "(default 1).",
     )
     top_db: float = Field(
         default=40.0,
@@ -208,18 +211,33 @@ def _grid_bounds(
         picks = _merge_tail_index(picks, len(beats), args.every_count)
         cuts_s = [beats[i] for i in picks]
     else:
-        downs = [float(b.time_sec) for b in result.downbeats]
-        if args.from_bar > len(downs):
+        grid = BeatGrid(
+            beats, downbeat_indices(result), result.time_signature.numerator, buffer.duration
+        )
+        bars = grid.bar_starts()
+        numbers = [bar for bar, _ in bars]
+        if args.from_bar == 0 and numbers and numbers[0] != 0:
             raise ToolError(
-                f"{SPLIT}: from_bar {args.from_bar} is past the last of {len(downs)} detected "
-                f"bars. Use from_bar 1..{len(downs)}."
+                f"{SPLIT}: from_bar 0 names an incomplete opening bar, and this audio has no bar "
+                "0: its first bar is whole. Use from_bar 1 or later."
             )
-        first = args.from_bar - 1
-        picks = list(range(first, len(downs), args.every_count))
-        if args.from_bar == 1:
+        if not numbers:
+            raise ToolError(
+                f"{SPLIT}: no beat grid was found, so there are no bars to split by. Use "
+                "by='times'."
+            )
+        if args.from_bar not in numbers:
+            raise ToolError(
+                f"{SPLIT}: from_bar {args.from_bar} is past the last bar, {numbers[-1]}. Use "
+                f"from_bar {numbers[0]}..{numbers[-1]}."
+            )
+        first = numbers.index(args.from_bar)
+        picks = list(range(first, len(bars), args.every_count))
+        # Bar 0 starts the file, and a bar 0 before bar 1 joins the first file.
+        if args.from_bar <= 1:
             picks = picks[1:]
-        picks = _merge_tail_index(picks, len(downs), args.every_count)
-        cuts_s = [downs[i] for i in picks]
+        picks = _merge_tail_index(picks, len(bars), args.every_count)
+        cuts_s = [bars[i][1] for i in picks]
     bounds = [round(t * sr) for t in cuts_s if 0 < round(t * sr) < buffer.frames]
     if not bounds:
         raise ToolError(
