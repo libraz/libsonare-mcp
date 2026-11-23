@@ -13,7 +13,8 @@ The heavy limit applies to:
 
 - `audio_pitch` with `method: "pyin"`;
 - `audio_acoustics` with `mode: "estimate"`;
-- `audio_separate`, `audio_vocal` and `audio_transcribe`;
+- `audio_analyze`, `audio_separate` and `audio_vocal`;
+- `audio_transcribe`, which counts the audio from the start of the file to the end of the `range`;
 - `audio_split` with `by` set to `sections`, `bars` or `beats`;
 - `audio_visualize` with `kind` set to `cqt`, `pitch` or `selfSimilarity`;
 - `audio_compare` with `mode` set to `align` or `similarity`;

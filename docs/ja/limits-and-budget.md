@@ -13,7 +13,8 @@
 
 - `audio_pitch` の `method: "pyin"`
 - `audio_acoustics` の `mode: "estimate"`
-- `audio_separate`、`audio_vocal`、`audio_transcribe`
+- `audio_analyze`、`audio_separate`、`audio_vocal`
+- `audio_transcribe`（ファイルの先頭から `range` の終わりまでを数えます）
 - `audio_split` の `by` が `sections`、`bars`、`beats` のとき
 - `audio_visualize` の `kind` が `cqt`、`pitch`、`selfSimilarity` のとき
 - `audio_compare` の `mode` が `align` または `similarity` のとき
