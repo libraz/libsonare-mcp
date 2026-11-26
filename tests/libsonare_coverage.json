@@ -25,8 +25,8 @@
   "alias_of": "AnalysisResult"
  },
  "Articulation": {
-  "param": "controller_profile",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "AssignNoteTargetsResult": {
   "alias_of": "assign_note_targets"
@@ -244,6 +244,9 @@
  "AudioDefects": {
   "alias_of": "MasteringRepairAnalysis"
  },
+ "AudioFormatCapabilities": {
+  "alias_of": "Capabilities"
+ },
  "AutoTuneResult": {
   "alias_of": "auto_tune"
  },
@@ -299,9 +302,6 @@
  "CapabilitiesAbi": {
   "alias_of": "CapabilityCatalog"
  },
- "CapabilitiesDecode": {
-  "alias_of": "Capabilities"
- },
  "CapabilitiesFeatures": {
   "alias_of": "Capabilities"
  },
@@ -319,11 +319,6 @@
  },
  "CapabilityCatalogPresets": {
   "alias_of": "CapabilityCatalog"
- },
- "CaptureInputMonitor": {
-  "param": "op",
-  "tool": "audio_device",
-  "value": "record"
  },
  "CapturePunch": {
   "param": "op",
@@ -392,12 +387,12 @@
   "tool": "audio_process"
  },
  "ControllerAxis": {
-  "param": "controller_profile",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "ControllerInput": {
-  "param": "controller_profile",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "CqtResult": {
   "alias_of": "cqt"
@@ -577,8 +572,21 @@
   "excluded": "handleLifecycle",
   "why": "topology of a running engine graph; offline routing is the mixer scene"
  },
+ "EngineInputMonitor": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "record"
+ },
+ "EngineInputMonitorInput": {
+  "excluded": "unboundedSession",
+  "why": "routes live input to a monitor bus while the engine runs"
+ },
  "EngineMarker": {
   "alias_of": "RealtimeEngine.markers"
+ },
+ "EngineMarkerInput": {
+  "excluded": "unboundedSession",
+  "why": "caller-owned markers for a live RealtimeEngine session; no tool holds that engine"
  },
  "EngineMetronomeConfig": {
   "alias_of": "RealtimeEngine.set_metronome"
@@ -630,6 +638,9 @@
   "used_by": "libsonare_mcp.core.audio_io"
  },
  "ErrorCodeName": {
+  "alias_of": "ErrorCode"
+ },
+ "ErrorReason": {
   "alias_of": "ErrorCode"
  },
  "ExternalInstrument": {
@@ -719,6 +730,43 @@
  "KeyProfile": {
   "param": "key_profile",
   "tool": "audio_analyze"
+ },
+ "LiveAudioDevice": {
+  "alias_of": "LiveSession.audio_devices"
+ },
+ "LiveMidiDevice": {
+  "alias_of": "LiveSession.midi_sources"
+ },
+ "LiveSession": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "record"
+ },
+ "LiveSession.audio_devices": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "listDevices"
+ },
+ "LiveSession.captured_midi": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "captureMidi"
+ },
+ "LiveSession.close": {
+  "excluded": "handleLifecycle",
+  "why": "closes the native device session"
+ },
+ "LiveSession.midi_sources": {
+  "param": "op",
+  "tool": "audio_device",
+  "value": "listDevices"
+ },
+ "LiveSession.status": {
+  "excluded": "engineCounter",
+  "why": "reads telemetry while a device session is active"
+ },
+ "LiveSessionStatus": {
+  "alias_of": "LiveSession.status"
  },
  "LoudnessMatchResult": {
   "alias_of": "mastering_ab_match_loudness"
@@ -933,9 +981,8 @@
   "tool": "audio_vocal"
  },
  "MidiRouteResult": {
-  "param": "op",
-  "tool": "project_edit",
-  "value": "automationFromMidiCc"
+  "excluded": "offlineMidiTransform",
+  "why": "bounded raw-event transform; no MCP tool accepts raw ProjectMidiEvent sequences"
  },
  "MixAnalysisBand": {
   "param": "op",
@@ -1099,9 +1146,7 @@
   "value": "addVcaGroup"
  },
  "Mixer.scene_warnings": {
-  "param": "op",
-  "tool": "project_edit",
-  "value": "setMixerScene"
+  "used_by": "libsonare_mcp.core.project"
  },
  "Mixer.schedule_fader_automation": {
   "param": "target",
@@ -1109,9 +1154,8 @@
   "value": "trackFaderDb"
  },
  "Mixer.schedule_insert_automation": {
-  "param": "target",
-  "tool": "project_edit",
-  "value": "insertParam"
+  "excluded": "unboundedSession",
+  "why": "sample-accurate live insert automation on a Mixer handle, not a persistent project lane"
  },
  "Mixer.schedule_pan_automation": {
   "param": "target",
@@ -1119,9 +1163,8 @@
   "value": "trackPan"
  },
  "Mixer.schedule_send_automation": {
-  "param": "target",
-  "tool": "project_edit",
-  "value": "sendDb"
+  "excluded": "unboundedSession",
+  "why": "sample-accurate live send automation on a Mixer handle, not a persistent project lane"
  },
  "Mixer.schedule_width_automation": {
   "param": "target",
@@ -1251,8 +1294,8 @@
   "alias_of": "Mixer.process_stereo"
  },
  "MpeDimension": {
-  "param": "controller_profile",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "NmfInit": {
   "param": "nmf_init",
@@ -1305,8 +1348,8 @@
   "alias_of": "note_targets_from_smf"
  },
  "NoteTracking": {
-  "param": "controller_profile",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "PART_RIG_ALL_PARTS": {
   "param": "op",
@@ -1525,9 +1568,47 @@
   "param": "output",
   "tool": "project_create"
  },
+ "Project.add_automation_lane": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "addAutomationLane"
+ },
+ "Project.analyze_tempo": {
+  "used_by": "libsonare_mcp.core.leadsheet"
+ },
+ "Project.annotate_chords": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "annotateChords"
+ },
+ "Project.annotate_keys": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "annotateKeys"
+ },
+ "Project.annotate_sections": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "annotateSections"
+ },
  "Project.apply_vocal_edit": {
   "excluded": "handleLifecycle",
   "why": "needs a live vocal edit session token and state bytes; a vocal edit is one audio_vocal call"
+ },
+ "Project.auto_tempo": {
+  "used_by": "libsonare_mcp.core.leadsheet"
+ },
+ "Project.automation_lanes": {
+  "param": "list",
+  "tool": "project_read",
+  "value": "automation"
+ },
+ "Project.bounce": {
+  "used_by": "libsonare_mcp.core.project"
+ },
+ "Project.clear_sound_font": {
+  "excluded": "handleLifecycle",
+  "why": "clears a SoundFont loaded on a Project handle that the server discards after each call"
  },
  "Project.close": {
   "excluded": "handleLifecycle",
@@ -1537,9 +1618,23 @@
   "param": "source",
   "tool": "project_render"
  },
+ "Project.count_in_frames": {
+  "used_by": "libsonare_mcp.core.project"
+ },
  "Project.create": {
   "param": "output",
   "tool": "project_create"
+ },
+ "Project.destination_instruments": {
+  "used_by": "libsonare_mcp.core.project"
+ },
+ "Project.edit_automation_lane": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "editAutomationLane"
+ },
+ "Project.end_ppq": {
+  "used_by": "libsonare_mcp.core.project"
  },
  "Project.from_json": {
   "alias_of": "Project.from_json_with_diagnostics"
@@ -1547,9 +1642,74 @@
  "Project.from_json_with_diagnostics": {
   "used_by": "libsonare_mcp.core.project"
  },
+ "Project.key_annotations": {
+  "param": "list",
+  "tool": "project_read",
+  "value": "keys"
+ },
+ "Project.load_sound_font": {
+  "used_by": "libsonare_mcp.core.project"
+ },
+ "Project.midi_events": {
+  "param": "source",
+  "tool": "midi_read"
+ },
+ "Project.mixer_scene": {
+  "param": "path",
+  "tool": "project_read"
+ },
+ "Project.position_at_ppq": {
+  "excluded": "numericHelper",
+  "why": "point-in-time PPQ position and meter lookup is not exposed by a tool"
+ },
  "Project.rehydrate_vocal_edits": {
   "excluded": "handleLifecycle",
   "why": "needs a live vocal edit session token and state bytes; a vocal edit is one audio_vocal call"
+ },
+ "Project.remove_automation_lane": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "removeAutomationLane"
+ },
+ "Project.section_annotations": {
+  "param": "list",
+  "tool": "project_read",
+  "value": "sections"
+ },
+ "Project.set_destination_instrument": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setInstrument"
+ },
+ "Project.set_midi_events": {
+  "used_by": "libsonare_mcp.core.project_midi"
+ },
+ "Project.set_mixer_scene": {
+  "used_by": "libsonare_mcp.core.project"
+ },
+ "Project.set_program": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setProgram"
+ },
+ "Project.set_source_audio": {
+  "used_by": "libsonare_mcp.core.project"
+ },
+ "Project.set_track_route": {
+  "param": "op",
+  "tool": "project_edit",
+  "value": "setTrackRoute"
+ },
+ "Project.sound_font_manifest": {
+  "excluded": "handleLifecycle",
+  "why": "reports the backend selected by SoundFonts loaded on an in-memory Project handle"
+ },
+ "Project.sound_font_preset_count": {
+  "excluded": "handleLifecycle",
+  "why": "counts presets in SoundFonts loaded on an in-memory Project handle"
+ },
+ "Project.time_signatures": {
+  "used_by": "libsonare_mcp.core.project"
  },
  "Project.to_json": {
   "param": "output",
@@ -1559,18 +1719,40 @@
   "param": "output",
   "tool": "project_create"
  },
+ "Project.unresolved_sound_font_uris": {
+  "used_by": "libsonare_mcp.core.project"
+ },
  "Project.vocal_edit_dependencies": {
   "param": "source",
   "tool": "project_render"
+ },
+ "ProjectArticulationBinding": {
+  "used_by": "libsonare_mcp.tools.project"
+ },
+ "ProjectAutoTempoResult": {
+  "param": "analyze",
+  "tool": "project_create",
+  "value": "tempo"
+ },
+ "ProjectAutomationLane": {
+  "param": "list",
+  "tool": "project_read",
+  "value": "automation"
  },
  "ProjectAutomationTargetKind": {
   "param": "target",
   "tool": "project_edit"
  },
+ "ProjectBounceResult": {
+  "used_by": "libsonare_mcp.core.project"
+ },
  "ProjectChordQuality": {
   "param": "op",
   "tool": "project_edit",
   "value": "annotateChords"
+ },
+ "ProjectChordSymbol": {
+  "alias_of": "ProjectChordQuality"
  },
  "ProjectClip": {
   "param": "list",
@@ -1580,8 +1762,14 @@
  "ProjectCompileResult": {
   "alias_of": "Project.compile"
  },
+ "ProjectControllerProfileBinding": {
+  "used_by": "libsonare_mcp.tools.project"
+ },
  "ProjectDeserializeResult": {
   "alias_of": "Project.from_json_with_diagnostics"
+ },
+ "ProjectDestinationInstrument": {
+  "used_by": "libsonare_mcp.core.project"
  },
  "ProjectDiagnostic": {
   "alias_of": "ProjectCompileResult"
@@ -1600,10 +1788,22 @@
   "param": "fade_in_curve",
   "tool": "project_edit"
  },
+ "ProjectInstrument": {
+  "used_by": "libsonare_mcp.tools.project_edit"
+ },
+ "ProjectInstrumentBinding": {
+  "used_by": "libsonare_mcp.core.project"
+ },
+ "ProjectInstrumentKind": {
+  "alias_of": "ProjectInstrument"
+ },
  "ProjectKeyMode": {
   "param": "mode",
   "tool": "project_edit",
   "value": "major"
+ },
+ "ProjectKeySegment": {
+  "alias_of": "ProjectKeyMode"
  },
  "ProjectLoopMode": {
   "param": "loop_mode",
@@ -1630,12 +1830,24 @@
   "value": "addMidiClip"
  },
  "ProjectMidiEvent": {
-  "alias_of": "TranscribeResult"
+  "used_by": "libsonare_mcp.core.project_midi"
  },
  "ProjectOverlapPolicy": {
   "param": "op",
   "tool": "project_edit",
   "value": "setOverlapPolicy"
+ },
+ "ProjectPosition": {
+  "excluded": "numericHelper",
+  "why": "point-in-time PPQ position and meter lookup is not exposed by a tool"
+ },
+ "ProjectSection": {
+  "param": "list",
+  "tool": "project_read",
+  "value": "sections"
+ },
+ "ProjectSf2InstrumentBinding": {
+  "used_by": "libsonare_mcp.core.project"
  },
  "ProjectSource": {
   "param": "list",
@@ -1651,6 +1863,9 @@
   "param": "layout",
   "tool": "project_create",
   "value": "overlay"
+ },
+ "ProjectTimeSignatureSegment": {
+  "alias_of": "TimeSignature"
  },
  "ProjectTimeline": {
   "param": "count_in_bars",
@@ -1710,6 +1925,10 @@
   "excluded": "engineCounter",
   "why": "running-handle counter or readout"
  },
+ "RealtimeEngine.clear_midi_cc_bindings": {
+  "excluded": "handleLifecycle",
+  "why": "clears CC bindings on a live RealtimeEngine session"
+ },
  "RealtimeEngine.clear_parameters": {
   "excluded": "handleLifecycle",
   "why": "live engine parameter bookkeeping"
@@ -1763,6 +1982,10 @@
  "RealtimeEngine.metronome": {
   "param": "metronome",
   "tool": "project_render"
+ },
+ "RealtimeEngine.midi_cc_bindings": {
+  "excluded": "handleLifecycle",
+  "why": "reads CC bindings from a live RealtimeEngine session"
  },
  "RealtimeEngine.parameter_info": {
   "param": "automation",
@@ -1829,7 +2052,8 @@
   "tool": "project_render"
  },
  "RealtimeEngine.set_markers": {
-  "alias_of": "RealtimeEngine.apply_project_timeline"
+  "excluded": "unboundedSession",
+  "why": "sets marker telemetry on a caller-owned realtime engine. Project marker edits persist the timeline in the project file."
  },
  "RealtimeEngine.set_metronome": {
   "param": "metronome",
@@ -1988,6 +2212,9 @@
  "RepairApplyResult": {
   "alias_of": "mastering_repair_apply"
  },
+ "RepairChannelChange": {
+  "alias_of": "RepairStageReports"
+ },
  "RepairStage": {
   "param": "stages",
   "tool": "audio_repair"
@@ -2029,16 +2256,16 @@
   "alias_of": "room_morph_stereo"
  },
  "SampleBank": {
-  "param": "zones",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "SampleBank.add_sample": {
-  "param": "zones",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "SampleBank.add_zone": {
-  "param": "zones",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "SampleBank.close": {
   "excluded": "handleLifecycle",
@@ -2049,20 +2276,20 @@
   "why": "running-handle counter or readout"
  },
  "SampleBank.set_count": {
-  "param": "zones",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "SampleDescLoopMode": {
-  "param": "zones",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "SampleKeyTrack": {
-  "param": "zones",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "SampleLoopMode": {
-  "param": "zones",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "ScaleKind": {
   "param": "config",
@@ -2502,6 +2729,12 @@
  "SynthPatch": {
   "alias_of": "synth_preset_patch"
  },
+ "SynthPatchEnumParamInfo": {
+  "alias_of": "synth_patch_param_info"
+ },
+ "SynthPatchParamInfo": {
+  "alias_of": "synth_patch_param_info"
+ },
  "SynthRetrigger": {
   "param": "patch",
   "tool": "project_edit"
@@ -2689,6 +2922,9 @@
  "VocalEditSession.undo": {
   "excluded": "handleLifecycle",
   "why": "session history across calls"
+ },
+ "VocalErrorDetail": {
+  "alias_of": "VocalEditError"
  },
  "VocalFormantMode": {
   "param": "mode",
@@ -2882,6 +3118,9 @@
   "tool": "audio_vocal",
   "value": "autoTune"
  },
+ "automation_target_kind_names": {
+  "component_of": "ProjectAutomationTargetKind"
+ },
  "bass_chroma": {
   "param": "features",
   "tool": "audio_features",
@@ -2937,8 +3176,8 @@
   "value": "click"
  },
  "controller_profile_names": {
-  "param": "controller_profile",
-  "tool": "project_edit"
+  "param": "instruments",
+  "tool": "project_render"
  },
  "cqt": {
   "param": "kind",
@@ -3028,6 +3267,10 @@
  "ebur128_loudness_range_lu": {
   "alias_of": "lufs_interleaved"
  },
+ "encode_audio": {
+  "param": "format",
+  "tool": "project_render"
+ },
  "engine_abi_version": {
   "param": "detail",
   "tool": "music_capabilities",
@@ -3081,6 +3324,44 @@
  "frames_to_time": {
   "used_by": "libsonare_mcp.tools.pitch"
  },
+ "gm2_drum_name": {
+  "excluded": "numericHelper",
+  "why": "translates GM2 bank and note numbers to a drum name without an audio operation"
+ },
+ "gm2_drum_set_name": {
+  "excluded": "numericHelper",
+  "why": "translates a GM2 drum bank number to a kit name without an audio operation"
+ },
+ "gm2_instrument_name": {
+  "excluded": "numericHelper",
+  "why": "translates GM2 bank and program numbers to an instrument name without an audio operation"
+ },
+ "gm_drum_name": {
+  "used_by": "libsonare_mcp.core.catalog"
+ },
+ "gm_drum_note_for_name": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "gmDrums"
+ },
+ "gm_family_first_program": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "gmPrograms"
+ },
+ "gm_family_name": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "gmPrograms"
+ },
+ "gm_instrument_name": {
+  "used_by": "libsonare_mcp.core.catalog"
+ },
+ "gm_program_for_name": {
+  "param": "kind",
+  "tool": "music_catalog",
+  "value": "gmPrograms"
+ },
  "griffin_lim": {
   "param": "kind",
   "tool": "audio_generate",
@@ -3109,6 +3390,9 @@
  "hz_to_note": {
   "param": "op",
   "tool": "theory_lookup"
+ },
+ "istft": {
+  "component_of": "stft"
  },
  "key_mode_from_analysis": {
   "param": "analyze",
@@ -3449,9 +3733,163 @@
  "mfcc_to_mel": {
   "component_of": "mfcc_to_audio"
  },
+ "midi2_assignable_controller": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_assignable_per_note_controller": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_cc": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_channel_pressure": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_control_to_midi1": {
+  "excluded": "numericHelper",
+  "why": "converts the integer representation of a MIDI event field"
+ },
+ "midi2_control_to_midi1_control14": {
+  "excluded": "numericHelper",
+  "why": "converts the integer representation of a MIDI event field"
+ },
+ "midi2_note_off": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_note_on": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_note_on_velocity_to_midi1": {
+  "excluded": "numericHelper",
+  "why": "converts the integer representation of a MIDI event field"
+ },
+ "midi2_per_note_management": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_per_note_pitch_bend": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_pitch_bend": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_pitch_bend_to_midi1": {
+  "excluded": "numericHelper",
+  "why": "converts the integer representation of a MIDI event field"
+ },
+ "midi2_poly_pressure": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_program": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_registered_controller": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_registered_per_note_controller": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_relative_assignable_controller": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_relative_registered_controller": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi2_velocity_to_midi1": {
+  "excluded": "numericHelper",
+  "why": "converts the integer representation of a MIDI event field"
+ },
+ "midi_bank_program": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi_cc": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi_cc_index_for_name": {
+  "excluded": "numericHelper",
+  "why": "closed MIDI CC name-to-index lookup with no audio input or output"
+ },
+ "midi_cc_learn": {
+  "excluded": "offlineMidiTransform",
+  "why": "bounded raw-event transform; no MCP tool accepts raw ProjectMidiEvent sequences"
+ },
+ "midi_cc_name": {
+  "excluded": "numericHelper",
+  "why": "closed MIDI CC index-to-name lookup with no audio input or output"
+ },
+ "midi_cc_to_breakpoint": {
+  "used_by": "libsonare_mcp.tools.project_edit"
+ },
+ "midi_channel_pressure": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi_control14_to_midi2": {
+  "excluded": "numericHelper",
+  "why": "converts the integer representation of a MIDI event field"
+ },
+ "midi_control_to_midi2": {
+  "excluded": "numericHelper",
+  "why": "converts the integer representation of a MIDI event field"
+ },
+ "midi_note_off": {
+  "param": "ops",
+  "tool": "midi_edit"
+ },
+ "midi_note_on": {
+  "param": "ops",
+  "tool": "midi_edit"
+ },
+ "midi_note_on_velocity_to_midi2": {
+  "excluded": "numericHelper",
+  "why": "converts the integer representation of a MIDI event field"
+ },
+ "midi_param_to_cc": {
+  "excluded": "offlineMidiTransform",
+  "why": "bounded raw-event transform; no MCP tool accepts raw ProjectMidiEvent sequences"
+ },
+ "midi_pitch_bend": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi_pitch_bend_to_midi2": {
+  "excluded": "numericHelper",
+  "why": "converts the integer representation of a MIDI event field"
+ },
+ "midi_poly_pressure": {
+  "excluded": "rawMidiEventConstructor",
+  "why": "builds one raw ProjectMidiEvent; no tool accepts raw controller, pressure, bend, bank-select or MIDI 2.0 events"
+ },
+ "midi_program": {
+  "used_by": "libsonare_mcp.core.project_midi"
+ },
+ "midi_route_events": {
+  "excluded": "offlineMidiTransform",
+  "why": "bounded raw-event transform; no MCP tool accepts raw ProjectMidiEvent sequences"
+ },
  "midi_to_hz": {
   "param": "op",
   "tool": "theory_lookup"
+ },
+ "midi_velocity_to_midi2": {
+  "excluded": "numericHelper",
+  "why": "converts the integer representation of a MIDI event field"
  },
  "mix_stereo": {
   "param": "source",
@@ -3548,6 +3986,10 @@
  "peak_pick": {
   "component_of": "detect_onsets"
  },
+ "per_note_controller_name": {
+  "excluded": "numericHelper",
+  "why": "closed MIDI 2.0 per-note controller index-to-name lookup with no audio input or output"
+ },
  "percussive": {
   "param": "method",
   "tool": "audio_separate",
@@ -3607,6 +4049,10 @@
  },
  "pseudo_cqt": {
   "alias_of": "cqt"
+ },
+ "read_audio_tags": {
+  "param": "paths",
+  "tool": "audio_info"
  },
  "realtime_voice_changer_preset_config": {
   "param": "kind",

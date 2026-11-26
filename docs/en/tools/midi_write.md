@@ -39,8 +39,8 @@ One tempo segment.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `start_ppq` | number (≥ 0) | required | Start in quarter notes; the first must be 0. |
-| `tempo_bpm` | number (> 0, ≤ 1000) | required | Quarter notes per minute. |
-| `end_tempo_bpm` | number (> 0, ≤ 1000) | optional | Tempo at the segment end for a ramp. |
+| `tempo_bpm` | number (≥ 1e-06, ≤ 1000) | required | Quarter notes per minute. |
+| `end_tempo_bpm` | number (≥ 1e-06, ≤ 1000) | optional | Tempo at the segment end for a ramp. |
 
 ### MeterSegment
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import typing
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import libsonare
@@ -12,6 +13,7 @@ import pytest
 import soundfile as sf
 
 from libsonare_mcp.core import catalog, response
+from libsonare_mcp.core.errors import ToolError
 from libsonare_mcp.core.schema import ToolDef
 from libsonare_mcp.tools import master as master_tools
 from libsonare_mcp.tools import process as process_tools
@@ -263,7 +265,6 @@ async def test_repair_stage_that_changes_nothing_says_so(fx, call_tool) -> None:
     assert not [w for w in with_noise.get("warnings", []) if "left the audio unchanged" in w]
 
 
-@pytest.mark.needs_core
 async def test_declip_stays_bounded_on_heavy_clipping(call_tool, tmp_path) -> None:
     """A sine clipped on more than half its samples is rebuilt near its true peak."""
     sr = 48000
@@ -518,6 +519,166 @@ def test_master_and_normalize_take_the_same_loudness_targets() -> None:
     assert bounds(master_tools.MasterArgs) == bounds(editing.NormalizeOp) == (-70, 0)
 
 
+def test_master_preset_cutoff_alias_stays_a_scalar_override(monkeypatch) -> None:
+    key = "dynamics.multibandComp.cutoff1Hz"
+    document = {"params": {key: 2300}}
+    stage = {
+        "enabled": True,
+        "crossover": {"cutoffsHz": [120, 2000]},
+        "bands": [{"ratio": 2}, {"ratio": 3}, {"ratio": 4}],
+    }
+    monkeypatch.setattr(
+        master_tools.libsonare,
+        "mastering_preset_params",
+        lambda _: {"dynamics.multibandComp": stage},
+    )
+
+    args = master_tools.MasterArgs(path="track.wav", preset="pop", overrides=document)
+    base, overrides, effective, suggestion = master_tools._resolve_master(args, [], 48000, [])
+
+    assert base == "pop"
+    assert suggestion is None
+    assert overrides == {key: 2300}
+    assert effective["dynamics.multibandComp"] == {**stage, "crossover": {"cutoffsHz": [120, 2300]}}
+
+
+def test_master_assistant_cutoff_alias_updates_its_structured_stage(monkeypatch) -> None:
+    key = "dynamics.multibandComp.cutoff1Hz"
+    document = {"params": {key: 2300}}
+    full = {
+        "dynamics.multibandComp": {
+            "enabled": True,
+            "crossover": {"cutoffsHz": [120, 2300]},
+            "bands": [{"ratio": 2}, {"ratio": 3}, {"ratio": 4}],
+        }
+    }
+    stage = {
+        "enabled": True,
+        "crossover": {"cutoffsHz": [150, 1800], "slope": "lr4"},
+        "bands": [{"ratio": 2.5}, {"ratio": 3.5}, {"ratio": 4.5}],
+    }
+    suggestion = SimpleNamespace(
+        chain_config={"dynamics.multibandComp": stage, "loudness.targetLufs": -14}
+    )
+    monkeypatch.setattr(master_tools.libsonare, "mastering_chain_config_from_json", lambda _: full)
+    monkeypatch.setattr(master_tools, "_assistant", lambda *_: suggestion)
+
+    args = master_tools.MasterArgs(path="track.wav", overrides=document)
+    base, overrides, _, resolved_suggestion = master_tools._resolve_master(args, [], 48000, [])
+
+    assert base == master_tools.ASSISTANT_BASE_PRESET
+    assert resolved_suggestion is suggestion
+    assert overrides["dynamics.multibandComp"] == {
+        "enabled": True,
+        "crossover": {"cutoffsHz": [150, 2300], "slope": "lr4"},
+        "bands": stage["bands"],
+    }
+    assert "dynamics.multibandComp.cutoff1Hz" not in overrides
+    assert overrides["loudness.targetLufs"] == -14
+    assert stage["crossover"]["cutoffsHz"] == [150, 1800]
+    assert args.overrides is not None
+    assert list(args.overrides["params"]) == [key]
+
+
+@pytest.mark.parametrize("preset", ["pop", None], ids=["preset", "assistant"])
+def test_master_structured_stage_and_scalar_cutoff_forward_as_one_stage(preset, monkeypatch):
+    stage = "dynamics.multibandComp"
+    scalar = f"{stage}.cutoff1Hz"
+    document = {"params": {stage: {"enabled": False}, scalar: 2300}}
+    suggestion = SimpleNamespace(
+        chain_config={stage: {"enabled": True, "crossover": {"cutoffsHz": [150, 1800]}}}
+    )
+    monkeypatch.setattr(master_tools, "_assistant", lambda *_: suggestion)
+
+    args = master_tools.MasterArgs(path="track.wav", preset=preset, overrides=document)
+    _, overrides, _, _ = master_tools._resolve_master(args, [], 48000, [])
+
+    assert scalar not in overrides
+    assert overrides[stage]["enabled"] is False
+    assert overrides[stage]["crossover"]["cutoffsHz"][1] == 2300
+
+
+def test_master_assistant_cutoff_alias_out_of_range_is_reported() -> None:
+    key = "dynamics.multibandComp.cutoff1Hz"
+    config = {"dynamics.multibandComp": {"crossover": {"cutoffsHz": [150]}}}
+
+    with pytest.raises(ToolError, match=r"cutoff1Hz is past the end.*valid indices: 0\.\.0"):
+        master_tools._merge_multiband_overrides(config, {key: 2300})
+
+
+def test_master_assistant_cutoff_alias_without_list_stays_scalar() -> None:
+    key = "dynamics.multibandComp.cutoff1Hz"
+    config = {"dynamics.multibandComp": {"enabled": True}}
+
+    assert master_tools._merge_multiband_overrides(config, {key: 2300}) == {key: 2300}
+
+
+@pytest.mark.parametrize("preset", ["pop", None], ids=["preset", "assistant"])
+def test_master_cutoff_list_replaces_and_resizes_the_stage(preset, monkeypatch) -> None:
+    stage = "dynamics.multibandComp"
+    document = {"params": {f"{stage}.crossover.cutoffsHz.0": 740.5}}
+    base_stage = {
+        "enabled": True,
+        "crossover": {"cutoffsHz": [120, 2000], "slope": "lr4"},
+        "bands": [{"ratio": 2}, {"ratio": 3}, {"ratio": 4}],
+    }
+    suggestion = SimpleNamespace(chain_config={stage: base_stage})
+    monkeypatch.setattr(master_tools, "_assistant", lambda *_: suggestion)
+    monkeypatch.setattr(
+        master_tools.libsonare,
+        "mastering_preset_params",
+        lambda _: {stage: base_stage},
+    )
+
+    args = master_tools.MasterArgs(path="track.wav", preset=preset, overrides=document)
+    _, overrides, effective, _ = master_tools._resolve_master(args, [], 48000, [])
+    resolved = effective[stage]
+
+    assert resolved["crossover"]["cutoffsHz"] == [740.5]
+    assert resolved["bands"] == base_stage["bands"][:2]
+    # The mapping sent to master_audio must be identical to the effective display on both paths.
+    assert overrides[stage] == resolved
+
+
+@pytest.mark.parametrize("preset", ["pop", None], ids=["preset", "assistant"])
+async def test_master_dry_run_shows_enabled_multiband_overrides(fx, call_tool, preset) -> None:
+    stage = "dynamics.multibandComp"
+    data, result = await call_tool(
+        "audio_master",
+        {
+            "path": str(fx.song_am),
+            "preset": preset,
+            "overrides": {"params": {f"{stage}.enabled": True, f"{stage}.cutoff1Hz": 2300}},
+            "dry_run": True,
+            "detail": "full",
+        },
+    )
+    assert not result.is_error, data
+    settings = next(row["params"] for row in data["chain"] if row["stage"] == stage)
+    assert {"name": "crossover.cutoffsHz.1", "value": 2300} in settings
+
+
+@pytest.mark.parametrize("preset", ["pop", None], ids=["preset", "assistant"])
+async def test_master_dry_run_shows_replaced_cutoff_list(fx, call_tool, preset) -> None:
+    stage = "dynamics.multibandComp"
+    data, result = await call_tool(
+        "audio_master",
+        {
+            "path": str(fx.song_am),
+            "preset": preset,
+            "overrides": {"params": {f"{stage}.crossover.cutoffsHz.0": 2300}},
+            "dry_run": True,
+            "detail": "full",
+        },
+    )
+    assert not result.is_error, data
+    settings = next(row["params"] for row in data["chain"] if row["stage"] == stage)
+    names = {row["name"] for row in settings}
+    assert {"crossover.cutoffsHz.0", "bands.0.ratio", "bands.1.ratio"} <= names
+    assert "crossover.cutoffsHz.1" not in names
+    assert "bands.2.ratio" not in names
+
+
 async def test_master_overrides_change_only_the_named_settings(fx, call_tool) -> None:
     document = {"params": {"loudness.enabled": True, "loudness.targetLufs": -20}}
     data, result = await call_tool(
@@ -532,7 +693,9 @@ async def test_master_overrides_change_only_the_named_settings(fx, call_tool) ->
         "audio_master",
         {"path": str(fx.sine_440), "overrides": {"params": {"loudness.bogus": 1}}},
     )
-    assert "loudness.bogus" in error_text(result)
+    text = error_text(result)
+    assert "unknown key params.loudness.bogus (expected " in text
+    assert "loudness.targetLufs" in text.partition("(expected ")[2]
     _, result = await call_tool("audio_master", {"path": str(fx.sine_440), "overrides": {}})
     assert "params" in error_text(result)
 

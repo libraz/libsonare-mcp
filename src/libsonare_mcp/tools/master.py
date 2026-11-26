@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from copy import deepcopy
 from typing import Any
 
 import libsonare
@@ -22,7 +24,7 @@ from pydantic import Field, field_validator
 
 from ..core import audio_io, audio_write, catalog, jobs, metering, processing
 from ..core.audio_write import AudioWriteArgs
-from ..core.errors import unknown_name_message
+from ..core.errors import ToolError, unknown_name_message
 from ..core.response import num
 from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
 from ..core.timefmt import TimeRange
@@ -53,10 +55,36 @@ def _chain_stages() -> tuple[tuple[str, str], ...]:
     return tuple((stage.prefix, stage.enabled_key) for stage in stages)
 
 
+def _flat_settings(name: str, value: Any) -> Iterator[tuple[str, Any]]:
+    if isinstance(value, Mapping):
+        for child, setting in value.items():
+            yield from _flat_settings(f"{name}.{child}", setting)
+    elif isinstance(value, list):
+        for index, setting in enumerate(value):
+            yield from _flat_settings(f"{name}.{index}", setting)
+    else:
+        yield name, value
+
+
 def _enabled_stages(config: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The chain config's enabled stages with their settings, in chain order."""
     out = []
     for prefix, enabled_key in _chain_stages():
+        stage = config.get(prefix)
+        if isinstance(stage, Mapping):
+            if stage.get("enabled"):
+                out.append(
+                    {
+                        "stage": prefix,
+                        "params": {
+                            name: setting
+                            for key, value in stage.items()
+                            if key != "enabled"
+                            for name, setting in _flat_settings(key, value)
+                        },
+                    }
+                )
+            continue
         if not config.get(enabled_key):
             continue
         params = {
@@ -202,10 +230,111 @@ def _preview(planes: list[np.ndarray], sr: int) -> list[dict[str, Any]]:
     ]
 
 
-def _document_overrides(document: Mapping[str, Any]) -> dict[str, Any]:
+_MULTIBAND_STAGE = "dynamics.multibandComp"
+_SCALAR_CUTOFF = re.compile(rf"{re.escape(_MULTIBAND_STAGE)}\.cutoff(0|[1-9][0-9]*)Hz")
+_CUTOFF_LIST_ITEM = re.compile(
+    rf"{re.escape(_MULTIBAND_STAGE)}\.crossover\.cutoffsHz\.(0|[1-9][0-9]*)"
+)
+
+
+def _multiband_path(key: str) -> tuple[str, ...]:
+    """The path of a flat multiband setting in the native structured stage."""
+    match = _SCALAR_CUTOFF.fullmatch(key)
+    if match is not None:
+        return ("crossover", "cutoffsHz", match[1])
+    return tuple(key.removeprefix(f"{_MULTIBAND_STAGE}.").split("."))
+
+
+def _nested_setting(parent: Any, part: str) -> Any:
+    return parent[int(part)] if isinstance(parent, list) else parent[part]
+
+
+def _document_overrides(
+    document: Mapping[str, Any],
+) -> tuple[dict[str, Any], Mapping[str, Any]]:
     """The settings a chain document names, validated and normalized by the library."""
     full = libsonare.mastering_chain_config_from_json(json.dumps(dict(document)))
-    return {key: full[key] for key in document.get("params", {})}
+    overrides = {}
+    params = document.get("params", {})
+    for key in params:
+        if not key.startswith(f"{_MULTIBAND_STAGE}."):
+            overrides[key] = full[key]
+        elif _MULTIBAND_STAGE not in params:
+            value = full[_MULTIBAND_STAGE]
+            for part in _multiband_path(key):
+                value = _nested_setting(value, part)
+            overrides[key] = value
+        # A requested structured stage already contains its normalized settings.
+    return overrides, full
+
+
+def _merge_multiband_overrides(
+    config: Mapping[str, Any],
+    named: Mapping[str, Any],
+    *,
+    cutoff_list: list[Any] | None = None,
+    default_bands: list[Any] | None = None,
+) -> dict[str, Any]:
+    """Apply flat multiband settings to a base config's structured stage."""
+    result = dict(named)
+    updates = [key for key in named if key.startswith(f"{_MULTIBAND_STAGE}.")]
+    stage = config.get(_MULTIBAND_STAGE)
+    if not updates or not isinstance(stage, Mapping):
+        return result
+
+    stage = deepcopy(dict(stage))
+    list_cutoff_keys = [key for key in updates if _CUTOFF_LIST_ITEM.fullmatch(key)]
+    if list_cutoff_keys:
+        # The native API treats these indexed keys as a replacement list, then resizes the
+        # bands. Keep existing band settings by index and seed any added bands from the
+        # normalized default config returned by libsonare.
+        if cutoff_list is None or not isinstance(stage.get("bands"), list):
+            return result
+        crossover = stage.get("crossover")
+        if not isinstance(crossover, Mapping):
+            return result
+        crossover = deepcopy(dict(crossover))
+        crossover["cutoffsHz"] = deepcopy(cutoff_list)
+        stage["crossover"] = crossover
+
+        band_count = len(cutoff_list) + 1
+        bands = list(stage["bands"][:band_count])
+        while len(bands) < band_count:
+            index = len(bands)
+            if not default_bands or index >= len(default_bands):
+                return result
+            bands.append(deepcopy(default_bands[index]))
+        stage["bands"] = bands
+
+    for key in updates:
+        if _CUTOFF_LIST_ITEM.fullmatch(key):
+            continue
+        *parts, setting = _multiband_path(key)
+        parent: Any = stage
+        try:
+            for part in parts:
+                parent = _nested_setting(parent, part)
+        except (KeyError, IndexError, ValueError):
+            # A partial config can let the native chain supply default settings.
+            return result
+        if isinstance(parent, list):
+            index = int(setting)
+            if index >= len(parent):
+                valid_indices = f"0..{len(parent) - 1}" if parent else "none"
+                raise ToolError(
+                    f"{MASTER}: {key} is past the end of the base preset's list "
+                    f"(valid indices: {valid_indices}). Choose an existing index or omit it."
+                )
+            parent[index] = named[key]
+        else:
+            parent[setting] = named[key]
+
+    enabled = f"{_MULTIBAND_STAGE}.enabled"
+    stage["enabled"] = named.get(enabled, True)
+    for key in updates:
+        del result[key]
+    result[_MULTIBAND_STAGE] = stage
+    return result
 
 
 def _resolve_master(
@@ -217,7 +346,15 @@ def _resolve_master(
     """
     target, ceiling = args.target_lufs, args.ceiling_dbtp
     suggestion = None
-    named = _document_overrides(args.overrides) if args.overrides is not None else {}
+    full_named: Mapping[str, Any] = {}
+    if args.overrides is not None:
+        named, full_named = _document_overrides(args.overrides)
+    else:
+        named = {}
+    cutoff_list = None
+    if any(_CUTOFF_LIST_ITEM.fullmatch(key) for key in named):
+        cutoff_list = full_named[_MULTIBAND_STAGE]["crossover"]["cutoffsHz"]
+    default_bands = full_named.get(_MULTIBAND_STAGE, {}).get("bands")
     if args.preset is None:
         params: dict[str, Any] = {}
         if args.platform is not None:
@@ -229,6 +366,14 @@ def _resolve_master(
         suggestion = _assistant(planes, sr, params)
         overrides = dict(suggestion.chain_config)
         base = ASSISTANT_BASE_PRESET
+        overrides.update(
+            _merge_multiband_overrides(
+                overrides,
+                named,
+                cutoff_list=cutoff_list,
+                default_bands=default_bands,
+            )
+        )
         effective = dict(overrides)
     else:
         base = args.preset
@@ -240,8 +385,19 @@ def _resolve_master(
                 target = suggested.get("loudness.targetLufs")
             if ceiling is None and "loudness.ceilingDbtp" not in named:
                 ceiling = suggested.get("loudness.ceilingDbtp")
-    overrides.update(named)
-    effective.update(named)
+    if args.preset is not None:
+        if cutoff_list is None:
+            overrides.update(named)
+            effective.update(_merge_multiband_overrides(effective, named))
+        else:
+            merged = _merge_multiband_overrides(
+                effective,
+                named,
+                cutoff_list=cutoff_list,
+                default_bands=default_bands,
+            )
+            overrides.update(merged)
+            effective.update(merged)
     if target is not None:
         overrides["loudness.targetLufs"] = float(target)
         if not effective.get("loudness.enabled", False):

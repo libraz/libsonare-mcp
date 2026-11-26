@@ -27,15 +27,6 @@ def fresh_cache():
     cache.reset()
 
 
-def lacks(entry: str) -> bool:
-    return not hasattr(libsonare.Project, entry)
-
-
-def skip_if_present(entry: str) -> None:
-    if not lacks(entry):
-        pytest.skip(f"libsonare provides Project.{entry}; the refusal no longer applies")
-
-
 def write_tone(path: Path, hz: float = 220.0, seconds: float = 2.0) -> Path:
     t = np.arange(round(SR * seconds)) / SR
     tone = (0.3 * np.sin(2 * np.pi * hz * t)).astype(np.float32)
@@ -56,8 +47,8 @@ def note_events(pitches: list[int], beats: int = 8) -> list[libsonare.ProjectMid
     events: list[libsonare.ProjectMidiEvent] = []
     for beat in range(beats):
         for pitch in pitches:
-            events.append(libsonare.Project.midi_note_on(float(beat), 0, 0, pitch, 100))
-            events.append(libsonare.Project.midi_note_off(beat + 0.75, 0, 0, pitch))
+            events.append(libsonare.midi_note_on(float(beat), 0, 0, pitch, 100))
+            events.append(libsonare.midi_note_off(beat + 0.75, 0, 0, pitch))
     return sorted(events, key=lambda e: e.ppq)
 
 
@@ -118,6 +109,33 @@ def test_load_refuses_a_file_that_is_not_a_project(tmp_path: Path) -> None:
         proj.load(TOOL, path)
 
 
+def test_load_refuses_a_scene_with_an_unread_insert_parameter(tmp_path: Path) -> None:
+    with libsonare.Project() as project:
+        document = json.loads(project.to_json())
+    document["scene"] = {
+        "version": 2,
+        "strips": [
+            {
+                "id": "vocal",
+                "inserts": [
+                    {"slot": "post", "processor": "eq.parametric", "params": {"bogusKey": 1}}
+                ],
+            }
+        ],
+    }
+    path = tmp_path / "unread-insert.sonare.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(libsonare.SonareError) as refused:
+        libsonare.Project.from_json(json.dumps(document))
+    assert refused.value.code is libsonare.ErrorCode.INVALID_FORMAT
+    with pytest.raises(
+        ToolError,
+        match=r"scene\.strips\[0\]\.inserts\[0\]\.params\.bogusKey",
+    ):
+        proj.load(TOOL, path)
+
+
 @pytest.mark.parametrize("content", [b"not json at all", b'{"hello": 1}', b"[1, 2]", b""])
 def test_load_refuses_an_unreadable_project(tmp_path: Path, content: bytes) -> None:
     path = tmp_path / "bad.sonare.json"
@@ -143,7 +161,7 @@ def test_full_load_resolves_only_referenced_sources(tmp_path: Path) -> None:
     full = proj.load(TOOL, path, full=True)
     unresolved = [s.name_or_uri for s in full.project.unresolved_audio_sources()]
     assert unresolved == [str(tmp_path / "gone.wav")]
-    assert np.max(np.abs(proj.bounce(TOOL, full))) > 0.1
+    assert np.max(np.abs(proj.bounce(TOOL, full).channels)) > 0.1
     sources = {s["uri"]: s for s in proj.summary(full.project)["sources"]}
     assert sources[str(tmp_path / "gone.wav")]["orphan"] is True
     assert sources[str(audio)] | {"orphan": False, "hash_match": True} == sources[str(audio)]
@@ -252,21 +270,24 @@ def test_import_smf_tracks_into_an_empty_map_takes_the_file_tempo(fx) -> None:
 
 
 def test_gm_default_bounce_is_not_silent() -> None:
-    audio = proj.bounce(TOOL, midi_project([([60, 64, 67], 0)]))
-    assert audio.shape[1] == 2
+    result = proj.bounce(TOOL, midi_project([([60, 64, 67], 0)]))
+    audio = result.channels
+    assert result.sample_rate == SR
+    assert audio.shape[0] == 2
+    assert audio.shape[1] > 0
     assert np.max(np.abs(audio)) > 0.05
 
 
 def test_two_tracks_keep_their_own_programs() -> None:
     low, high = [43], [76]
-    mix = proj.bounce(TOOL, midi_project([(low, 33), (high, 73)]))
+    mix = proj.bounce(TOOL, midi_project([(low, 33), (high, 73)])).channels.T
     alone = (
-        proj.bounce(TOOL, midi_project([(low, 33)])),
-        proj.bounce(TOOL, midi_project([(high, 73)])),
+        proj.bounce(TOOL, midi_project([(low, 33)])).channels.T,
+        proj.bounce(TOOL, midi_project([(high, 73)])).channels.T,
     )
     swapped = (
-        proj.bounce(TOOL, midi_project([(low, 73)])),
-        proj.bounce(TOOL, midi_project([(high, 33)])),
+        proj.bounce(TOOL, midi_project([(low, 73)])).channels.T,
+        proj.bounce(TOOL, midi_project([(high, 33)])).channels.T,
     )
     n = min(len(mix), *(len(a) for a in (*alone, *swapped)))
     own = corr(mix[:n], alone[0][:n] + alone[1][:n])
@@ -303,7 +324,9 @@ def test_render_of_an_smf_project_ends_a_bounded_tail_after_the_last_note(tmp_pa
     )
     loaded = proj.new_project(SR)
     proj.import_smf_tracks(TOOL, loaded.project, str(smf))
-    seconds = proj.bounce(TOOL, loaded).shape[0] / SR
+    result = proj.bounce(TOOL, loaded)
+    assert result.sample_rate == SR
+    seconds = result.channels.shape[1] / result.sample_rate
     last_clip_end = 15.5 * SEC_PER_PPQ
     assert seconds == pytest.approx(last_clip_end + proj.SF2_TAIL_SEC, abs=1.0 / SR)
     assert 7.75 <= seconds <= 8.0 + proj.SF2_TAIL_SEC
@@ -311,15 +334,18 @@ def test_render_of_an_smf_project_ends_a_bounded_tail_after_the_last_note(tmp_pa
 
 def test_render_frames_include_the_count_in() -> None:
     p = midi_project([([60], 0)]).project
-    plain = proj.render_frames(p, None, None)
-    counted = proj.render_frames(p, None, 1)
+    plain = proj.render_frames(p, None)
+    counted = proj.render_frames(p, 1)
     assert plain == round((8.0 * SEC_PER_PPQ + proj.SF2_TAIL_SEC) * SR)
     assert counted - plain == round(4 * SEC_PER_PPQ * SR)
 
 
 def test_bounce_renders_the_project_song(fx) -> None:
-    audio = proj.bounce(TOOL, proj.load(TOOL, fx.project_song, full=True))
-    assert audio.shape[0] >= 32 * SR
+    result = proj.bounce(TOOL, proj.load(TOOL, fx.project_song, full=True))
+    assert result.sample_rate == SR
+    audio = result.channels
+    assert audio.shape[0] == 2
+    assert audio.shape[1] >= 32 * SR
     assert np.max(np.abs(audio)) > 0.1
 
 
@@ -350,32 +376,16 @@ def test_summary_of_the_project_song(fx) -> None:
         {"start_ppq": 0.0, "numerator": 4, "denominator": 4, "start_sec": 0.0}
     ]
     assert {c["kind"] for c in out["clips"]} == {"audio", "midi"}
+    assert out["keys"] == []
+    assert out["chords"] == []
+    assert out["sections"] == []
+    assert out["automation"] == []
+    assert out["scene"] is None
+    assert all("channel_strip_ref" in t["route"] for t in out["tracks"])
+    assert all("output_target" in t["route"] for t in out["tracks"])
     for clip in out["clips"]:
         assert clip["start_sec"] == pytest.approx(clip["start_ppq"] * SEC_PER_PPQ, abs=1e-4)
         assert clip["length_sec"] == pytest.approx(clip["length_ppq"] * SEC_PER_PPQ, abs=1e-4)
-
-
-@pytest.mark.parametrize(
-    "entry",
-    [
-        "Project.midi_events",
-        "Project.key_annotations",
-        "Project.chord_annotations",
-        "Project.section_annotations",
-        "Project.automation_lanes",
-        "Project.mixer_scene",
-        "ProjectTrack.channel_strip_ref",
-        "ProjectClip.fade_in_length_ppq",
-    ],
-)
-def test_summary_names_each_missing_reader(fx, entry: str) -> None:
-    owner, name = entry.split(".")
-    record = getattr(libsonare, owner)
-    if hasattr(record, name) or name in getattr(record, "__dataclass_fields__", {}):
-        pytest.skip(f"libsonare provides {entry}")
-    warnings = proj.summary(proj.load(TOOL, fx.project_song).project)["warnings"]
-    assert any(entry in w and "does not provide" in w for w in warnings), warnings
-    assert sum("does not provide" in w for w in warnings) == 1, warnings
 
 
 def test_missing_entries_collapse_into_one_warning() -> None:
@@ -384,7 +394,7 @@ def test_missing_entries_collapse_into_one_warning() -> None:
     assert warning.endswith("clip fades (needs A.b), mixer scene (needs C.d)")
 
 
-# --- refusals for entries this libsonare lacks -------------------------------------------
+# --- project edit semantics ---------------------------------------------------------------
 
 
 def test_tempo_change_with_audio_clips_keeps_their_seconds(fx) -> None:
@@ -413,17 +423,6 @@ def test_default_audio_clip_length_plays_the_rest_of_the_file(tmp_path: Path) ->
     assert placed.length_ppq == pytest.approx(2.0 / SEC_PER_PPQ, abs=1e-3)
 
 
-def test_note_access_needs_midi_events(fx) -> None:
-    skip_if_present("midi_events")
-    p = midi_project([([60], 0)]).project
-    with pytest.raises(ToolError, match=r"needs libsonare Project\.midi_events"):
-        project_midi.notes(TOOL, p, 1)
-    with pytest.raises(ToolError, match=r"needs libsonare Project\.midi_events"):
-        project_midi.replace_notes(TOOL, p, 1, [])
-    with pytest.raises(ToolError, match=r"needs libsonare Project\.midi_events"):
-        proj.add_midi_clip_from_smf(TOOL, p, 1, str(fx.smf_two_tracks))
-
-
 # --- behaviour waiting for core entries --------------------------------------------------
 
 
@@ -443,7 +442,6 @@ def test_tempo_change_keeps_audio_seconds(tmp_path: Path) -> None:
     assert len(warnings) == 1
 
 
-@pytest.mark.needs_core
 def test_midi_clip_from_smf_runs_to_the_bar_end(fx) -> None:
     p = proj.new_project(SR).project
     p.set_time_signatures([{"start_ppq": 0.0, "numerator": 4, "denominator": 4}])
@@ -455,12 +453,42 @@ def test_midi_clip_from_smf_runs_to_the_bar_end(fx) -> None:
     assert pitches == [36, 43, 41, 36, 38, 36, 43]
 
 
-@pytest.mark.needs_core
 def test_replace_notes_round_trips() -> None:
     p = midi_project([([60], 0)]).project
     new = [{"pitch": 62, "start_ppq": 1.0, "length_ppq": 0.5, "velocity": 90, "channel": 0}]
     project_midi.replace_notes(TOOL, p, 1, new)
     assert [{k: n[k] for k in new[0]} for n in project_midi.notes(TOOL, p, 1)] == new
+
+
+@pytest.mark.parametrize(
+    ("tempo", "meter"),
+    [
+        (
+            [{"start_ppq": 0.5, "bpm": 100.0}],
+            [{"start_ppq": 0.5, "numerator": 3, "denominator": 4}],
+        ),
+        ([{"start_ppq": 0.0, "bpm": 120.0}], []),
+    ],
+    ids=["pickup", "meterless"],
+)
+def test_smf_round_trip_starts_tempo_at_zero_and_preserves_meter(tempo, meter) -> None:
+    p = proj.new_project(SR).project
+    p.set_tempo_segments(tempo)
+    p.set_time_signatures(meter)
+    proj.add_midi_track(p, "bass")
+    back = libsonare.Project()
+    back.import_smf(p.export_smf())
+    assert back.tempo_segments() == [{"start_ppq": 0.0, "bpm": tempo[0]["bpm"], "end_bpm": 0.0}]
+    assert back.time_signatures() == meter
+
+
+def test_meterless_smf_import_clears_the_project_meter() -> None:
+    source = proj.new_project(SR).project
+    proj.add_midi_track(source, "bass")
+    target = proj.new_project(SR).project
+    target.set_time_signatures([{"start_ppq": 0.0, "numerator": 3, "denominator": 4}])
+    target.import_smf(source.export_smf())
+    assert target.time_signatures() == []
 
 
 def test_suggest_mix_routes_tracks_and_stores_the_scene(tmp_path: Path, fx) -> None:
@@ -473,7 +501,6 @@ def test_suggest_mix_routes_tracks_and_stores_the_scene(tmp_path: Path, fx) -> N
     assert {s["id"] for s in stored["strips"]} >= {"track1", "track2"}
 
 
-@pytest.mark.needs_core
 def test_suggest_mix_route_and_scene_read_back(tmp_path: Path, fx) -> None:
     shutil.copy(fx.project_song, tmp_path / "song.sonare.json")
     loaded = proj.load(TOOL, tmp_path / "song.sonare.json", full=True)
@@ -507,6 +534,19 @@ def test_inline_parts_assign_channels_and_build_a_project() -> None:
     assert len(back.tracks()) == 3
 
 
+def test_inline_parts_refuses_exhausted_pitched_channels() -> None:
+    from libsonare_mcp.core.schema import InlineTrack
+
+    tracks = [InlineTrack(notes=[]) for _ in range(16)]
+    parts = project_midi.inline_parts("midi_write", tracks[:15])
+    assert [part.channel for part in parts] == [*range(9), *range(10, 16)]
+    with pytest.raises(ToolError) as exc:
+        project_midi.inline_parts("midi_write", tracks)
+    assert str(exc.value) == (
+        "midi_write: at most 15 pitched tracks without a channel. Give channels explicitly."
+    )
+
+
 # --- timing, rendering keywords, sample banks and scenes ----------------------------------
 
 
@@ -517,14 +557,6 @@ def test_ppq_to_seconds_follows_the_tempo_map() -> None:
     assert sec(2.0) == pytest.approx(1.0, abs=1 / SR)
     assert sec(6.0) == pytest.approx(4.0, abs=1 / SR)
     assert proj.seconds_to_ppq_fn(p)(4.0) == pytest.approx(6.0, abs=2 / SR)
-
-
-def test_require_bounce_keyword_names_the_missing_keyword() -> None:
-    proj.require_bounce_keyword(TOOL, "a sample rate", "sample_rate")
-    with pytest.raises(
-        ToolError, match=r"needs libsonare Project\.bounce\(no_such_option=\.\.\.\)"
-    ):
-        proj.require_bounce_keyword(TOOL, "an option", "no_such_option")
 
 
 def test_sample_bank_has_one_zone_per_file(tmp_path: Path) -> None:
@@ -552,14 +584,32 @@ def test_write_scene_stores_a_valid_document_and_refuses_a_bad_one() -> None:
     p = proj.new_project(SR).project
     scene = {"version": 2, "strips": [{"id": "lead", "faderDb": -3.0}]}
     assert proj.write_scene(TOOL, p, scene) == []
-    stored = json.loads(p.to_json_bytes())["scene"]
-    assert [s["id"] for s in stored["strips"]] == ["lead"]
+    stored = p.mixer_scene()
+    assert stored is not None
+    assert [strip["id"] for strip in stored["strips"]] == ["lead"]
     with pytest.raises(ToolError, match=r"mixer scene: .*Fix the scene field it names"):
         proj.write_scene(TOOL, p, {"version": 2, "strips": "nope"})
-    assert [s["id"] for s in json.loads(p.to_json_bytes())["scene"]["strips"]] == ["lead"]
+    assert p.mixer_scene() == stored
 
 
-def test_read_scene_names_the_reader() -> None:
-    skip_if_present("mixer_scene")
-    with pytest.raises(ToolError, match=r"needs libsonare Project\.mixer_scene"):
-        proj.read_scene(TOOL, proj.new_project(SR).project, "a scene edit")
+def test_read_scene_returns_none_when_the_project_has_no_scene() -> None:
+    p = proj.new_project(SR).project
+    assert p.mixer_scene() is None
+    assert proj.read_scene(p) is None
+
+
+def test_set_mixer_scene_reports_typed_argument_paths() -> None:
+    p = proj.new_project(SR).project
+    scene = {"version": 2, "strips": [{"id": "lead", "faderDB": -3.0}]}
+    with pytest.raises(libsonare.SonareValueError, match=r"scene\.strips\[0\]\.faderDB"):
+        p.set_mixer_scene(scene)
+    assert p.mixer_scene() is None
+
+
+def test_bar_end_closes_the_pickup_bar_at_the_first_signature() -> None:
+    meter = [{"start_ppq": 0.5, "numerator": 3, "denominator": 4}]
+    assert project_midi.pickup_start_ppq(meter) == -2.5
+    assert project_midi.bar_end_ppq(meter, 0.2) == 0.5
+    assert project_midi.bar_end_ppq(meter, 0.5) == 3.5
+    assert project_midi.bar_end_ppq(meter, 1.0) == 3.5
+    assert project_midi.pickup_start_ppq([]) == 0.0

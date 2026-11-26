@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,15 @@ def _issue(data: dict[str, Any], name: str) -> dict[str, Any]:
 def _write(path: Path, samples: np.ndarray, sr: int) -> Path:
     sf.write(path, np.asarray(samples, dtype=np.float32), sr, subtype="FLOAT")
     return path
+
+
+def _strict_json(result: Any) -> dict[str, Any]:
+    body = result.content[0].text
+
+    def reject_constant(value: str) -> None:
+        raise AssertionError(f"response contained the non-JSON value {value}")
+
+    return json.loads(body, parse_constant=reject_constant)
 
 
 def _room_ir(directory: Path, seconds: float = 1.0) -> Path:
@@ -101,6 +111,11 @@ async def test_diagnose_clean_tone_is_not_flagged_for_damage(fx, call_tool) -> N
         assert _issue(data, name)["flagged"] is False, name
     assert data["suggested_stages"] == []
     assert _issue(data, "phase")["metrics"]["applicable"] is False
+
+
+def test_unmeasured_reverb_ranks_below_measured_values() -> None:
+    assert diagnose._or_lowest(float("nan")) == diagnose._or_lowest(None)
+    assert diagnose._or_lowest(-80.0) > diagnose._or_lowest(float("nan"))
 
 
 async def test_diagnose_flags_dc_offset(tmp_path, call_tool) -> None:
@@ -229,6 +244,15 @@ async def test_diagnose_silence_reports_the_silent_share(tmp_path, call_tool) ->
     assert metrics["head_sec"] == pytest.approx(3.0, abs=0.05)
 
 
+async def test_diagnose_silent_reverb_has_no_channel_rank(tmp_path, call_tool) -> None:
+    path = _write(tmp_path / "silence.wav", np.zeros(48000, np.float32), 48000)
+    data, result = await call_tool("audio_diagnose", {"path": str(path)})
+    assert not result.is_error, data
+    reverb = _issue(data, "reverb")
+    assert reverb["channel"] is None
+    assert "late_decay_ratio_db" not in reverb["metrics"]
+
+
 async def test_diagnose_stereo_silence_ignores_a_silent_channel(tmp_path, call_tool) -> None:
     t = np.arange(48000 * 2) / 48000
     tone = (0.4 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
@@ -320,7 +344,6 @@ async def test_compare_reference_summary_quotes_the_integrated_loudness(fx, call
     )
 
 
-@pytest.mark.needs_core
 async def test_compare_pair_loudness_is_the_integrated_loudness(fx, call_tool) -> None:
     """The pair analyses meter every channel, so a stereo file's LUFS agree with inputs."""
     args = {"paths": [str(fx.progression_c), str(fx.song_am)], "mode": "reference"}
@@ -484,6 +507,19 @@ async def test_acoustics_ir_warns_when_the_input_is_not_an_impulse_response(fx, 
     assert any("impulse response" in w for w in data["warnings"])
 
 
+async def test_acoustics_ir_warns_when_crest_factor_is_unmeasured(tmp_path, call_tool) -> None:
+    path = _write(tmp_path / "silence.wav", np.zeros(48000, np.float32), 48000)
+    data, result = await call_tool(
+        "audio_acoustics", {"path": str(path), "mode": "ir", "detail": "full"}
+    )
+    assert not result.is_error, data
+    assert any("crest factor is unmeasured" in warning for warning in data["warnings"])
+    assert "RT60 not measured" in data["summary"]
+    assert all("rt60_sec" not in band for band in data["bands"])
+    assert any("RT60 was not measured in the 125 Hz" in w for w in data["warnings"])
+    assert _strict_json(result) == data
+
+
 async def test_acoustics_estimate_returns_a_room(tmp_path, call_tool) -> None:
     path = _room_ir(tmp_path)
     data, result = await call_tool("audio_acoustics", {"path": str(path), "mode": "estimate"})
@@ -492,6 +528,47 @@ async def test_acoustics_estimate_returns_a_room(tmp_path, call_tool) -> None:
     assert set(data["dimensions"]) == {"length_m", "width_m", "height_m"}
     assert data["confidence"] > 0.5
     assert len(data["bands"]) == 6
+    assert all("rt60_sec" in band and "absorption_ratio" in band for band in data["bands"])
+
+
+def _reverberant_take(path: Path, sr: int = 24000) -> Path:
+    rng = np.random.default_rng(3)
+    dry = np.zeros(sr * 6, dtype=np.float64)
+    for start in (0.2, 1.6, 3.0, 4.4):
+        first = int(start * sr)
+        dry[first : first + sr // 2] = rng.standard_normal(sr // 2) * 0.3
+    rir = np.asarray(libsonare.synthesize_rir(sample_rate=sr, absorption=0.05, seed=1).rir)
+    size = len(dry) + len(rir)
+    wet = np.fft.irfft(np.fft.rfft(dry, size) * np.fft.rfft(rir, size), size)[: len(dry)]
+    return _write(path, wet / np.max(np.abs(wet)) * 0.5, sr)
+
+
+async def test_acoustics_estimate_omits_fallback_absorption_for_unfit_band(
+    tmp_path, call_tool
+) -> None:
+    path = _reverberant_take(tmp_path / "mixed_bands.wav")
+    audio, sr = sf.read(path, dtype="float32")
+    blind = libsonare.detect_acoustic(audio, sr, n_octave_bands=8)
+    estimate = libsonare.estimate_room(audio, sr, n_octave_bands=8)
+    assert blind.rt60 == pytest.approx(1.58, abs=0.03)
+    assert np.isnan(blind.rt60_bands[7])
+    assert np.isnan(estimate.rt60_bands[7])
+    assert estimate.band_absorption[7] == pytest.approx(0.136, abs=0.003)
+
+    data, result = await call_tool(
+        "audio_acoustics",
+        {"path": str(path), "mode": "estimate", "n_octave_bands": 8, "detail": "full"},
+    )
+    assert not result.is_error, data
+    assert all("rt60_sec" in band and "absorption_ratio" in band for band in data["bands"][:7])
+    assert "rt60_sec" not in data["bands"][7]
+    assert "absorption_ratio" not in data["bands"][7]
+    assert any("RT60 was not measured in the 16000 Hz octave band" in w for w in data["warnings"])
+    assert any(
+        "Absorption ratio was not measured in the 16000 Hz octave band" in w
+        for w in data["warnings"]
+    )
+    assert _strict_json(result) == data
 
 
 async def test_acoustics_estimate_of_silence_says_so(tmp_path, call_tool) -> None:
@@ -501,6 +578,10 @@ async def test_acoustics_estimate_of_silence_says_so(tmp_path, call_tool) -> Non
     assert "volume_m3" not in data
     assert data["dimensions"] == {}
     assert any("no measured volume, length_m, width_m, height_m" in w for w in data["warnings"])
+    assert all("rt60_sec" not in band and "absorption_ratio" not in band for band in data["bands"])
+    assert any("RT60 was not measured in the 125 Hz" in w for w in data["warnings"])
+    assert any("Absorption ratio was not measured in the 125 Hz" in w for w in data["warnings"])
+    assert _strict_json(result) == data
 
 
 async def test_acoustics_estimate_refuses_audio_over_the_heavy_limit(

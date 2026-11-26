@@ -393,7 +393,8 @@ def validate_chain(
             if key not in descs:
                 what = f"parameter of {step.processor}"
                 raise ToolError(
-                    f"{where}: {unknown_name_sentence(what, key, descs)} "
+                    f"{where} ({step.processor}): "
+                    f"{unknown_name_sentence(what, key, descs)} "
                     f"List them with music_catalog kind 'processor' id '{step.processor}'."
                 )
             params[key] = _check_param(
@@ -565,13 +566,11 @@ def _theory_ops() -> list[dict[str, Any]]:
 
 
 def _gm_programs() -> list[dict[str, Any]]:
-    return [
-        {"program": n, "name": libsonare.Project.gm_instrument_name(n)} for n in range(MIDI_VALUES)
-    ]
+    return [{"program": n, "name": libsonare.gm_instrument_name(n)} for n in range(MIDI_VALUES)]
 
 
 def _gm_drums() -> list[dict[str, Any]]:
-    names = ((n, libsonare.Project.gm_drum_name(n)) for n in range(MIDI_VALUES))
+    names = ((n, libsonare.gm_drum_name(n)) for n in range(MIDI_VALUES))
     return [{"pitch": n, "name": name} for n, name in names if name]
 
 

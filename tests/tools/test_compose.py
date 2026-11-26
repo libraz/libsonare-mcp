@@ -33,10 +33,6 @@ MELODY = [
 ]
 
 
-def _lacks(entry: str) -> bool:
-    return not hasattr(libsonare.Project, entry)
-
-
 @pytest.fixture
 def call_tool(call_tool, module_server):
     """``call_tool`` against a server that lists only midi_compose."""
@@ -311,9 +307,10 @@ async def test_context_audio_supplies_tempo_and_key(call_tool, fx, tmp_path: Pat
     )
     sheet = derive_leadsheet("test", str(fx.song_am), ["tempo", "meter", "key"])
     written = _smf(out).tempo_segments()
-    # the file's first tempo applies from tick 0; the lead sheet's starts 0.02 PPQ in
-    assert [s["start_ppq"] for s in written] == [
-        pytest.approx(s["start_ppq"], abs=0.05) for s in sheet.tempo_segments
+    # The SMF holds the first authored tempo back to tick zero. Later changes keep their PPQ.
+    assert written[0]["start_ppq"] == 0.0
+    assert [s["start_ppq"] for s in written[1:]] == [
+        pytest.approx(s["start_ppq"], abs=0.05) for s in sheet.tempo_segments[1:]
     ]
     assert [s["bpm"] for s in written] == [
         pytest.approx(s["tempo_bpm"], rel=1e-4) for s in sheet.tempo_segments
@@ -335,18 +332,6 @@ async def test_context_smf_supplies_its_tempo_map(call_tool, fx, tmp_path: Path)
     assert data["derived_from"][0]["kind"] == "midi"
 
 
-@pytest.mark.skipif(not _lacks("chord_annotations"), reason="the core reads chord annotations")
-async def test_context_project_chords_need_the_annotation_reader(
-    call_tool, fx, tmp_path: Path
-) -> None:
-    data, result = await call_tool(
-        "midi_compose",
-        {"part": "bass", "context": str(fx.project_song), "output": str(tmp_path / "x.mid")},
-    )
-    assert result.is_error is True
-    assert "needs libsonare Project.chord_annotations" in data
-
-
 async def test_context_audio_chords_follow_the_detected_progression(
     call_tool, fx, tmp_path: Path
 ) -> None:
@@ -361,7 +346,6 @@ async def test_context_audio_length_sets_the_bars(call_tool, fx, tmp_path: Path)
     assert data["n_bars"] == 17
 
 
-@pytest.mark.needs_core
 async def test_context_project_chord_annotations(call_tool, tmp_path: Path) -> None:
     project = libsonare.Project()
     project.set_tempo_segments([{"start_ppq": 0.0, "bpm": 100.0}])
@@ -451,17 +435,6 @@ async def test_existing_output_needs_overwrite(call_tool, tmp_path: Path) -> Non
     _, result = await call_tool("midi_compose", {"part": "drums", "output": str(out)})
     assert result.is_error
     assert out.read_bytes() == b"x"
-
-
-async def test_melody_from_a_file_names_the_missing_entry(call_tool, fx) -> None:
-    if not _lacks("midi_events"):
-        pytest.skip("libsonare provides Project.midi_events")
-    data, result = await call_tool(
-        "midi_compose",
-        {"part": "counterMelody", "melody": str(fx.smf_two_tracks), "dry_run": True},
-    )
-    assert result.is_error is True
-    assert "needs libsonare Project.midi_events" in data
 
 
 # --- budget ------------------------------------------------------------------------------

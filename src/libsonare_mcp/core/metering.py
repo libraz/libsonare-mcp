@@ -54,14 +54,19 @@ def rms_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> flo
     """
     levels = [libsonare.metering_rms_db(audio_io.as_f32(c), sample_rate) for c in channels]
     finite = [v for v in levels if math.isfinite(v)]
-    total = float(np.sum(libsonare.db_to_power(finite))) if finite else 0.0
-    return audio_io.power_db(total / len(levels))
+    if not finite:
+        return -math.inf
+    # Relative levels keep the strongest channel's power in the float32 range.
+    reference = max(finite)
+    total = float(np.sum(libsonare.db_to_power([level - reference for level in finite])))
+    return reference + audio_io.power_db(total / len(levels))
 
 
-def crest_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float:
-    """Peak over RMS of the channels together: the core's crest factor for mono and stereo,
-    and the highest peak over the mean-power RMS (the same measure) for more channels.
-    NaN when there is no signal to take a ratio of.
+def crest_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> float | None:
+    """Peak over RMS of the channels together, or None when no signal was measured.
+
+    The core computes mono and stereo; for more channels the peak and mean-power RMS form the
+    same measure.
     """
     rows = [audio_io.as_f32(c) for c in channels]
     if len(rows) == 1:
@@ -69,8 +74,9 @@ def crest_db(channels: Sequence[np.ndarray] | np.ndarray, sample_rate: int) -> f
     elif len(rows) == 2:
         level = libsonare.metering_crest_factor_db_stereo(rows[0], rows[1], sample_rate)
     else:
-        level = peak_db(rows, sample_rate) - rms_db(rows, sample_rate)
-    return level if math.isfinite(level) else math.nan
+        peak, rms = peak_db(rows, sample_rate), rms_db(rows, sample_rate)
+        level = peak - rms if math.isfinite(peak) and math.isfinite(rms) else None
+    return level if level is None or math.isfinite(level) else None
 
 
 def grid_db(values: np.ndarray, *, power: bool, top_db: float, ref: float = 1.0) -> np.ndarray:

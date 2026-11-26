@@ -118,7 +118,9 @@ def test_spills_when_the_rest_is_too_big(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("value", [-0.0004, -0.0, -1e-12])
 def test_a_value_that_rounds_to_zero_is_reported_as_positive_zero(value: float) -> None:
-    assert math.copysign(1.0, response.num(value, 3)) == 1.0
+    reported = response.num(value, 3)
+    assert isinstance(reported, float)
+    assert math.copysign(1.0, reported) == 1.0
     assert math.copysign(1.0, response.round_to(value, 3)) == 1.0
     assert json.dumps(response.diff(1.0, 1.0004, 2)) == "0.0"
 

@@ -15,12 +15,12 @@ The 31 generated rows cover every pair of values (133 of 133 tuples, coverage 1.
 
 from __future__ import annotations
 
-import dataclasses
+import copy
 import inspect
 import json
 import math
 import shutil
-import typing
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +29,9 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from fixtures import song_am_beats
 from libsonare_mcp.core import project, project_midi
+from libsonare_mcp.core.errors import ToolError
 from libsonare_mcp.tools import project as project_tools
 from libsonare_mcp.tools import project_edit
 
@@ -81,17 +83,6 @@ def tracks_by_name(p: libsonare.Project) -> dict[str | None, libsonare.ProjectTr
 
 def clip(p: libsonare.Project, ident: int) -> libsonare.ProjectClip:
     return next(c for c in p.clips() if c.id == ident)
-
-
-def needs_missing(owner: Any, entry: str) -> None:
-    """Skip a refusal test once libsonare provides the entry it refuses for."""
-    if hasattr(owner, entry):
-        pytest.skip(f"this libsonare provides {entry}")
-
-
-def missing_record_field(record: type, name: str) -> None:
-    if any(f.name == name for f in dataclasses.fields(record)):
-        pytest.skip(f"this libsonare provides {record.__name__}.{name}")
 
 
 # --- project_edit: the pairwise batch table -------------------------------------------------
@@ -345,6 +336,7 @@ async def test_edit_library_refusal_names_the_op(call_tool, fx, tmp_path) -> Non
 
 async def test_edit_clip_fades_loop_annotations(call_tool, fx, tmp_path) -> None:
     source = song_copy(fx, tmp_path)
+    section = {"start_ppq": 0.0, "end_ppq": 8.0, "label": "verse"}
     ops = [
         {
             "op": "setClip",
@@ -364,6 +356,7 @@ async def test_edit_clip_fades_loop_annotations(call_tool, fx, tmp_path) -> None
                 {"start_ppq": 4.0, "end_ppq": 8.0, "symbol": "G/B"},
             ],
         },
+        {"op": "annotateSections", "segments": [section]},
         {"op": "setPartRig", "track": BASS_TRACK, "mode": "none"},
     ]
     _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
@@ -374,6 +367,7 @@ async def test_edit_clip_fades_loop_annotations(call_tool, fx, tmp_path) -> None
     assert chords[1]["slashBassPc"] == 11
     p = project.load("test", source).project
     assert clip(p, BASS_CLIP).loop_mode == "loop"
+    assert p.section_annotations() == [section]
 
 
 async def test_edit_rejects_unknown_chord_quality(call_tool, fx, tmp_path) -> None:
@@ -422,83 +416,63 @@ async def test_project_read_positions_round_trip_through_project_edit(
     assert stored(source) == before
 
 
-@pytest.mark.parametrize(
-    ("op", "entry", "owner"),
-    [
-        (
-            {"op": "setInstrument", "track": BASS_TRACK, "instrument": {"kind": "gmDefault"}},
-            "Project.set_destination_instrument",
-            libsonare.Project,
-        ),
-        ({"op": "relinkSource", "source": 1, "path": "x.wav"}, "Project.relink_source", None),
-        (
-            {"op": "setClipSource", "clip": AUDIO_CLIP, "path": "x.wav"},
-            "Project.add_audio_source",
-            None,
-        ),
-        (
-            {"op": "annotateSections", "segments": []},
-            "Project.annotate_sections",
-            libsonare.Project,
-        ),
-        (
-            {
-                "op": "addAutomationLane",
-                "track": SONG_TRACK,
-                "target": "trackFaderDb",
-                "points": [{"position_ppq": 0.0, "value": -6.0}],
-            },
-            "Project.automation_lanes",
-            libsonare.Project,
-        ),
-        (
-            {
-                "op": "editAutomationLane",
-                "track": SONG_TRACK,
-                "lane": 1,
-                "points": [{"position_ppq": 0.0, "value": 0.0}],
-            },
-            "Project.automation_lanes",
-            libsonare.Project,
-        ),
-        (
-            {"op": "addMidiClip", "track": BASS_TRACK, "path": "SMF"},
-            "Project.midi_events",
-            libsonare.Project,
-        ),
-        (
-            {"op": "setTrackRoute", "track": SONG_TRACK, "strip": "master"},
-            "ProjectTrack.output_target",
-            None,
-        ),
-        (
-            {"op": "setClip", "clip": BASS_CLIP, "fade_in_length_ppq": 1.0},
-            "ProjectClip.fade_in_length_ppq",
-            None,
-        ),
-    ],
-    ids=lambda v: v["op"] if isinstance(v, dict) else None,
-)
-async def test_edit_refuses_without_core_entry(call_tool, fx, tmp_path, op, entry, owner) -> None:
-    owner_name, attr = entry.split(".")
-    if owner_name == "Project":
-        needs_missing(libsonare.Project, attr)
-    else:
-        missing_record_field(getattr(libsonare, owner_name), attr)
+async def test_partial_clip_edits_keep_the_fades_and_crossfade_they_omit(
+    call_tool, fx, tmp_path
+) -> None:
     source = song_copy(fx, tmp_path)
-    before = source.read_bytes()
-    paths_in = {
-        "AUDIO": str(song_audio(fx)),
-        "SMF": str(fx.smf_two_tracks),
-        "x.wav": str(fx.sine_440),
+    first = {
+        "op": "setClip",
+        "clip": BASS_CLIP,
+        "fade_in_length_ppq": 1.0,
+        "fade_out_length_ppq": 2.0,
+        "fade_out_curve": "equalPower",
+        "loop_mode": "loop",
+        "loop_length_ppq": 16.0,
+        "loop_crossfade_ppq": 0.5,
     }
-    op = {k: paths_in.get(v, v) if isinstance(v, str) else v for k, v in op.items()}
-    ops = [{"op": "addTrack", "kind": "aux", "name": "before"}, op]
+    ok((await call_tool("project_edit", {"path": str(source), "ops": [first]}))[1])
+    later = {"op": "setClip", "clip": BASS_CLIP, "fade_in_length_ppq": 3.0, "loop_length_ppq": 8.0}
+    ok((await call_tool("project_edit", {"path": str(source), "ops": [later]}))[1])
+    edited = clip(project.load("test", source).project, BASS_CLIP)
+    assert (edited.fade_in_ppq, edited.fade_out_ppq) == (3.0, 2.0)
+    assert (edited.fade_in_curve, edited.fade_out_curve) == ("linear", "equalPower")
+    assert (edited.loop_length_ppq, edited.loop_crossfade_ppq) == (8.0, 0.5)
+
+
+async def test_track_route_reader_preserves_output_target(call_tool, fx, tmp_path) -> None:
+    source = song_copy(fx, tmp_path)
+    loaded = project.load("test", source)
+    track = next(t for t in loaded.project.tracks() if t.name == SONG_TRACK)
+    loaded.project.set_track_route(track.id, channel_strip_ref=None, output_target="main")
+    project.save("test", loaded)
+
+    ops = [
+        {"op": "setMixerScene", "preset": SCENE_PRESET},
+        {"op": "setTrackRoute", "track": SONG_TRACK, "strip": PRESET_STRIP},
+    ]
     _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
-    text = error_text(result)
-    assert text.startswith(f"project_edit: ops[1] ({op['op']}):"), text
-    assert f"needs libsonare {entry}" in text
-    assert source.read_bytes() == before
+    ok(result)
+    summary, read_result = await call_tool("project_read", {"path": str(source)})
+    ok(read_result)
+    route = next(t["route"] for t in summary["tracks"] if t["name"] == SONG_TRACK)
+    assert route == {"channel_strip_ref": PRESET_STRIP, "output_target": "main"}
+
+
+async def test_edit_track_route_clears_strip_and_keeps_output_target(tmp_path, call_tool) -> None:
+    p = libsonare.Project()
+    track = p.add_track("midi", name="route")
+    p.set_track_route(track, channel_strip_ref="old-strip", output_target="device:1")
+    source = tmp_path / "route.sonare.json"
+    source.write_bytes(p.to_json_bytes())
+
+    _, result = await call_tool(
+        "project_edit",
+        {"path": str(source), "ops": [{"op": "setTrackRoute", "track": track, "strip": "master"}]},
+    )
+    ok(result)
+    route = project.load("test", source).project.tracks()[0]
+    assert route.channel_strip_ref is None
+    assert route.output_target == "device:1"
 
 
 async def test_add_midi_clip_names_the_tracks_of_the_file(call_tool, fx, tmp_path) -> None:
@@ -564,18 +538,118 @@ async def test_edit_remove_lane_and_add_audio_clip_with_length(call_tool, fx, tm
     assert BASS_TRACK not in tracks_by_name(p)
 
 
-@pytest.mark.needs_core
-async def test_edit_set_instrument_binds_the_destination(call_tool, fx, tmp_path) -> None:
+async def test_edit_remove_automation_lane_checks_its_track(call_tool, tmp_path) -> None:
+    p = libsonare.Project()
+    target = p.add_track("audio", name="target")
+    other = p.add_track("audio", name="other")
+    point = [libsonare.AutomationPoint(0.0, 0.0)]
+    target_lane = p.add_automation_lane(target, point, target_kind="trackFaderDb")
+    other_lane = p.add_automation_lane(other, point, target_kind="trackFaderDb")
+    source = tmp_path / "lanes.sonare.json"
+    before = p.to_json_bytes()
+    source.write_bytes(before)
+    op = {"op": "removeAutomationLane", "track": target, "lane": other_lane}
+
+    _, refused = await call_tool("project_edit", {"path": str(source), "ops": [op]})
+    assert f"track {target} has no lane {other_lane}. Pass a lane id it has." in error_text(refused)
+    assert source.read_bytes() == before
+
+    _, allowed = await call_tool(
+        "project_edit", {"path": str(source), "ops": [{**op, "lane": target_lane}]}
+    )
+    ok(allowed)
+    p = project.load("test", source).project
+    assert [lane.lane_id for lane in p.automation_lanes()] == [other_lane]
+
+
+@pytest.mark.parametrize(
+    ("instrument", "expected_kind"),
+    [
+        ({"kind": "gmDefault"}, "gmDefault"),
+        ({"kind": "synth", "preset": "subBass"}, "synth"),
+        ({"kind": "builtin", "waveform": "square"}, "builtin"),
+        ("sf2", "sf2"),
+    ],
+    ids=["gmDefault", "synth", "builtin", "sf2"],
+)
+async def test_edit_set_instrument_binds_the_destination(
+    call_tool, fx, tmp_path, instrument, expected_kind
+) -> None:
     source = song_copy(fx, tmp_path)
-    ops = [{"op": "setInstrument", "track": BASS_TRACK, "instrument": {"kind": "gmDefault"}}]
+    if instrument == "sf2":
+        font = Path(__file__).parents[1] / "fixtures" / "sf2" / "minimal_gs.sf2"
+        instrument = {"kind": "sf2", "sound_font_path": str(font)}
+    ops = [{"op": "setInstrument", "track": BASS_TRACK, "instrument": instrument}]
     _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
     ok(result)
-    summary = project.summary(project.load("test", source).project)
+    loaded = project.load("test", source, full=True)
+    summary = project.summary(loaded.project)
     bass = next(t for t in summary["tracks"] if t["name"] == BASS_TRACK)
-    assert bass["instrument"]["kind"] == "gmDefault"
+    assert bass["instrument"]["kind"] == expected_kind
+    if instrument["kind"] == "sf2":
+        assert not loaded.project.unresolved_sound_font_uris()
 
 
-@pytest.mark.needs_core
+@pytest.mark.parametrize(
+    ("instrument", "field"),
+    [
+        ({"kind": "synth", "controller_profile": "breath"}, "controller_profile"),
+        ({"kind": "synth", "articulation": "monoLegato"}, "articulation"),
+        (
+            {"kind": "sampler", "zones": [{"path": "unused.wav"}]},
+            "sampler",
+        ),
+    ],
+    ids=["controller_profile", "articulation", "sampler"],
+)
+async def test_set_instrument_schema_excludes_render_only_fields(
+    call_tool, fx, tmp_path, instrument, field
+) -> None:
+    source = song_copy(fx, tmp_path)
+    op = {"op": "setInstrument", "track": BASS_TRACK, "instrument": instrument}
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
+    text = error_text(result)
+    assert field in text
+
+
+@pytest.mark.parametrize("contents", [None, b"invalid sound font"], ids=["missing", "invalid"])
+async def test_unresolvable_persisted_sound_font_is_deferred_until_render(
+    call_tool, fx, tmp_path, contents: bytes | None
+) -> None:
+    source = song_copy(fx, tmp_path)
+    original_font = Path(__file__).parents[1] / "fixtures" / "sf2" / "minimal_gs.sf2"
+    font = tmp_path / "moved.sf2"
+    shutil.copyfile(original_font, font)
+    ops = [
+        {
+            "op": "setInstrument",
+            "track": BASS_TRACK,
+            "instrument": {"kind": "sf2", "sound_font_path": str(font)},
+        }
+    ]
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
+    ok(result)
+    if contents is None:
+        font.unlink()
+    else:
+        font.write_bytes(contents)
+
+    loaded = project.load("test", source, full=True)
+    (instrument,) = loaded.project.destination_instruments()
+    assert instrument.sound_font_uri == font.resolve().as_uri()
+    assert loaded.project.unresolved_sound_font_uris() == [instrument.sound_font_uri]
+    with pytest.raises(ToolError, match=r"SoundFont.*moved\.sf2") as caught:
+        project.bounce("test", loaded)
+    assert "Restore the file or assign an available SoundFont" in str(caught.value)
+
+    rendered = project.bounce(
+        "test",
+        loaded,
+        instruments={instrument.destination_id: libsonare.BuiltinSynthConfig()},
+    )
+    assert rendered.channels.shape[0] == 2
+
+
 async def test_edit_set_clip_source_follows_the_new_file(call_tool, fx, tmp_path) -> None:
     source = song_copy(fx, tmp_path)
     ops = [{"op": "setClipSource", "clip": AUDIO_CLIP, "path": str(fx.sine_440)}]
@@ -613,6 +687,59 @@ async def test_create_tempo_bpm_and_dry_run(call_tool, fx, output_dir) -> None:
     assert not output_dir.exists() or not list(output_dir.iterdir())
 
 
+async def test_create_dry_run_refuses_an_existing_output(call_tool, fx, tmp_path) -> None:
+    output = tmp_path / "existing.sonare.json"
+    output.write_bytes(b"existing project")
+    args = {"inputs": [{"path": str(fx.smf_two_tracks)}], "output": output.as_uri()}
+
+    _, real = await call_tool("project_create", args)
+    refusal = error_text(real)
+    assert f"output {output} already exists" in refusal
+    _, dry = await call_tool("project_create", {**args, "dry_run": True})
+    assert error_text(dry) == refusal
+
+    data, allowed = await call_tool("project_create", {**args, "dry_run": True, "overwrite": True})
+    ok(allowed)
+    assert not data.get("files")
+    assert output.read_bytes() == b"existing project"
+
+    misnamed = {**args, "output": (tmp_path / "song.json").as_uri()}
+    _, real = await call_tool("project_create", misnamed)
+    _, dry = await call_tool("project_create", {**misnamed, "dry_run": True})
+    assert "does not end in .sonare.json" in error_text(real)
+    assert error_text(dry) == error_text(real)
+
+
+async def test_edit_dry_run_validates_its_save_target(call_tool, fx, tmp_path) -> None:
+    source = song_copy(fx, tmp_path)
+    before = source.read_bytes()
+    output = tmp_path / "existing.sonare.json"
+    output.write_bytes(b"existing project")
+    args = {"path": str(source), "ops": [{"op": "addTrack", "kind": "midi", "name": "new"}]}
+
+    for target, message in [
+        (tmp_path / "wrong.json", "does not end in .sonare.json"),
+        (output, "already exists"),
+    ]:
+        _, real = await call_tool("project_edit", {**args, "output": target.as_uri()})
+        _, dry = await call_tool(
+            "project_edit", {**args, "output": target.as_uri(), "dry_run": True}
+        )
+        assert message in error_text(real)
+        assert error_text(dry) == error_text(real)
+        assert source.read_bytes() == before
+        assert output.read_bytes() == b"existing project"
+
+    data, allowed = await call_tool(
+        "project_edit",
+        {**args, "output": output.as_uri(), "overwrite": True, "dry_run": True},
+    )
+    ok(allowed)
+    assert not data.get("files")
+    assert source.read_bytes() == before
+    assert output.read_bytes() == b"existing project"
+
+
 async def test_create_from_audio_places_the_clip_and_annotates(call_tool, fx, output_dir) -> None:
     args = {"inputs": [{"path": str(song_audio(fx))}], "analyze": ["tempo", "key", "chords"]}
     data, result = await call_tool("project_create", args)
@@ -620,13 +747,28 @@ async def test_create_from_audio_places_the_clip_and_annotates(call_tool, fx, ou
     p = project.load("test", Path(data["files"][0]["path"])).project
     audio = next(c for c in p.clips() if c.source_kind == "audio")
     assert audio.start_ppq == 0.0 and audio.length_ppq > 0
-    assert not any("ppq_to_seconds" in w or "seconds_to_ppq" in w for w in data["warnings"])
+    assert not any("ppq_to_seconds" in w or "seconds_to_ppq" in w for w in data.get("warnings", []))
     doc = json.loads(p.to_json_bytes())["annotation"]
     assert [k["tonicPc"] for k in doc["keys"]] == [9]
+    lead_in = project.read_tempo(p)[-1]["start_ppq"]
     assert [(c["startPpq"], c["endPpq"]) for c in doc["chords"]][:2] == [
-        (pytest.approx(0.0), pytest.approx(4.0, abs=0.1)),
-        (pytest.approx(4.0, abs=0.1), pytest.approx(8.0, abs=0.1)),
+        (pytest.approx(0.0), pytest.approx(4.0 + lead_in, abs=0.1)),
+        (pytest.approx(4.0 + lead_in, abs=0.1), pytest.approx(8.0 + lead_in, abs=0.1)),
     ]
+
+
+async def test_create_keeps_a_later_analyzed_input_on_integer_beats(call_tool, fx) -> None:
+    """The second input of a sequence is analysed; its beats still sit on integer PPQs."""
+    inputs = [{"path": str(song_audio(fx))}, {"path": str(fx.song_am_offset)}]
+    args = {"inputs": inputs, "layout": "sequence", "analyze": ["tempo"], "analyze_input": 1}
+    data, result = await call_tool("project_create", args)
+    ok(result)
+    p = project.load("test", Path(data["files"][0]["path"])).project
+    second = max((c for c in p.clips() if c.source_kind == "audio"), key=lambda c: c.start_ppq)
+    start_sec = project.ppq_to_seconds_fn(p)(second.start_ppq)
+    to_ppq = project.seconds_to_ppq_fn(p)
+    beats = [to_ppq(start_sec + t) for t in song_am_beats(0.13)[:16]]
+    assert all(abs(b - round(b)) <= 0.1 for b in beats), beats
 
 
 @pytest.mark.parametrize(
@@ -675,10 +817,13 @@ async def test_read_list_pages(call_tool, fx) -> None:
     assert "truncated" not in data
 
 
-async def test_read_list_without_reader_refuses(call_tool, fx) -> None:
-    needs_missing(libsonare.Project, "key_annotations")
-    _, result = await call_tool("project_read", {"path": str(fx.project_song), "list": "keys"})
-    assert "needs libsonare Project.key_annotations" in error_text(result)
+@pytest.mark.parametrize("name", ["keys", "chords", "sections", "automation"])
+async def test_read_project_annotation_lists(call_tool, fx, name: str) -> None:
+    data, result = await call_tool("project_read", {"path": str(fx.project_song), "list": name})
+    ok(result)
+    assert data["list"] == name
+    assert data[name] == []
+    assert data["total"] == 0
 
 
 async def test_read_offset_needs_list(call_tool, fx) -> None:
@@ -935,14 +1080,57 @@ async def test_edit_scene_buses_sends_vca_and_sidechain(call_tool, fx, tmp_path)
     ],
     ids=lambda v: v["op"],
 )
-async def test_scene_ops_without_a_scene_need_mixer_scene(call_tool, fx, tmp_path, op) -> None:
-    needs_missing(libsonare.Project, "mixer_scene")
+async def test_scene_ops_without_a_scene_refuse(call_tool, fx, tmp_path, op) -> None:
     source = song_copy(fx, tmp_path)
     before = source.read_bytes()
     _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
     text = error_text(result)
     assert text.startswith(f"project_edit: ops[0] ({op['op']}):"), text
-    assert "needs libsonare Project.mixer_scene" in text
+    assert "the project has no mixer scene" in text
+    assert source.read_bytes() == before
+
+
+async def test_edit_mixer_scene_refuses_unread_insert_params_atomically(
+    call_tool, fx, tmp_path, monkeypatch
+) -> None:
+    source = song_copy(fx, tmp_path)
+    before = source.read_bytes()
+    scene = copy.deepcopy(dict(libsonare.mixing_scene_preset(SCENE_PRESET)))
+    strip = scene["strips"][0]
+    inserts = strip.setdefault("inserts", [])
+    insert_index = len(inserts)
+    inserts.append(
+        {"slot": "post", "processor": "eq.parametric", "params": {"unread_parameter": 1.0}}
+    )
+    monkeypatch.setattr(libsonare, "mixing_scene_preset", lambda _: scene)
+    ops = [
+        {"op": "setMixerScene", "preset": SCENE_PRESET},
+        {"op": "addBus", "bus": "later"},
+    ]
+
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": ops})
+    text = error_text(result)
+    path = f"scene.strips[0].inserts[{insert_index}].params.unread_parameter"
+    assert f"unknown key {path} (expected " in text
+    assert source.read_bytes() == before
+
+
+async def test_edit_part_rig_refuses_unread_insert_params_atomically(
+    call_tool, fx, tmp_path
+) -> None:
+    source = song_copy(fx, tmp_path)
+    before = source.read_bytes()
+    op = {
+        "op": "setPartRig",
+        "track": BASS_TRACK,
+        "mode": "chain",
+        "inserts": [{"processor": "saturation.softClipper", "params": {"drive": 0.5}}],
+    }
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
+    assert (
+        "unknown key inserts[0].params.drive (expected aliasing, ceiling, driveDb, mix)"
+        in error_text(result)
+    )
     assert source.read_bytes() == before
 
 
@@ -1013,39 +1201,52 @@ async def test_edit_overlap_policy_and_warp_mode(call_tool, fx, tmp_path) -> Non
     assert by_id(doc["clips"], AUDIO_CLIP)["warpMode"] == "timeStretch"
 
 
-# --- project_edit: automation targets the core lacks -----------------------------------------
+# --- project_edit: automation targets with no identity fields --------------------------------
 
 
-@pytest.mark.parametrize("target", ["sendDb", "width", "insertParam"])
-async def test_automation_target_needs_the_core_kind(call_tool, fx, tmp_path, target) -> None:
-    if target in typing.get_args(libsonare.ProjectAutomationTargetKind):
-        pytest.skip(f"this libsonare provides automation target {target}")
+@pytest.mark.parametrize("target", ["sendDb", "insertParam"])
+async def test_automation_schema_excludes_targets_without_identity_fields(
+    call_tool, fx, tmp_path, target
+) -> None:
     source = song_copy(fx, tmp_path)
-    ops = [
-        {
-            "op": "addAutomationLane",
-            "track": SONG_TRACK,
-            "target": target,
-            "points": [{"position_ppq": 0.0, "value": 0.0}],
-        },
-        {
-            "op": "automationFromMidiCc",
-            "track": SONG_TRACK,
-            "target": target,
-            "clip": BASS_CLIP,
-            "cc_number": 7,
-            "min_value": 0.0,
-            "max_value": 1.0,
-        },
-    ]
-    for op in ops:
-        _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
-        assert f"needs libsonare ProjectAutomationTargetKind '{target}'" in error_text(result)
+    op = {
+        "op": "addAutomationLane",
+        "track": SONG_TRACK,
+        "target": target,
+        "points": [{"position_ppq": 0.0, "value": 0.0}],
+    }
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
+    text = error_text(result)
+    assert "target" in text and target in text
 
 
-async def test_automation_from_midi_cc_needs_midi_events(call_tool, fx, tmp_path) -> None:
-    needs_missing(libsonare.Project, "midi_events")
+async def test_width_automation_lane_is_advertised_and_persisted(call_tool, fx, tmp_path) -> None:
     source = song_copy(fx, tmp_path)
+    op = {
+        "op": "addAutomationLane",
+        "track": SONG_TRACK,
+        "target": "width",
+        "points": [{"position_ppq": 0.0, "value": 1.25}],
+    }
+    _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
+    ok(result)
+    loaded = project.load("test", source).project
+    (lane,) = loaded.automation_lanes()
+    assert lane.target_kind == "trackWidth"
+    assert lane.points[0].value == pytest.approx(1.25)
+
+
+async def test_automation_from_midi_cc_skips_sysex_events(call_tool, fx, tmp_path) -> None:
+    source = song_copy(fx, tmp_path)
+    loaded = project.load("test", source)
+    loaded.project.set_midi_events(
+        BASS_CLIP,
+        [
+            libsonare.midi_cc(0.0, 0, 0, 7, 64),
+            libsonare.ProjectMidiEvent(1.0, 0x30000000, 0, b"\x01\x02"),
+        ],
+    )
+    project.save("test", loaded)
     op = {
         "op": "automationFromMidiCc",
         "track": SONG_TRACK,
@@ -1056,13 +1257,57 @@ async def test_automation_from_midi_cc_needs_midi_events(call_tool, fx, tmp_path
         "max_value": 0.0,
     }
     _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
-    assert "needs libsonare Project.midi_events" in error_text(result)
-    op = {**op, "clip": AUDIO_CLIP}
+    ok(result)
+
+
+async def test_automation_from_midi_cc_requires_a_midi_clip(call_tool, fx, tmp_path) -> None:
+    source = song_copy(fx, tmp_path)
+    op = {
+        "op": "automationFromMidiCc",
+        "track": SONG_TRACK,
+        "target": "trackFaderDb",
+        "clip": AUDIO_CLIP,
+        "cc_number": 7,
+        "min_value": -60.0,
+        "max_value": 0.0,
+    }
     _, result = await call_tool("project_edit", {"path": str(source), "ops": [op]})
     assert "is an audio clip" in error_text(result)
 
 
 # --- project_render: instruments, range and the keywords the core lacks ----------------------
+
+
+def test_render_binds_a_separate_sound_font_per_track(tmp_path, monkeypatch) -> None:
+    loads: dict[str | None, bytes] = {}
+
+    def load_font(self, data: bytes, *, uri: str | None = None) -> None:
+        loads[uri] = data
+
+    monkeypatch.setattr(libsonare.Project, "load_sound_font", load_font)
+    with libsonare.Project() as p, ExitStack() as stack:
+        instruments = []
+        paths_by_track = {}
+        for name in ("bass", "lead"):
+            track = project.add_midi_track(p, name)
+            path = tmp_path / f"{name} sound.sf2"
+            path.write_bytes(name.encode())
+            paths_by_track[track] = path
+            instruments.append(
+                {"track": track, "instrument": {"kind": "sf2", "sound_font_path": str(path)}}
+            )
+        args = project_tools.RenderArgs.model_validate(
+            {"source": "source.mid", "instruments": instruments}
+        )
+        bindings = project_tools._bind_instruments(args, p, stack, {})
+
+    assert loads == {path.resolve().as_uri(): path.read_bytes() for path in paths_by_track.values()}
+    assert bindings.keys() == paths_by_track.keys()
+    for track, binding in bindings.items():
+        assert isinstance(binding, libsonare.ProjectSf2InstrumentBinding)
+        assert binding.destination_id == track
+        assert binding.sound_font_uri == paths_by_track[track].resolve().as_uri()
+
 
 # Render instruments (pairwise, strength 2), generated with coverwise:
 #   instrument = gmDefault, synthPreset, synthPatch, builtin, sampler; track_ref = id, name;
@@ -1086,6 +1331,7 @@ RENDER_RANGE = {"start_ppq": 0.0, "end_ppq": 4.0}
 _baselines: dict[str, Any] = {}
 
 
+# License and upstream provenance are recorded in tests/fixtures/sf2/NOTICE.
 def _instrument(kind: str, fx: Any) -> dict[str, Any]:
     return {
         "gmDefault": {"kind": "gmDefault"},
@@ -1167,48 +1413,6 @@ async def test_render_range_past_the_end(call_tool, fx, tmp_path) -> None:
     }
     _, result = await call_tool("project_render", args)
     assert "after the end of the render" in error_text(result)
-
-
-@pytest.mark.parametrize(
-    ("extra", "keyword"),
-    [
-        ({"metronome": True}, "metronome"),
-        ({"count_in_bars": 2}, "count_in_bars"),
-        (
-            {
-                "instruments": [
-                    {
-                        "track": BASS_TRACK,
-                        "instrument": {"kind": "synth", "controller_profile": "breath"},
-                    }
-                ]
-            },
-            "controller_profiles",
-        ),
-        (
-            {
-                "instruments": [
-                    {
-                        "track": BASS_TRACK,
-                        "instrument": {"kind": "synth", "articulation": "monoLegato"},
-                    }
-                ]
-            },
-            "articulations",
-        ),
-    ],
-    ids=["metronome", "count_in_bars", "controller_profile", "articulation"],
-)
-async def test_render_refuses_bounce_keywords_the_core_lacks(
-    call_tool, fx, tmp_path, extra, keyword
-) -> None:
-    if keyword in inspect.signature(libsonare.Project.bounce).parameters:
-        pytest.skip(f"this libsonare's Project.bounce takes {keyword}")
-    out = tmp_path / "x.wav"
-    args = {"source": str(fx.project_song), "output": str(out), **extra}
-    _, result = await call_tool("project_render", args)
-    assert f"needs libsonare Project.bounce({keyword}=...)" in error_text(result)
-    assert not out.exists()
 
 
 async def test_render_rejects_an_unknown_controller_profile(call_tool, fx) -> None:

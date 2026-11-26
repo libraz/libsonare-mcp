@@ -5,6 +5,7 @@ import math
 import libsonare
 import pytest
 
+from libsonare_mcp.core import _tempo_map
 from libsonare_mcp.core._tempo_map import RECORDS_SAMPLE_RATE, ppq_to_seconds_fn, seconds_to_ppq_fn
 from libsonare_mcp.core.errors import ToolError
 
@@ -71,6 +72,17 @@ def test_project_and_records_agree() -> None:
         )
     sec = ppq_to_seconds_fn(project)(9.5)
     assert seconds_to_ppq_fn(project)(sec) == pytest.approx(9.5, abs=4 / 48000)
+
+
+def test_project_conversions_use_the_native_project_entries(monkeypatch) -> None:
+    project = libsonare.Project()
+
+    def no_record_fallback(_source):
+        pytest.fail("a Project must use its native tempo conversion entries")
+
+    monkeypatch.setattr(_tempo_map, "_engine", no_record_fallback)
+    assert ppq_to_seconds_fn(project)(4.0) == pytest.approx(2.0)
+    assert seconds_to_ppq_fn(project)(2.0) == pytest.approx(4.0)
 
 
 def test_position_before_the_first_segment_runs_at_the_first_tempo() -> None:

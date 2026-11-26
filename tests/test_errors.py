@@ -11,6 +11,7 @@ import pytest
 import soundfile as sf
 from mcp import types
 
+from libsonare_mcp.core.audio_io import ffmpeg_path
 from libsonare_mcp.core.errors import unknown_name_sentence
 from libsonare_mcp.core.schema import ToolContext
 from libsonare_mcp.server import TOOL_ORDER, build_server, collect_tools, run_tool
@@ -392,7 +393,20 @@ CASES: list[tuple[str, str, Args, tuple[str, ...]]] = [
 
 @pytest.mark.parametrize(
     ("tool", "build", "needles"),
-    [pytest.param(c[1], c[2], c[3], id=c[0]) for c in CASES],
+    [
+        pytest.param(
+            tool,
+            build,
+            needles,
+            id=case_id,
+            marks=pytest.mark.skipif(
+                ffmpeg_path() is None, reason="the unsupported-file case requires FFmpeg on PATH"
+            )
+            if case_id == "unsupported-file"
+            else (),
+        )
+        for case_id, tool, build, needles in CASES
+    ],
 )
 async def test_invalid_input_is_a_fix_it_error(
     tool: str, build: Args, needles: tuple[str, ...], fx, call_tool, server, tmp_path: Path

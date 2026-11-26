@@ -212,7 +212,7 @@ def _gm_name(part: Part) -> str | None:
         return "GM drum kit"
     if part.program is None:
         return None
-    return libsonare.Project.gm_instrument_name(part.program) or f"program {part.program}"
+    return libsonare.gm_instrument_name(part.program) or f"program {part.program}"
 
 
 def track_rows(parts: Sequence[Part], full: bool) -> list[dict[str, Any]]:

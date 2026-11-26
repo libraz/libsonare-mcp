@@ -16,16 +16,25 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import audio_io, audio_write, catalog, jobs, leadsheet, paths, project, response
+from ..core import (
+    audio_io,
+    audio_write,
+    catalog,
+    jobs,
+    leadsheet,
+    metering,
+    paths,
+    project,
+    response,
+)
 from ..core.audio_io import DEFAULT_SAMPLE_RATE
 from ..core.audio_write import AudioWriteArgs
-from ..core.errors import ToolError, library_message, not_supported
+from ..core.errors import ToolError, library_message
 from ..core.project import (
     DEFAULT_TEMPO_BPM,
     MAX_TEMPO_BPM,
     check_output_name,
     concise_summary,
-    project_entry,
     project_file,
     project_stem,
 )
@@ -75,14 +84,6 @@ Component = Literal["tempo", "meter", "key", "chords", "sections"]
 ListName = Literal[
     "tracks", "clips", "sources", "chords", "keys", "sections", "markers", "tempo", "automation"
 ]
-
-# project_read lists that come from a reader this libsonare may lack.
-_LIST_READERS = {
-    "keys": "key_annotations",
-    "chords": "chord_annotations",
-    "sections": "section_annotations",
-    "automation": "automation_lanes",
-}
 
 
 def _r(value: float, digits: int = 3) -> float:
@@ -137,8 +138,6 @@ def _read_blocking(args: ReadArgs) -> dict[str, Any]:
     name = loaded.path.name
     if args.paged_list is not None:
         key = args.paged_list
-        if key not in summary:
-            raise not_supported(READ, f"list '{key}'", f"Project.{_LIST_READERS[key]}")
         items = list(summary[key])
         return {
             "summary": f"{name}: {len(items)} {key}.",
@@ -220,7 +219,7 @@ class CreateArgs(DetailArgs):
     )
     tempo_bpm: float | None = Field(
         default=None,
-        gt=0,
+        ge=project.MIN_PROJECT_TEMPO_BPM,
         le=MAX_TEMPO_BPM,
         description="A constant tempo for the project; excludes 'tempo' in analyze.",
     )
@@ -296,17 +295,11 @@ def _analyzed(args: CreateArgs, inputs: list[_Input]) -> _Input | None:
     return inputs[args.analyze_input]
 
 
-def _require_conversions(inputs: list[_Input], args: CreateArgs) -> None:
-    """Refuse before any analysis when placing the inputs needs a missing entry."""
-    if args.layout == "sequence" and len(inputs) > 1:
-        project_entry(CREATE, "midi_events", "layout 'sequence'", libsonare.Project())
-
-
 def _smf_seconds(path: Path) -> float:
     """The length of a .mid file in seconds on its own tempo map (last event)."""
     scratch = libsonare.Project()
     scratch.import_smf(path.read_bytes())
-    read_events = project_entry(CREATE, "midi_events", "layout 'sequence'", scratch)
+    read_events = scratch.midi_events
     end = max(
         (
             c.start_ppq + e.ppq - c.source_offset_ppq
@@ -335,12 +328,18 @@ def _starts_sec(args: CreateArgs, inputs: list[_Input]) -> list[float]:
     return starts
 
 
-def _shifted(segments: Sequence[dict[str, Any]], offset_ppq: float) -> list[dict[str, Any]]:
-    """A tempo map moved later by ``offset_ppq``; its first tempo also covers the gap."""
-    if offset_ppq == 0 or not segments:
-        return [dict(s) for s in segments]
-    rest = [{**s, "start_ppq": float(s["start_ppq"]) + offset_ppq} for s in segments[1:]]
-    return [dict(segments[0]), *rest]
+def _shifted(
+    segments: Sequence[dict[str, Any]], start_sec: float
+) -> tuple[list[dict[str, Any]], float]:
+    """A tempo map moved ``start_sec`` later, and the whole number of beats it moved.
+
+    Beats of the detected (last) tempo fill the gap, so the map's beats stay on integer PPQs.
+    """
+    if start_sec == 0 or not segments:
+        return [dict(s) for s in segments], 0.0
+    gap = max(1, round(start_sec * float(segments[-1]["tempo_bpm"]) / 60.0))
+    head = {"start_ppq": 0.0, "tempo_bpm": 60.0 * gap / start_sec}
+    return [head, *({**s, "start_ppq": float(s["start_ppq"]) + gap} for s in segments)], float(gap)
 
 
 def _derived(
@@ -395,8 +394,7 @@ def _annotate_from(
             )
         p.annotate_chords(rows)
     if "sections" in wanted:
-        annotate = project_entry(CREATE, "annotate_sections", "section annotations from analyze", p)
-        annotate(
+        p.annotate_sections(
             [
                 {"start_ppq": r["start_ppq"], "end_ppq": r["end_ppq"], "label": r["label"]}
                 for r in spans(sheet.section_segments)
@@ -408,7 +406,6 @@ def _create_blocking(args: CreateArgs) -> dict[str, Any]:
     inputs = _classify(args)
     check_output_name(CREATE, args.output)
     analyzed = _analyzed(args, inputs)
-    _require_conversions(inputs, args)
     first_audio = next((i for i in inputs if i.buffer is not None), None)
     rate = args.sample_rate or (
         first_audio.buffer.sample_rate
@@ -436,12 +433,7 @@ def _create_blocking(args: CreateArgs) -> dict[str, Any]:
         p.set_tempo_segments([{"start_ppq": 0.0, "bpm": args.tempo_bpm}])
     elif sheet is not None and sheet.tempo_segments:
         assert analyzed is not None
-        start_sec = starts[analyzed.index]
-        first_bpm = float(sheet.tempo_segments[0]["tempo_bpm"])
-        offset_ppq = project.seconds_to_ppq_fn([{"start_ppq": 0.0, "tempo_bpm": first_bpm}])(
-            start_sec
-        )
-        segments = _shifted(sheet.tempo_segments, offset_ppq)
+        segments, offset_ppq = _shifted(sheet.tempo_segments, starts[analyzed.index])
         project.set_tempo_segments_keep_audio(CREATE, p, segments)
     smf = next((i for i in inputs if i.kind == "midi"), None)
     if not p.tempo_segments() and smf is not None:
@@ -456,7 +448,9 @@ def _create_blocking(args: CreateArgs) -> dict[str, Any]:
             f"no tempo was given or derived; the project is at {DEFAULT_TEMPO_BPM:g} BPM"
         )
     if sheet is not None and "meter" in args.analyze and sheet.time_signatures:
-        p.set_time_signatures(list(sheet.time_signatures))
+        p.set_time_signatures(
+            [{**t, "start_ppq": float(t["start_ppq"]) + offset_ppq} for t in sheet.time_signatures]
+        )
     sequence = args.layout == "sequence" and len(inputs) > 1
     to_ppq = project.seconds_to_ppq_fn(p)
     fade_ppq: list[tuple[int, float, float]] = []
@@ -489,6 +483,8 @@ def _create_blocking(args: CreateArgs) -> dict[str, Any]:
     files: list[dict[str, Any]] = []
     stem = project_stem(inputs[0].path)
     if args.dry_run:
+        if args.output is not None:
+            project.save_target(CREATE, loaded, args.output, args.overwrite)
         text = f"Would create a project from {len(inputs)} input(s); nothing was written."
     else:
         output = args.output or str(paths.suggest_name(CREATE, stem, AUTO_TAG, PROJECT_EXT))
@@ -539,12 +535,18 @@ class RenderArgs(AudioWriteArgs, DetailArgs):
         default_factory=list,
         max_length=MAX_OPS,
         description="Instruments for this render only, one entry per MIDI track; the file is "
-        "not changed. Other MIDI tracks play the General MIDI bank. A SoundFont applies to "
-        "every track that plays one, so all sf2 entries must name the same file.",
+        "not changed. Tracks without an instrument play the General MIDI bank. Each sf2 entry "
+        "selects the SoundFont for its track.",
     )
     metronome: bool = Field(default=False, description="Mix a metronome click into the render.")
     count_in_bars: int | None = Field(
-        default=None, ge=1, le=16, description="Bars of click before the project starts, 1-16."
+        default=None,
+        ge=1,
+        le=16,
+        description=(
+            "Bars before the project starts, 1-16. The count-in is silent unless metronome "
+            "is enabled."
+        ),
     )
     range: PpqRange | None = Field(
         default=None,
@@ -574,14 +576,12 @@ def _render_source(args: RenderArgs, *, full: bool) -> project.LoadedProject:
     return loaded
 
 
-def _render_options(args: RenderArgs) -> dict[str, Any]:
-    """Further ``Project.bounce`` keywords; refuses the ones this libsonare lacks."""
-    options: dict[str, Any] = {}
+def _render_options(args: RenderArgs) -> project.BounceOptions:
+    """Further ``Project.bounce`` keywords."""
+    options: project.BounceOptions = {}
     if args.metronome:
-        project.require_bounce_keyword(RENDER, "metronome", "metronome")
-        options["metronome"] = True
+        options["metronome"] = libsonare.EngineMetronomeConfig(enabled=True)
     if args.count_in_bars is not None:
-        project.require_bounce_keyword(RENDER, "count_in_bars", "count_in_bars")
         options["count_in_bars"] = args.count_in_bars
     for entry in args.instruments:
         spec = entry.instrument
@@ -592,9 +592,6 @@ def _render_options(args: RenderArgs) -> dict[str, Any]:
                 spec.controller_profile,
                 libsonare.controller_profile_names(),
             )
-            project.require_bounce_keyword(RENDER, "controller_profile", "controller_profiles")
-        if isinstance(spec, SynthInstrument) and spec.articulation is not None:
-            project.require_bounce_keyword(RENDER, "articulation", "articulations")
     return options
 
 
@@ -617,44 +614,58 @@ def _bind_instruments(
     args: RenderArgs,
     p: libsonare.Project,
     stack: ExitStack,
-    options: dict[str, Any],
-    warnings: list[str],
-) -> dict[int, Any]:
+    options: project.BounceOptions,
+) -> dict[int, project.RenderInstrument]:
     """Destination -> config for ``args.instruments``; loads the SoundFont and programs.
 
     Controller profiles and articulations go into ``options`` by destination.
     """
-    bound: dict[int, Any] = {}
-    fonts = {
-        paths.resolve_input(RENDER, e.instrument.sound_font_path)
-        for e in args.instruments
-        if isinstance(e.instrument, Sf2Instrument)
-    }
-    if len(fonts) > 1:
-        raise ToolError(
-            f"{RENDER}: instruments name {len(fonts)} SoundFont files; one render loads one. "
-            "Use one .sf2 file for every sf2 entry."
-        )
-    if fonts:
-        p.load_sound_font(next(iter(fonts)).read_bytes())
-        warnings.append("the SoundFont also voices every MIDI track without an instrument")
+    bound: dict[int, project.RenderInstrument] = {}
+    loaded_fonts: set[str] = set()
     for entry in args.instruments:
         track = _render_track(p, entry.track)
         spec = entry.instrument
-        if isinstance(spec, Sf2Instrument) and spec.program is not None:
-            for clip in p.clips():
-                if clip.track_id == track.id and clip.source_kind == "midi":
-                    p.set_program(
-                        clip.id, spec.program, bank_msb=spec.bank_msb, bank_lsb=spec.bank_lsb
-                    )
         destination = track.midi_destination_id
-        bound[destination] = instrument_config(RENDER, spec, stack)
+        config = instrument_config(RENDER, spec, stack)
+        if isinstance(spec, Sf2Instrument):
+            font = paths.resolve_input(RENDER, spec.sound_font_path)
+            uri = font.resolve().as_uri()
+            if uri not in loaded_fonts:
+                p.load_sound_font(font.read_bytes(), uri=uri)
+                loaded_fonts.add(uri)
+            if spec.program is not None:
+                for clip in p.clips():
+                    if clip.track_id == track.id and clip.source_kind == "midi":
+                        p.set_program(
+                            clip.id,
+                            spec.program,
+                            bank_msb=spec.bank_msb,
+                            bank_lsb=spec.bank_lsb,
+                        )
+            assert isinstance(config, libsonare.Sf2InstrumentConfig)
+            bound[destination] = libsonare.ProjectSf2InstrumentBinding(
+                instrument=config,
+                destination_id=destination,
+                sound_font_uri=uri,
+            )
+        else:
+            bound[destination] = config
         if isinstance(spec, SynthInstrument) and spec.controller_profile is not None:
             options.setdefault("controller_profiles", []).append(
-                (destination, spec.controller_profile)
+                libsonare.ProjectControllerProfileBinding(
+                    destination_id=destination,
+                    preset_name=spec.controller_profile,
+                )
             )
         if isinstance(spec, SynthInstrument) and spec.articulation is not None:
-            options.setdefault("articulations", []).append((destination, spec.articulation))
+            options.setdefault("articulations", []).extend(
+                libsonare.ProjectArticulationBinding(
+                    destination_id=destination,
+                    channel=channel,
+                    articulation=spec.articulation,
+                )
+                for channel in range(16)
+            )
     return bound
 
 
@@ -689,7 +700,7 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
     if args.dry_run:
         if not p.clips():
             project.bounce(RENDER, loaded)
-        frames = project.render_frames(p, None, args.count_in_bars)
+        frames = project.render_frames(p, args.count_in_bars)
         audio_io.check_output_size(
             RENDER, "the render", frames, project.RENDER_CHANNELS, project.RENDER_FIX
         )
@@ -711,7 +722,7 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
         }
     report(0.1, "render")
     with ExitStack() as stack:
-        instruments = _bind_instruments(args, p, stack, options, warnings)
+        instruments = _bind_instruments(args, p, stack, options)
         try:
             audio = project.bounce(RENDER, loaded, instruments=instruments, options=options)
         except libsonare.SonareError as exc:
@@ -723,25 +734,26 @@ def _render_blocking(args: RenderArgs, ctx: ToolContext) -> dict[str, Any]:
                     fix="Check the instruments and their patch fields.",
                 )
             ) from exc
+    rate = audio.sample_rate
+    channels = audio.channels
     if args.range is not None:
         sec = project.ppq_to_seconds_fn(p)
         first, last = (round(sec(x) * rate) for x in (args.range.start_ppq, args.range.end_ppq))
-        if first >= audio.shape[0]:
+        if first >= channels.shape[1]:
             raise ToolError(
                 f"{RENDER}: range starts at {sec(args.range.start_ppq):.3f} s, after the end of "
-                f"the render ({audio.shape[0] / rate:.3f} s). Pass an earlier start_ppq."
+                f"the render ({channels.shape[1] / rate:.3f} s). Pass an earlier start_ppq."
             )
-        audio = audio[first:last]
-    channels = np.ascontiguousarray(audio.T, dtype=np.float32)
+        channels = channels[:, first:last]
+    channels = np.ascontiguousarray(channels, dtype=np.float32)
     report(0.8, "encode")
     entry = audio_write.write_audio_output(
         RENDER, args, channels, rate, source=None, stem=stem, tag=tag, warnings=warnings
     )
-    peak = float(np.max(np.abs(channels), initial=0.0))
     return {
         "summary": f"Rendered {origin.name} to {entry['path']}.",
         "duration_sec": _r(channels.shape[1] / rate),
-        "peak_dbfs": _r(20 * np.log10(peak), 2) if peak > 0 else None,
+        "peak_dbfs": response.num(metering.peak_db(channels, rate), 2),
         "files": [entry],
         "warnings": warnings,
     }
@@ -812,8 +824,9 @@ def tools() -> list[ToolDef]:
                 "Renders a project file, or a .mid file through the General MIDI bank, to a "
                 "stereo audio file. 'instruments' plays chosen MIDI tracks through a synth "
                 "preset or patch, the built-in oscillator synth, a SoundFont program or a "
-                "sampler built from audio files, for this render only; other MIDI tracks play "
-                "the General MIDI bank. A render that plays the General MIDI bank or a SoundFont "
+                "sampler built from audio files, for this render only. MIDI tracks without an "
+                "instrument play the General MIDI bank. A render that plays the General MIDI "
+                "bank or a SoundFont "
                 f"ends a fixed {project.SF2_TAIL_SEC:g} s after the last clip, so a longer release "
                 "is cut. 'range' keeps one window in quarter notes. Use it to "
                 "hear a project, or before audio_master and the audio_ measuring tools. It "

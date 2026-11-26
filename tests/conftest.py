@@ -24,15 +24,24 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
-NEEDS_CORE_REASON = "waits on libsonare; delete the needs_core marker once it passes"
+NEEDS_CORE_SUFFIX = "; delete the needs_core marker once it passes"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Every ``needs_core`` test is a strict expected failure, so a core change that satisfies it
-    turns the run red as an unexpected pass."""
+    turns the run red as an unexpected pass. Only a failed assertion counts as the expected
+    failure, so a broken test cannot pass for a core gap. Each marker names the library
+    change it waits on as ``reason``."""
     for item in items:
-        if item.get_closest_marker("needs_core") is not None:
-            item.add_marker(pytest.mark.xfail(strict=True, reason=NEEDS_CORE_REASON))
+        marker = item.get_closest_marker("needs_core")
+        if marker is None:
+            continue
+        reason = marker.kwargs.get("reason")
+        if not reason:
+            raise pytest.UsageError(f"{item.nodeid}: needs_core must name the library change")
+        item.add_marker(
+            pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason + NEEDS_CORE_SUFFIX)
+        )
 
 
 class FixtureSet:

@@ -24,7 +24,7 @@ import libsonare
 import numpy as np
 from pydantic import Field, field_validator, model_validator
 
-from ..core import audio_io, audio_write, jobs, leadsheet
+from ..core import audio_io, audio_write, jobs, leadsheet, metering
 from ..core.audio_io import LOW_CONFIDENCE, AudioBuffer
 from ..core.audio_write import AudioWriteArgs
 from ..core.errors import ToolError
@@ -618,25 +618,25 @@ def _normalize(state: _Edit, op: NormalizeOp) -> None:
     defaults = {"peak": -1.0, "rms": -20.0, "lufs": -14.0}
     given = op.target_lufs if op.mode == "lufs" else op.target_dbfs
     target = defaults[op.mode] if given is None else given
-    data = state.channels.astype(np.float64)
+    measured: float | None
     if op.mode == "peak":
-        level = float(np.max(np.abs(data), initial=0.0))
-        measured = 20 * math.log10(level) if level > 0 else -math.inf
+        measured = metering.peak_db(state.channels, state.sample_rate)
     elif op.mode == "rms":
-        level = float(np.sqrt(np.mean(data**2)))
-        measured = 20 * math.log10(level) if level > 0 else -math.inf
+        measured = metering.rms_db(state.channels, state.sample_rate)
     else:
         interleaved = audio_io.interleave(state.channels)
         measured = libsonare.lufs_interleaved(
             interleaved, state.channels.shape[0], state.sample_rate
         ).integrated_lufs
-    if not math.isfinite(measured):
+    if measured is None or not math.isfinite(measured):
         raise ToolError(
             f"{EDIT}: normalize {op.mode} cannot measure the audio at that point (it is silent "
             "or below the loudness gate). Remove the op or normalize a louder passage."
         )
     gain = target - measured
-    state.channels = (data * audio_io.db_to_gain(gain)).astype(np.float32)
+    # Normalize in float64 so gain for very quiet float32 inputs stays finite.
+    gained = state.channels.astype(np.float64) * 10.0 ** (gain / 20.0)
+    state.channels = gained.astype(np.float32)
     unit = "lufs" if op.mode == "lufs" else "dbfs"
     state.record(
         "normalize",
@@ -771,7 +771,12 @@ def _time_stretch(state: _Edit, op: TimeStretchOp) -> None:
         rate = op.speed_ratio
     elif op.tempo_bpm is not None:
         found = libsonare.analyze_bpm(cast(Any, audio_io.mono(state.channels)), state.sample_rate)
-        rate = op.tempo_bpm / float(found.bpm)
+        if found.bpm is None or found.bpm <= 0:
+            raise ToolError(
+                f"{EDIT}: timeStretch could not detect a tempo. Pass 'speed_ratio' or "
+                "'duration_sec' instead."
+            )
+        rate = op.tempo_bpm / found.bpm
         detail = {"detected_tempo_bpm": num(found.bpm, 2), "tempo_bpm": op.tempo_bpm}
         if found.confidence < LOW_CONFIDENCE:
             state.warnings.append(

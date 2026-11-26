@@ -1,8 +1,9 @@
 """File comparison: audio_compare.
 
 The tool is read-only. It measures every file the same way and reports differences against
-the first (summary) or runs the five reference pair analyses (reference); the pair analyses,
-the offset and the null residual work on mono downmixes.
+the first (summary) or runs the five reference pair analyses (reference). The pair analyses
+take two mono or two stereo files as they are and mono downmixes otherwise; the offset and
+the null residual work on mono downmixes.
 """
 
 from __future__ import annotations
@@ -222,15 +223,14 @@ def _null_residual(
             "share content, or raise max_offset_sec only if they do."
         )
     diff = src[:n] - ref[:n]
-    residual = float(np.sqrt(np.mean(diff**2)))
-    ref_rms = float(np.sqrt(np.mean(ref[:n] ** 2)))
-    floor = 1e-12
-    residual_db = 20.0 * math.log10(max(residual, floor))
-    ref_db = 20.0 * math.log10(max(ref_rms, floor))
+    residual_db = metering.rms_db([diff], sr)
+    ref_db = metering.rms_db([ref[:n]], sr)
+    # Identical files leave a silent residual; a silent reference reads as silent too.
+    ratio = residual_db - ref_db if math.isfinite(ref_db) else -math.inf
     return {
         "applied_gain_db": num(match.applied_gain_db, 2),
         "residual_rms_db": num(residual_db, 2),
-        "residual_vs_reference_db": num(residual_db - ref_db, 2),
+        "residual_vs_reference_db": num(ratio, 2),
         "compared_sec": num(n / sr, 3),
     }
 
@@ -281,12 +281,25 @@ def _eq_curve(result: Any) -> list[dict[str, Reported]]:
     ]
 
 
+def _pair_inputs(base: audio_io.AudioBuffer, other: audio_io.AudioBuffer) -> tuple[Any, Any]:
+    """Planar channels when both files are mono or both stereo; mono downmixes otherwise.
+
+    The pair analyses take one or two channels and need the same count on both sides.
+    """
+    if base.n_channels == other.n_channels <= 2:
+        return (
+            [audio_io.as_f32(row) for row in base.channels],
+            [audio_io.as_f32(row) for row in other.channels],
+        )
+    return audio_io.as_f32(base.mono()), audio_io.as_f32(other.mono())
+
+
 def _pair_analyses(
     base: audio_io.AudioBuffer, other: audio_io.AudioBuffer, max_offset_sec: float
 ) -> dict[str, Any]:
     """All five reference pair analyses of ``base`` (source) against ``other`` (reference)."""
     sr, ref_sr = base.sample_rate, other.sample_rate
-    source, reference = audio_io.as_f32(base.mono()), audio_io.as_f32(other.mono())
+    source, reference = _pair_inputs(base, other)
 
     def run(name: Any, params: dict[str, Any] | None = None) -> Any:
         return libsonare.mastering_analyze_pair(
@@ -361,8 +374,9 @@ async def _compare(args: CompareArgs, ctx: ToolContext) -> ToolResult:
         return await _compare_chroma(args, ctx, buffers, warnings)
     if any(b.n_channels > 1 for b in buffers):
         warnings.append(
-            "Meters use every channel; band balance, tempo, key, offset, null residual and "
-            "the pair analyses use mono downmixes."
+            "Meters use every channel, and the pair analyses do when both files are stereo; "
+            "band balance, tempo, key, offset, null residual and any other pair use mono "
+            "downmixes."
         )
     if any(b.duration < MIN_MUSIC_SECONDS for b in buffers):
         warnings.append(
@@ -579,8 +593,7 @@ async def _compare_chroma(
 def _compare_summary(args: CompareArgs, out: dict[str, Any], rows: list[dict[str, Any]]) -> str:
     names = [r["path"].rsplit("/", 1)[-1] for r in rows]
     if args.mode == "reference":
-        # The all-channel integrated loudness, as inputs reports it; the pair analyses
-        # measure mono downmixes.
+        # The all-channel integrated loudness, as inputs reports it.
         pair = out["differences"][0]
         lu = pair["loudness_diff_lu"]
         level = (

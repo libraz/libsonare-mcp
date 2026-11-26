@@ -37,13 +37,81 @@ EXCLUSION_REASONS: dict[str, str] = {
     "engineCounter": "telemetry of a running engine",
     "handleLifecycle": "manages a native handle or live session state rather than doing work",
     "noCoreCapability": "the core only approximates it; the why names the approximation",
-    "numericHelper": "a closed-form numeric conversion with no audio input or output",
+    "numericHelper": "a closed-form numeric conversion or lookup with no audio input or output",
+    "offlineMidiTransform": "a bounded raw-event transform with no raw MIDI tool",
+    "rawMidiEventConstructor": "builds one raw MIDI event of a kind no tool accepts",
 }
 
 FORMS = ("tool", "alias_of", "component_of", "used_by", "excluded")
+OFFLINE_MIDI_TRANSFORMS = frozenset(
+    {"midi_route_events", "midi_cc_learn", "midi_param_to_cc", "MidiRouteResult"}
+)
+RAW_MIDI_EVENT_CONSTRUCTORS = frozenset(
+    {
+        "midi_bank_program",
+        "midi_cc",
+        "midi_channel_pressure",
+        "midi_pitch_bend",
+        "midi_poly_pressure",
+        "midi2_assignable_controller",
+        "midi2_assignable_per_note_controller",
+        "midi2_cc",
+        "midi2_channel_pressure",
+        "midi2_note_off",
+        "midi2_note_on",
+        "midi2_per_note_management",
+        "midi2_per_note_pitch_bend",
+        "midi2_pitch_bend",
+        "midi2_poly_pressure",
+        "midi2_program",
+        "midi2_registered_controller",
+        "midi2_registered_per_note_controller",
+        "midi2_relative_assignable_controller",
+        "midi2_relative_registered_controller",
+    }
+)
 
 # Tools that are part of the surface but whose module may not exist yet.
 PENDING_TOOLS = frozenset({"audio_device"})
+
+# Project inherits most of its public methods from focused mixins. Keep the
+# cross-cutting methods covered by the server visible to the surface check.
+PROJECT_METHODS = frozenset(
+    {
+        "add_automation_lane",
+        "analyze_tempo",
+        "annotate_chords",
+        "annotate_keys",
+        "annotate_sections",
+        "auto_tempo",
+        "automation_lanes",
+        "bounce",
+        "clear_sound_font",
+        "count_in_frames",
+        "destination_instruments",
+        "edit_automation_lane",
+        "end_ppq",
+        "key_annotations",
+        "load_sound_font",
+        "midi_events",
+        "mixer_scene",
+        "position_at_ppq",
+        "remove_automation_lane",
+        "section_annotations",
+        "set_destination_instrument",
+        "set_midi_events",
+        "set_program",
+        "set_mixer_scene",
+        "set_source_audio",
+        "set_track_route",
+        "sound_font_manifest",
+        "sound_font_preset_count",
+        "time_signatures",
+        "unresolved_sound_font_uris",
+    }
+)
+
+REALTIME_ENGINE_METHODS = frozenset({"clear_midi_cc_bindings", "midi_cc_bindings"})
 
 
 def public_surface() -> dict[str, str]:
@@ -69,6 +137,17 @@ def public_surface() -> dict[str, str]:
                     if member.startswith("_"):
                         continue
                     if callable(value) or isinstance(value, (property, staticmethod, classmethod)):
+                        pub[f"{name}.{member}"] = "method"
+                selected = (
+                    PROJECT_METHODS
+                    if name == "Project"
+                    else REALTIME_ENGINE_METHODS
+                    if name == "RealtimeEngine"
+                    else ()
+                )
+                for member in selected:
+                    value = getattr(obj, member, None)
+                    if callable(value) or isinstance(value, property):
                         pub[f"{name}.{member}"] = "method"
         elif callable(obj):
             pub[name] = "function"
@@ -211,6 +290,22 @@ def test_tools_are_known(coverage):
         if e["tool"] not in known
     )
     assert not unknown, f"entries point at tools that are not registered: {unknown}"
+
+
+def test_offline_midi_transform_exclusions_are_scoped(coverage):
+    actual = {
+        name for name, entry in coverage.items() if entry.get("excluded") == "offlineMidiTransform"
+    }
+    assert actual == OFFLINE_MIDI_TRANSFORMS
+
+
+def test_raw_midi_event_constructor_exclusions_are_scoped(coverage):
+    actual = {
+        name
+        for name, entry in coverage.items()
+        if entry.get("excluded") == "rawMidiEventConstructor"
+    }
+    assert actual == RAW_MIDI_EVENT_CONSTRUCTORS
 
 
 def test_aliases_resolve_to_mapped_names(coverage):

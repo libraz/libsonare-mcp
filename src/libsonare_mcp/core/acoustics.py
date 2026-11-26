@@ -1,23 +1,27 @@
-"""Reading a libsonare room estimate whose unmeasured values come back as NaN.
+"""Read optional geometry from a libsonare room estimate.
 
-``estimate_room`` reports a value it could not measure (no fittable decay, silence) as NaN
-rather than refusing. Tools leave such a value out and name it in one warning.
+When the recording has no measurable decay, ``estimate_room`` returns ``None`` for the
+geometry fields. Tools leave those values out and name them in one warning.
 """
 
 from __future__ import annotations
 
-import math
-from typing import Any
+import libsonare
 
 ROOM_FIELDS = ("volume", "length_m", "width_m", "height_m")
 
 
-def unmeasured_room_fields(estimate: Any) -> list[str]:
-    """The :data:`ROOM_FIELDS` of ``estimate`` that are NaN or infinite."""
-    return [name for name in ROOM_FIELDS if not math.isfinite(float(getattr(estimate, name)))]
+def unmeasured_room_fields(estimate: libsonare.RoomEstimate) -> list[str]:
+    """The geometry fields whose measurements are absent."""
+    missing = []
+    for name in ROOM_FIELDS:
+        value = getattr(estimate, name)
+        if value is None:
+            missing.append(name)
+    return missing
 
 
-def room_warning(estimate: Any) -> str | None:
+def room_warning(estimate: libsonare.RoomEstimate) -> str | None:
     """One warning naming the unmeasured room fields, or ``None`` when all were measured."""
     missing = unmeasured_room_fields(estimate)
     if not missing:

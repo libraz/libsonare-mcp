@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
+import libsonare
 import pytest
 
 from libsonare_mcp.core import piece, project_midi, theory_notes
@@ -36,7 +38,7 @@ def test_reference_notes_read_every_track_the_midi_tools_read(monkeypatch: pytes
     )
     events = theory_notes.reference_notes("theory_analyze", "project", Path("x.sonare.json"), False)
     assert sorted(e["pitch"] for e in events) == [60, 64]
-    assert [t.id for t in piece.midi_tracks(fake)] == [1, 2]
+    assert [t.id for t in piece.midi_tracks(cast(libsonare.Project, fake))] == [1, 2]
 
 
 @pytest.mark.parametrize("name", ["A9", "G#9", "Cb-1", "C-2"])

@@ -95,8 +95,8 @@ def melody_smf(path: Path, midis: list[int]) -> str:
     clip = p.add_clip(track, 0.0, beat * len(midis), is_midi=True)
     events = []
     for i, m in enumerate(midis):
-        events.append(libsonare.Project.midi_note_on(i * beat, 0, 0, m, 100))
-        events.append(libsonare.Project.midi_note_off((i + 1) * beat - 0.05, 0, 0, m))
+        events.append(libsonare.midi_note_on(i * beat, 0, 0, m, 100))
+        events.append(libsonare.midi_note_off((i + 1) * beat - 0.05, 0, 0, m))
     p.set_midi_events(clip, sorted(events, key=lambda e: e.ppq))
     path.write_bytes(p.export_smf())
     return str(path)
@@ -355,28 +355,6 @@ async def test_vocal_edit_notes_rejects(call_tool, melody, options, needle) -> N
     assert needle in error_text(result)
 
 
-async def test_vocal_edit_notes_into_project_refuses_without_core(
-    call_tool, melody, fx, tmp_path
-) -> None:
-    if hasattr(libsonare.Project, "add_audio_source"):
-        pytest.skip("this libsonare provides Project.add_audio_source")
-    edits = [{"note_index": 2, "transpose_semitones": 1.0}]
-    data, result = await call_tool(
-        "audio_vocal", {"path": melody, "mode": "editNotes", "edit_notes": {"edits": edits}}
-    )
-    ok(result)
-    song = tmp_path / "song.sonare.json"
-    shutil.copyfile(fx.project_song, song)
-    before = song.read_bytes()
-    op = {"op": "setClipSource", "clip": 1, "path": data["files"][0]["path"]}
-    _, result = await call_tool("project_edit", {"path": str(song), "ops": [op]})
-    text = error_text(result)
-    assert text.startswith("project_edit: ops[0] (setClipSource):")
-    assert "needs libsonare Project.add_audio_source" in text
-    assert song.read_bytes() == before
-
-
-@pytest.mark.needs_core
 async def test_vocal_edit_notes_into_project(call_tool, melody, fx, tmp_path) -> None:
     edits = [{"note_index": 2, "transpose_semitones": 1.0}]
     data, result = await call_tool(

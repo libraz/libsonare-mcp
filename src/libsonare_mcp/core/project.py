@@ -13,36 +13,33 @@ its sha256, never stored. Public API:
 - ``project_midi``: ``inline_parts``, ``build_midi_project``, ``smf_bytes`` (inline tracks to a
   Project / Standard MIDI File) and ``notes``, ``replace_notes``.
 - ``set_tempo_segments_keep_audio``, ``read_tempo``, ``read_time_signatures``.
-- ``bounce(tool, loaded, *, sample_rate=None, instruments=None, options=None) -> ndarray``:
-  render-time bindings by destination, GM fallback bank on every other MIDI destination;
-  ``require_bounce_keyword`` refuses an option this libsonare's ``Project.bounce`` lacks.
+- ``bounce(tool, loaded, *, instruments=None, options=None) -> ProjectBounceResult``:
+  render-time bindings by destination, GM fallback bank on every other MIDI destination.
 - ``sample_bank``, ``set_clip_source``, ``ppq_to_seconds_fn``, ``seconds_to_ppq_fn``.
 - ``write_scene``, ``read_scene``, ``suggest_mix``: the mixer scene document.
 - ``summary``, ``file_sha256``, ``missing_entries_warning``, ``as_record``.
 
-Features whose libsonare entry this libsonare lacks raise ``errors.not_supported`` naming
-the entry; nothing is approximated. Tempo segments use ``start_ppq``, ``tempo_bpm`` and an
+Project operations call the Project API directly. Clip fade and loop fields are guarded
+where those fields are used. Tempo segments use ``start_ppq``, ``tempo_bpm`` and an
 optional ``end_tempo_bpm`` on this side and are converted to the core's keys here only.
 """
 
 from __future__ import annotations
 
 import hashlib
-import inspect
-import json
 import math
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypedDict, cast
 
 import libsonare
 import numpy as np
 
 from . import audio_io, cache, paths
 from ._tempo_map import core_tempo, ppq_to_seconds_fn, seconds_to_ppq_fn
-from .errors import INTERNAL_FIX, ToolError, library_message, not_supported
+from .errors import INTERNAL_FIX, ToolError, library_message
 from .project_midi import (
     DEFAULT_BAR,
     PROGRAM,
@@ -51,7 +48,6 @@ from .project_midi import (
     bar_end_ppq,
     decode,
     is_note,
-    require_entry,
 )
 
 PROJECT_SUFFIX = ".sonare.json"
@@ -66,7 +62,36 @@ SF2_TAIL_SEC = 3.0
 
 RefKind = Literal["audio", "midi", "project"]
 
-_FADE_FIELDS = ("fade_in_length_ppq", "fade_out_length_ppq", "fade_in_curve", "fade_out_curve")
+# Clip row keys, each beside the ProjectClip field it reads.
+_FADE_FIELDS = (
+    ("fade_in_length_ppq", "fade_in_ppq"),
+    ("fade_out_length_ppq", "fade_out_ppq"),
+    ("fade_in_curve", "fade_in_curve"),
+    ("fade_out_curve", "fade_out_curve"),
+)
+
+
+RenderInstrument = (
+    libsonare.SynthPatch
+    | libsonare.BuiltinSynthConfig
+    | libsonare.Sf2InstrumentConfig
+    | libsonare.ProjectSf2InstrumentBinding
+)
+
+
+class BounceOptions(TypedDict, total=False):
+    """Typed Project.bounce options used by project rendering."""
+
+    count_in_bars: int
+    metronome: libsonare.EngineMetronomeConfig
+    controller_profiles: list[libsonare.ProjectControllerProfileBinding]
+    articulations: list[libsonare.ProjectArticulationBinding]
+    num_channels: int
+    total_frames: int
+
+
+# Schema bound for tool validation; Project.set_tempo_segments owns runtime refusal.
+MIN_PROJECT_TEMPO_BPM = 1e-6
 
 
 @dataclass(frozen=True)
@@ -122,18 +147,6 @@ def missing_entries_warning(missing: Sequence[tuple[str, str]]) -> list[str]:
         return []
     parts = ", ".join(f"{what} (needs {entry})" for what, entry in missing)
     return [f"omitted because this libsonare does not provide their reader: {parts}"]
-
-
-def _has_field(record: type, name: str) -> bool:
-    return is_dataclass(record) and any(f.name == name for f in fields(record))
-
-
-def project_entry(where: str, name: str, what: str, owner: Any = None) -> Callable[..., Any]:
-    """``Project.<name>`` of the edited project, or the refusal naming it."""
-    fn = getattr(owner, name, None)
-    if fn is None:
-        raise not_supported(where, what, f"Project.{name}")
-    return fn
 
 
 def project_stem(path: Path) -> str:
@@ -208,6 +221,7 @@ def load(tool: str, path: str | Path, *, full: bool = False) -> LoadedProject:
             "Render the vocal with audio_vocal into its own file and use that file instead."
         )
     _resolve_sources(tool, result.project)
+    _resolve_sound_fonts(tool, result.project)
     return LoadedProject(result.project, resolved, mtime_ns, warnings, full=True)
 
 
@@ -237,12 +251,29 @@ def _resolve_sources(tool: str, project: libsonare.Project) -> None:
                 "new content with project_edit relinkSource on the same path."
             )
         buffer = audio_io.load_audio(tool, str(path))
-        project.set_source_audio(
-            source.id,
-            audio_io.interleave(buffer.channels),
-            buffer.n_channels,
-            buffer.sample_rate,
-        )
+        project.set_source_audio(source.id, buffer.channels, buffer.sample_rate)
+
+
+def _resolve_sound_fonts(tool: str, project: libsonare.Project) -> None:
+    """Load available persisted SoundFonts and leave missing files unresolved."""
+    for uri in project.unresolved_sound_font_uris():
+        path = paths.expand(tool, uri)
+        if not path.is_file():
+            continue
+        try:
+            contents = path.read_bytes()
+        except OSError:
+            continue
+        if not contents:
+            continue
+        try:
+            project.load_sound_font(contents, uri=uri)
+        except libsonare.SonareError as exc:
+            if exc.code not in (
+                libsonare.ErrorCode.INVALID_FORMAT,
+                libsonare.ErrorCode.NOT_SUPPORTED,
+            ):
+                raise
 
 
 def _check_unchanged(tool: str, path: Path, mtime_ns: int | None) -> None:
@@ -257,15 +288,11 @@ def _check_unchanged(tool: str, path: Path, mtime_ns: int | None) -> None:
         )
 
 
-def save(
-    tool: str, loaded: LoadedProject, *, output: str | None = None, overwrite: bool = False
-) -> Path:
-    """Write the project in place, or to ``output`` (which must end in ``.sonare.json``).
-
-    The write goes through a temporary file and ``os.replace``. Writing over the file it was
-    loaded from is refused when that file's ``mtime_ns`` changed since the load; another
-    existing ``output`` needs ``overwrite``.
-    """
+def save_target(
+    tool: str, loaded: LoadedProject, output: str | None, overwrite: bool
+) -> tuple[Path, bool]:
+    """The file ``save`` would write and whether that is the loaded file, refused as ``save``
+    refuses it; a dry run calls this to report the same refusal without writing."""
     if output is None:
         if loaded.path is None:
             raise ToolError(f"{tool}: the project has no file yet. Pass an 'output' path.")
@@ -285,6 +312,19 @@ def save(
             f"{tool}: output {dest} already exists. Pass overwrite: true to replace it, or "
             "choose another 'output'."
         )
+    return dest, in_place
+
+
+def save(
+    tool: str, loaded: LoadedProject, *, output: str | None = None, overwrite: bool = False
+) -> Path:
+    """Write the project in place, or to ``output`` (which must end in ``.sonare.json``).
+
+    The write goes through a temporary file and ``os.replace``. Writing over the file it was
+    loaded from is refused when that file's ``mtime_ns`` changed since the load; another
+    existing ``output`` needs ``overwrite``.
+    """
+    dest, in_place = save_target(tool, loaded, output, overwrite)
     data = loaded.project.to_json_bytes()
 
     def writer(tmp: Path) -> None:
@@ -383,7 +423,7 @@ def set_clip_source(tool: str, project: libsonare.Project, clip_id: int, path: s
     The source keeps the file's absolute path and sha256 and gets its PCM; the clip's length
     follows the new file from the clip's current source offset.
     """
-    add_source = require_entry(tool, project, "add_audio_source", "setClipSource")
+    add_source = project.add_audio_source
     to_sec, to_ppq = ppq_to_seconds_fn(project), seconds_to_ppq_fn(project)
     clip = _clip(project, clip_id)
     resolved = paths.resolve_input(tool, path)
@@ -403,8 +443,7 @@ def set_clip_source(tool: str, project: libsonare.Project, clip_id: int, path: s
     )
     project.set_source_audio(
         source,
-        audio_io.interleave(buffer.channels),
-        buffer.n_channels,
+        buffer.channels,
         buffer.sample_rate,
     )
     project.set_clip_source(clip.id, source)
@@ -449,7 +488,7 @@ def add_midi_clip_from_smf(
     The clip runs to the end of the bar containing the last event.
     """
     scratch = libsonare.Project()
-    read_events = require_entry(tool, scratch, "midi_events", "placing a .mid file as a clip")
+    read_events = scratch.midi_events
     resolved = paths.resolve_input(tool, smf_path)
     scratch.import_smf(resolved.read_bytes())
     tracks = scratch.tracks()
@@ -462,7 +501,9 @@ def add_midi_clip_from_smf(
             )
         clips = [c for c in clips if c.track_id == tracks[smf_track].id]
     events = [
-        libsonare.ProjectMidiEvent(c.start_ppq + e.ppq - c.source_offset_ppq, e.word0, e.word1)
+        libsonare.ProjectMidiEvent(
+            c.start_ppq + e.ppq - c.source_offset_ppq, e.word0, e.word1, e.sysex
+        )
         for c in clips
         for e in read_events(c.id)
     ]
@@ -546,60 +587,34 @@ def _midi_destinations(project: libsonare.Project) -> list[int]:
     )
 
 
-def _persisted_destinations(project: libsonare.Project) -> set[int]:
-    reader = getattr(project, "destination_instruments", None)
-    return set() if reader is None else {int(dst) for dst, _ in reader()}
+def _persisted_instruments(
+    project: libsonare.Project,
+) -> dict[int, libsonare.ProjectDestinationInstrument]:
+    return {
+        int(instrument.destination_id): instrument
+        for instrument in project.destination_instruments()
+    }
 
 
-def _diagnostics(project: libsonare.Project) -> str:
-    result = project.last_bounce_compile_result()
-    if result is None or not result.diagnostics:
-        return "no diagnostics"
-    return "; ".join(
-        f"{d.severity} {d.code}"
-        + (f" (id {d.target_id})" if d.target_id else "")
-        + f": {d.message}"
-        for d in result.diagnostics
-    )
-
-
-_BINDING_KEYWORDS: tuple[tuple[type, str], ...] = (
-    (libsonare.Sf2InstrumentConfig, "sf2_instruments"),
-    (libsonare.BuiltinSynthConfig, "builtin_instruments"),
-)
-
-
-# A render is always stereo.
-RENDER_CHANNELS = 2
-RENDER_FIX = "Shorten the project, or render it at a lower sample rate"
-
-
-def require_bounce_keyword(tool: str, what: str, keyword: str) -> None:
-    """Refuse ``what`` when this libsonare's ``Project.bounce`` has no ``keyword``."""
-    if keyword not in inspect.signature(libsonare.Project.bounce).parameters:
-        raise not_supported(tool, what, f"Project.bounce({keyword}=...)")
-
-
-def render_frames(
-    project: libsonare.Project, sample_rate: int | None, count_in_bars: int | None
-) -> int:
+def render_frames(project: libsonare.Project, count_in_bars: int | None) -> int:
     """Frames of a render: up to the last clip end, any count-in and :data:`SF2_TAIL_SEC`."""
     to_sec = ppq_to_seconds_fn(project)
-    end_ppq = max((c.start_ppq + c.length_ppq for c in project.clips()), default=0.0)
-    count_in = 0.0
-    if count_in_bars:
-        count_in = to_sec(bar_end_ppq(project.time_signatures(), 0.0) * count_in_bars)
-    rate = sample_rate or round(project.sample_rate)
-    return max(1, math.ceil((count_in + to_sec(end_ppq) + SF2_TAIL_SEC) * rate))
+    rate = round(project.sample_rate)
+    count_in = project.count_in_frames(count_in_bars or 0)
+    end_frames = math.ceil((to_sec(project.end_ppq()) + SF2_TAIL_SEC) * rate)
+    return max(1, count_in + end_frames)
+
+
+RENDER_CHANNELS = 2
+RENDER_FIX = "Shorten the project, or render it at a lower sample rate"
 
 
 def _render(
     tool: str,
     project: libsonare.Project,
-    sample_rate: int | None,
-    instruments: Mapping[int, Any] | None = None,
-    options: Mapping[str, Any] | None = None,
-) -> np.ndarray:
+    instruments: Mapping[int, RenderInstrument] | None = None,
+    options: BounceOptions | None = None,
+) -> libsonare.ProjectBounceResult:
     referenced = _referenced_audio_sources(project)
     for source in project.unresolved_audio_sources():
         if source.id in referenced:
@@ -608,53 +623,83 @@ def _render(
                 f"{INTERNAL_FIX}"
             )
     given = dict(instruments or {})
-    persisted = _persisted_destinations(project)
+    persisted = _persisted_instruments(project)
     for dst in _midi_destinations(project):
         if dst not in persisted and dst not in given:
             given[dst] = libsonare.Sf2InstrumentConfig()
-    bindings: dict[str, list[tuple[int, Any]]] = {}
+    synth_bindings: list[libsonare.ProjectInstrumentBinding[libsonare.SynthPatch]] = []
+    builtin_bindings: list[libsonare.ProjectInstrumentBinding[libsonare.BuiltinSynthConfig]] = []
+    sf2_bindings: list[libsonare.ProjectSf2InstrumentBinding] = []
     for dst, config in sorted(given.items()):
-        keyword = next(
-            (k for kind, k in _BINDING_KEYWORDS if isinstance(config, kind)), "synth_instruments"
-        )
-        bindings.setdefault(keyword, []).append((dst, config))
-    opts = dict(options or {})
-    frames = render_frames(project, sample_rate, opts.get("count_in_bars"))
+        if isinstance(config, libsonare.ProjectSf2InstrumentBinding):
+            sf2_bindings.append(config)
+        elif isinstance(config, libsonare.Sf2InstrumentConfig):
+            sf2_bindings.append(
+                libsonare.ProjectSf2InstrumentBinding(instrument=config, destination_id=dst)
+            )
+        elif isinstance(config, libsonare.BuiltinSynthConfig):
+            builtin_bindings.append(
+                libsonare.ProjectInstrumentBinding(instrument=config, destination_id=dst)
+            )
+        else:
+            synth_bindings.append(
+                libsonare.ProjectInstrumentBinding(instrument=config, destination_id=dst)
+            )
+    opts: BounceOptions = {}
+    if options is not None:
+        opts.update(options)
+    frames = render_frames(project, opts.get("count_in_bars"))
     audio_io.check_output_size(tool, "the render", frames, RENDER_CHANNELS, RENDER_FIX)
-    if "sf2_instruments" in bindings and "total_frames" not in opts:
+    persisted_sf2 = any(
+        instrument.kind == "sf2" and dst not in (instruments or {})
+        for dst, instrument in persisted.items()
+    )
+    if (sf2_bindings or persisted_sf2) and "total_frames" not in opts:
         opts["total_frames"] = frames
+    channel_count = opts.setdefault("num_channels", RENDER_CHANNELS)
     try:
-        audio = project.bounce(**bindings, sample_rate=sample_rate, **opts)
+        result = project.bounce(
+            synth_instruments=synth_bindings or None,
+            builtin_instruments=builtin_bindings or None,
+            sf2_instruments=sf2_bindings or None,
+            **opts,
+        )
     except libsonare.SonareError as exc:
+        if exc.reason == "unresolvedSoundFont":
+            raise ToolError(
+                library_message(
+                    tool,
+                    exc,
+                    fix="Restore the file or assign an available SoundFont before rendering.",
+                )
+            ) from exc
         if exc.code is not libsonare.ErrorCode.INVALID_STATE:
             raise
         raise ToolError(
             library_message(
-                f"{tool}: the project could not be compiled for rendering "
-                f"({_diagnostics(project)})",
+                f"{tool}: the project could not be compiled for rendering",
                 exc,
-                fix="Fix or remove the clips, tracks or sources the diagnostics name.",
+                fix="Check the clips, tracks and sources, then retry the render.",
             )
         ) from exc
-    return np.asarray(audio)
+    assert result.channels.shape[0] == channel_count
+    return result
 
 
 def bounce(
     tool: str,
     loaded: LoadedProject,
     *,
-    sample_rate: int | None = None,
-    instruments: Mapping[int, Any] | None = None,
-    options: Mapping[str, Any] | None = None,
-) -> np.ndarray:
-    """Render a fully loaded project to ``(frames, channels)`` float32.
+    instruments: Mapping[int, RenderInstrument] | None = None,
+    options: BounceOptions | None = None,
+) -> libsonare.ProjectBounceResult:
+    """Render a fully loaded project to planar float32 audio.
 
-    ``instruments`` binds a destination to an ``Sf2InstrumentConfig``, a
-    ``BuiltinSynthConfig``, a ``SynthPatch`` or a synth preset name for this render only.
-    Every other MIDI destination without a persisted instrument plays through the
-    SoundFont-less GM fallback bank, voiced by its clips' programs. ``options`` are further
-    ``Project.bounce`` keywords, checked first with :func:`require_bounce_keyword`. A project
-    without clips is refused.
+    ``instruments`` maps destinations to project instrument binding records or typed
+    configurations for this render only. Every other MIDI destination without a persisted
+    instrument plays through the SoundFont-less GM fallback bank, voiced by its clips'
+    programs. ``options`` are further ``Project.bounce`` keywords.
+    A project without clips is refused.
     """
     if not loaded.full:
         raise ToolError(f"{tool}: the project was loaded without its audio. {INTERNAL_FIX}")
@@ -663,7 +708,7 @@ def bounce(
             f"{tool}: the project has no clips, so there is nothing to render. Add clips with "
             "project_edit (addAudioClip or addMidiClip) first."
         )
-    return _render(tool, loaded.project, sample_rate, instruments, options)
+    return _render(tool, loaded.project, instruments, options)
 
 
 def sample_bank(tool: str, zones: Sequence[Mapping[str, Any]]) -> libsonare.SampleBank:
@@ -700,27 +745,29 @@ def sample_bank(tool: str, zones: Sequence[Mapping[str, Any]]) -> libsonare.Samp
 # --- mixer scene -------------------------------------------------------------------------
 
 
-def write_scene(tool: str, project: libsonare.Project, scene: Mapping[str, Any]) -> list[str]:
+def write_scene(
+    tool: str, project: libsonare.Project, scene: libsonare.MixSceneDocument
+) -> list[str]:
     """Check a mixer scene document with the core's scene parser, then store it.
 
     Returns the parser's warnings. A document the parser refuses is not stored.
     """
-    text = json.dumps(scene)
+    document: libsonare.MixSceneDocument = dict(scene)
     try:
-        with libsonare.Mixer.from_json(text, sample_rate=round(project.sample_rate)) as mixer:
+        with libsonare.Mixer(sample_rate=round(project.sample_rate), scene=document) as mixer:
             warnings = [str(w) for w in mixer.scene_warnings()]
+        project.set_mixer_scene(document)
     except libsonare.SonareError as exc:
         raise ToolError(
             library_message(f"{tool}: mixer scene", exc, fix="Fix the scene field it names.")
         ) from exc
-    project.set_mixer_scene_json(text)
     return warnings
 
 
-def read_scene(tool: str, project: libsonare.Project, what: str) -> dict[str, Any]:
-    """The project's current mixer scene document, or the refusal naming the reader."""
-    reader = require_entry(tool, project, "mixer_scene", what)
-    return dict(reader())
+def read_scene(project: libsonare.Project) -> dict[str, Any] | None:
+    """The project's current mixer scene document."""
+    scene = project.mixer_scene()
+    return None if scene is None else dict(scene)
 
 
 def suggest_mix(
@@ -741,33 +788,42 @@ def suggest_mix(
         raise ToolError(
             f"{tool}: the project has no clips, so there is nothing to mix. Add clips first."
         )
+    tempo = project.tempo_segments()
+    tempo_bpm = tempo[0]["bpm"] if tempo else None
     scratch = libsonare.Project.from_json(project.to_json_bytes())
     _resolve_sources(tool, scratch)
+    _resolve_sound_fonts(tool, scratch)
     sample_rate = round(project.sample_rate)
     inputs: list[libsonare.MixAssistantTrack] = []
     for track in tracks:
         for other in tracks:
             scratch.set_track_solo(other.id, other.id == track.id)
         scratch.set_track_mute(track.id, False)
-        audio = _render(tool, scratch, sample_rate)
+        audio = _render(tool, scratch)
         inputs.append(
             libsonare.MixAssistantTrack(
                 id=f"track{track.id}",
-                channels=[np.ascontiguousarray(audio[:, ch]) for ch in range(audio.shape[1])],
+                channels=[
+                    np.ascontiguousarray(audio.channels[ch])
+                    for ch in range(audio.channels.shape[0])
+                ],
                 name=track.name,
-                sample_rate=sample_rate,
+                sample_rate=audio.sample_rate,
             )
         )
-    tempo = project.tempo_segments()
     result = libsonare.mixing_assistant_suggest(
         inputs,
         sample_rate=sample_rate,
         target_track_lufs=target_track_lufs,
-        tempo_bpm=tempo[0]["bpm"] if tempo else None,
+        tempo_bpm=tempo_bpm,
     )
     warnings = write_scene(tool, project, result.scene)
     for track in tracks:
-        project.set_track_route(track.id, channel_strip_ref=f"track{track.id}")
+        project.set_track_route(
+            track.id,
+            channel_strip_ref=f"track{track.id}",
+            output_target=track.output_target or None,
+        )
     return result, warnings
 
 
@@ -795,8 +851,8 @@ def _program(
 def summary(project: libsonare.Project) -> dict[str, Any]:
     """Tracks, clips, sources, tempo, time signatures and markers for ``project_read``.
 
-    Positions are ``*_ppq`` with ``*_sec`` twins on the tempo map. Parts that need a reader
-    this libsonare lacks are omitted and named in ``warnings``.
+    Positions are ``*_ppq`` with ``*_sec`` twins on the tempo map. Clip fade fields are included
+    when ProjectClip exposes them; otherwise the warning names them.
     """
     missing: list[tuple[str, str]] = []
     sec = ppq_to_seconds_fn(project)
@@ -805,15 +861,8 @@ def summary(project: libsonare.Project) -> dict[str, Any]:
     for clip in clips:
         if clip.source_kind == "midi":
             midi_clips.setdefault(clip.track_id, []).append(clip.id)
-    read_events = getattr(project, "midi_events", None)
-    if read_events is None and midi_clips:
-        missing.append(("instrument program", "Project.midi_events"))
-    has_route = _has_field(libsonare.ProjectTrack, "channel_strip_ref")
-    if not has_route:
-        missing.append(("track route", "ProjectTrack.channel_strip_ref"))
-    has_fade = _has_field(libsonare.ProjectClip, "fade_in_length_ppq")
-    if not has_fade:
-        missing.append(("clip fades", "ProjectClip.fade_in_length_ppq"))
+    read_events = project.midi_events
+    bound_instruments = _persisted_instruments(project)
 
     tracks: list[dict[str, Any]] = []
     for track in project.tracks():
@@ -829,14 +878,19 @@ def summary(project: libsonare.Project) -> dict[str, Any]:
         if track.kind == "midi" or track.id in midi_clips:
             row["destination"] = track.midi_destination_id
             instrument: dict[str, Any] = {"kind": "gmDefault"}
-            if read_events is not None:
+            bound = bound_instruments.get(track.midi_destination_id)
+            if bound is not None and (bound.kind != "sf2" or bound.sound_font_uri is not None):
+                instrument["kind"] = bound.kind
+            program = bound.program if bound is not None else None
+            if program is not None:
+                instrument["program"] = program
+            else:
                 instrument["program"] = _program(read_events, midi_clips.get(track.id, []))
             row["instrument"] = instrument
-        if has_route:
-            row["route"] = {
-                "channel_strip_ref": getattr(track, "channel_strip_ref", None),
-                "output_target": getattr(track, "output_target", None),
-            }
+        row["route"] = {
+            "channel_strip_ref": track.channel_strip_ref,
+            "output_target": track.output_target,
+        }
         tracks.append(row)
 
     clip_rows: list[dict[str, Any]] = []
@@ -857,9 +911,8 @@ def summary(project: libsonare.Project) -> dict[str, Any]:
         row["start_sec"] = start
         row["length_sec"] = sec(clip.start_ppq + clip.length_ppq) - start
         row["source_offset_sec"] = sec(clip.start_ppq + clip.source_offset_ppq) - start
-        if has_fade:
-            for name in _FADE_FIELDS:
-                row[name] = getattr(clip, name, None)
+        for key, field in _FADE_FIELDS:
+            row[key] = getattr(clip, field)
         clip_rows.append(row)
 
     referenced = {c.source_id for c in clips}
@@ -913,22 +966,10 @@ def summary(project: libsonare.Project) -> dict[str, Any]:
         "time_signatures": meter,
         "markers": markers,
     }
-    readers = (
-        ("keys", "key_annotations", "key annotations"),
-        ("chords", "chord_annotations", "chord annotations"),
-        ("sections", "section_annotations", "section annotations"),
-        ("automation", "automation_lanes", "automation lanes"),
-    )
-    for key, entry, what in readers:
-        reader = getattr(project, entry, None)
-        if reader is None:
-            missing.append((what, f"Project.{entry}"))
-        else:
-            out[key] = [as_record(r) for r in reader()]
-    scene = getattr(project, "mixer_scene", None)
-    if scene is None:
-        missing.append(("mixer scene", "Project.mixer_scene"))
-    else:
-        out["scene"] = scene()
+    out["keys"] = [as_record(r) for r in project.key_annotations()]
+    out["chords"] = [as_record(r) for r in project.chord_annotations()]
+    out["sections"] = [as_record(r) for r in project.section_annotations()]
+    out["automation"] = [as_record(r) for r in project.automation_lanes()]
+    out["scene"] = project.mixer_scene()
     out["warnings"] = missing_entries_warning(missing)
     return out

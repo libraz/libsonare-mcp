@@ -42,7 +42,7 @@ from ..core.piece import (
     write_target,
 )
 from ..core.pitch import PITCH_CLASS_NAMES, note_name
-from ..core.project import MAX_TEMPO_BPM, PROJECT_SUFFIX, project_file, save
+from ..core.project import MAX_TEMPO_BPM, MIN_PROJECT_TEMPO_BPM, PROJECT_SUFFIX, project_file, save
 from ..core.project_midi import replace_notes
 from ..core.schema import (
     DEFAULT_VELOCITY,
@@ -326,7 +326,7 @@ class SetTempoOp(StrictModel):
 
     op: Literal["setTempo"] = Field(description="Operation name: 'setTempo'.")
     tempo_bpm: float = Field(
-        gt=0,
+        ge=MIN_PROJECT_TEMPO_BPM,
         le=MAX_TEMPO_BPM,
         allow_inf_nan=False,
         description="Quarter notes per minute for the whole piece, whatever 'track' selects.",

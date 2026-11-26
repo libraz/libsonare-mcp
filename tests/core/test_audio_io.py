@@ -249,7 +249,9 @@ def test_sample_rate_below_minimum(tmp_path: Path, sr: int) -> None:
 def test_sample_rate_edges(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ok = write(tmp_path / "ok.wav", stereo(0.1, 8000), 8000, subtype="PCM_16")
     assert audio_io.load_audio("t", str(ok)).sample_rate == 8000
-    monkeypatch.setattr(audio_io, "_decode_libsonare", lambda tool, path: (stereo(0.01), 384001))
+    monkeypatch.setattr(
+        audio_io, "_decode_libsonare", lambda tool, path: (stereo(0.01), 384001, {})
+    )
     high = write(tmp_path / "high.wav", stereo(0.1), subtype="PCM_16")
     with pytest.raises(ToolError, match="384001 Hz"):
         audio_io.load_audio("t", str(high))
@@ -321,7 +323,7 @@ def test_slice_mono_and_sonare(tmp_path: Path) -> None:
     assert isinstance(audio, libsonare.Audio) and audio.sample_rate == SR
 
 
-def test_tags_are_read_for_tag_formats_only(tmp_path: Path) -> None:
+def test_tags_are_read_from_every_decoder_route(tmp_path: Path) -> None:
     for name, kwargs in [("t.flac", {}), ("t.mp3", {"format": "MP3"})]:
         path = tmp_path / name
         with sf.SoundFile(path, "w", SR, 2, **kwargs) as handle:
@@ -332,7 +334,9 @@ def test_tags_are_read_for_tag_formats_only(tmp_path: Path) -> None:
         "title": "Song",
         "artist": "Me",
     }
-    assert dict(audio_io.load_audio("t", str(tmp_path / "t.mp3")).info.tags) == {}
+    mp3 = audio_io.load_audio("t", str(tmp_path / "t.mp3")).info
+    assert mp3.route == "libsonare"
+    assert dict(mp3.tags) == {"title": "Song", "artist": "Me"}
 
 
 # --- write arguments ------------------------------------------------------------------------

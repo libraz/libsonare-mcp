@@ -6,8 +6,8 @@ stopped. Only processes this module started are tracked and stopped; a server re
 orphans earlier players, and they are then out of reach. The agent cannot hear the output.
 
 audio_device: bounded device calls (list, record, capture MIDI, live-through). Every call
-returns when its duration is over; no handle outlives it. The backend is checked at call time
-and the call is refused with ``not_supported`` while this libsonare lacks it.
+returns when its duration is over; no handle outlives it. This server validates requests and
+dry runs, but does not yet open hardware devices.
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
 
-import libsonare
 import soundfile as sf
 from pydantic import Field, model_validator
 
@@ -36,7 +35,7 @@ from ..core.catalog import (
     check_voice_changer,
     validate_chain,
 )
-from ..core.errors import ToolError, not_supported
+from ..core.errors import ToolError
 from ..core.piece import check_mid_name
 from ..core.response import num
 from ..core.schema import DetailArgs, Fixtures, ToolContext, ToolDef, ToolResult
@@ -359,27 +358,6 @@ class DeviceArgs(audio_write.AudioWriteArgs, DetailArgs):
         return self
 
 
-def _has(dotted: str) -> bool:
-    target: Any = libsonare
-    for part in dotted.split("."):
-        target = getattr(target, part, None)
-        if target is None:
-            return False
-    return True
-
-
-# Python entries each op needs, in the order they are checked.
-_DEVICE_ENTRIES: dict[str, tuple[tuple[str, ...], str]] = {
-    "listDevices": (
-        ("LiveSession.audio_devices", "LiveSession.midi_sources"),
-        "listing audio and MIDI devices",
-    ),
-    "record": (("LiveSession", "LiveSession.audio_devices"), "recording an audio input"),
-    "captureMidi": (("LiveSession", "LiveSession.captured_midi"), "capturing MIDI input"),
-    "liveThrough": (("LiveSession", "LiveSession.audio_devices"), "live-through processing"),
-}
-
-
 def _check_output(args: DeviceArgs) -> dict[str, Any] | None:
     """Validate the output path now, so a bad one fails before any device is touched.
 
@@ -429,14 +407,7 @@ async def _device(args: DeviceArgs, ctx: ToolContext) -> ToolResult:
                 "warnings": plan.get("warnings", []) if plan else [],
             }
         )
-    entries, what = _DEVICE_ENTRIES[args.op]
-    for entry in entries:
-        if not _has(entry):
-            raise not_supported(DEVICE_TOOL, what, entry)
-    raise ToolError(
-        f"{DEVICE_TOOL}: libsonare provides the device entries, but this server does not drive "
-        "them yet. Update libsonare-mcp."
-    )
+    raise ToolError(f"{DEVICE_TOOL}: this server does not drive hardware devices yet.")
 
 
 def _device_probe(fx: Fixtures) -> dict[str, Any]:

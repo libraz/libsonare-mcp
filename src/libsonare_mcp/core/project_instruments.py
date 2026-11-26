@@ -48,8 +48,8 @@ PATCH_HELP = (
 )
 
 
-class SynthInstrument(StrictModel):
-    """A libsonare synth: a preset, a patch, or a preset with patch overrides."""
+class _SynthInstrumentFields(StrictModel):
+    """Fields shared by a persistent synth and a render-only synth."""
 
     kind: Literal["synth"] = Field(description="'synth'.")
     preset: str | None = Field(
@@ -58,6 +58,11 @@ class SynthInstrument(StrictModel):
         "plain patch.",
     )
     patch: dict[str, Any] | None = Field(default=None, description=PATCH_HELP)
+
+
+class SynthInstrument(_SynthInstrumentFields):
+    """A render-only libsonare synth with optional performance settings."""
+
     controller_profile: str | None = Field(
         default=None,
         description="How performance controllers drive the synth: 'gm', 'breath', "
@@ -67,6 +72,10 @@ class SynthInstrument(StrictModel):
         default=None,
         description="Voice allocation: 'poly', 'monoRetrigger' or 'monoLegato'.",
     )
+
+
+class PersistedSynthInstrument(_SynthInstrumentFields):
+    """A synth configuration stored on a project destination."""
 
 
 class BuiltinInstrument(StrictModel):
@@ -162,13 +171,19 @@ Instrument = Annotated[
     GmDefaultInstrument | SynthInstrument | BuiltinInstrument | Sf2Instrument | SamplerInstrument,
     Field(discriminator="kind"),
 ]
+PersistedInstrument = Annotated[
+    GmDefaultInstrument | PersistedSynthInstrument | BuiltinInstrument | Sf2Instrument,
+    Field(discriminator="kind"),
+]
 
 
 _PATCH_FIXED = ("preset", "sample_bank", "sample_set", "mod_routings")
 
 
-def _patch(where: str, preset: str | None, overrides: dict[str, Any] | None, **fixed: Any) -> Any:
-    """A synth preset name, or a SynthPatch of the preset with ``overrides`` and ``fixed``."""
+def _patch(
+    where: str, preset: str | None, overrides: dict[str, Any] | None, **fixed: Any
+) -> libsonare.SynthPatch:
+    """A SynthPatch of the preset with ``overrides`` and ``fixed``."""
     if preset is not None:
         preset = catalog.require_name(where, "synth preset", preset, catalog.synth_preset_names())
     given = dict(overrides or {})
@@ -179,16 +194,16 @@ def _patch(where: str, preset: str | None, overrides: dict[str, Any] | None, **f
             f"{where}: patch has no field '{unknown[0]}'. Use SynthPatch field names such as "
             f"waveform, cutoff_hz or amp_release_ms ({', '.join(_PATCH_FIXED)} are not set here)."
         )
-    if preset is not None and not given and not fixed:
-        return preset
     return libsonare.SynthPatch(preset=preset, **given, **fixed)
 
 
-def instrument_config(where: str, spec: Any, stack: ExitStack) -> Any:
+def instrument_config(
+    where: str, spec: Any, stack: ExitStack
+) -> libsonare.SynthPatch | libsonare.BuiltinSynthConfig | libsonare.Sf2InstrumentConfig:
     """The core config one instrument spec binds; a sample bank is closed by ``stack``."""
     if isinstance(spec, GmDefaultInstrument):
         return libsonare.Sf2InstrumentConfig()
-    if isinstance(spec, SynthInstrument):
+    if isinstance(spec, (SynthInstrument, PersistedSynthInstrument)):
         return _patch(where, spec.preset, spec.patch)
     if isinstance(spec, BuiltinInstrument):
         return libsonare.BuiltinSynthConfig(

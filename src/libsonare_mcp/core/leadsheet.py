@@ -4,12 +4,14 @@
 tool that reads musical context from a file, so a tempo is derived one way only.
 
 - Audio: the tempo map is what ``Project.auto_tempo`` installs on a scratch Project (its
-  candidates from ``Project.analyze_tempo``); the key is the full ``analyze`` result's, ranked
+  candidates from ``Project.analyze_tempo``); with meter wanted it installs the meter too, whose
+  ``start_ppq`` carries the downbeat's phase, and without it the map opens with a lead-in that
+  puts the detected beats on integer PPQs. The key is the full ``analyze`` result's, ranked
   first, ahead of the ``detect_key_candidates`` chroma ranking; chords come from
-  ``detect_chords``, meter and sections from ``analyze``. ``tempo_candidates``,
-  ``full_analysis`` and ``ranked_keys`` are the shared calls, so ``audio_analyze`` reports the
-  same tempo and key. Segments carry ``*_sec`` and, when this libsonare converts seconds to
-  PPQ, ``*_ppq`` too.
+  ``detect_chords``, sections (and the meter when tempo is not derived) from ``analyze``.
+  ``tempo_candidates``, ``full_analysis`` and ``ranked_keys`` are the shared calls, so
+  ``audio_analyze`` reports the same tempo and key. Segments carry ``*_sec`` and, when this
+  libsonare converts seconds to PPQ, ``*_ppq`` too.
 - SMF: tempo map and meter from a scratch ``Project.import_smf``.
 - Project: tempo map and meter from the project; annotations through the project's readers.
 
@@ -183,10 +185,13 @@ def _from_audio(
     mono, sr = buffer.mono(), buffer.sample_rate
     scratch = libsonare.Project()
     scratch.set_sample_rate(sr)
-    analysis = full_analysis(mono, sr) if {"meter", "sections", "key"} & set(wanted) else None
+    with_tempo = "tempo" in wanted
+    with_meter = "meter" in wanted
+    needs_analysis = "sections" in wanted or "key" in wanted or (with_meter and not with_tempo)
+    analysis = full_analysis(mono, sr) if needs_analysis else None
     out: dict[str, Any] = {}
     confidence: dict[str, float] = {}
-    if "tempo" in wanted:
+    if with_tempo:
         tempo_rows = tempo_candidates(mono, sr)
         if not 0 <= tempo_candidate < len(tempo_rows):
             raise ToolError(
@@ -194,25 +199,33 @@ def _from_audio(
                 f"so tempo_candidate {tempo_candidate} does not exist. Pass a smaller "
                 "tempo_candidate, or give the tempo explicitly with tempo_bpm."
             )
-        scratch.auto_tempo(mono, sr, candidate_index=tempo_candidate)
+        scratch.auto_tempo(
+            mono,
+            sr,
+            candidate_index=tempo_candidate,
+            apply_time_signatures=with_meter,
+        )
         out["tempo_candidates"] = tempo_rows
         out["tempo_segments"] = _audio_ppq(project.read_tempo(scratch))
         confidence["tempo"] = tempo_rows[tempo_candidate]["confidence"]
         beats = libsonare.detect_beats(mono, sr)
         out["first_beat_sec"] = float(beats[0]) if len(beats) else None
-    to_ppq = project.seconds_to_ppq_fn(scratch) if "tempo" in wanted else None
-    if analysis is not None:
-        if "meter" in wanted:
+    to_ppq = project.seconds_to_ppq_fn(scratch) if with_tempo else None
+    if with_meter:
+        if with_tempo:
+            out["time_signatures"] = _audio_ppq(project.read_time_signatures(scratch))
+        else:
+            assert analysis is not None
             meter = analysis.time_signature
             out["time_signatures"] = (
                 {"start_ppq": 0.0, "numerator": meter.numerator, "denominator": meter.denominator},
             )
-        if "sections" in wanted:
-            sections = [
-                {"start_sec": s.start_sec, "end_sec": s.end_sec, "label": s.name, "type": s.type}
-                for s in analysis.sections
-            ]
-            out["section_segments"] = _timed(sections, to_ppq)
+    if analysis is not None and "sections" in wanted:
+        sections = [
+            {"start_sec": s.start_sec, "end_sec": s.end_sec, "label": s.name, "type": s.type}
+            for s in analysis.sections
+        ]
+        out["section_segments"] = _timed(sections, to_ppq)
     if "key" in wanted:
         keys = list(
             ranked_keys(mono, sr, cast(libsonare.AnalysisResult, analysis))[:KEY_CANDIDATES]
@@ -262,24 +275,14 @@ def _from_smf(path: Path, wanted: tuple[Component, ...]) -> Leadsheet:
     return Leadsheet("midi", path, warnings=warnings, **_maps(scratch, wanted))
 
 
-_ANNOTATION_READERS: tuple[tuple[Component, str, str], ...] = (
-    ("key", "key_segments", "key_annotations"),
-    ("chords", "chord_segments", "chord_annotations"),
-    ("sections", "section_segments", "section_annotations"),
-)
-
-
 def _from_project(tool: str, path: Path, wanted: tuple[Component, ...]) -> Leadsheet:
     loaded = project.load(tool, path)
-    out = _maps(loaded.project, wanted)
-    missing: list[tuple[str, str]] = []
-    for component, name, entry in _ANNOTATION_READERS:
-        if component not in wanted:
-            continue
-        reader = getattr(loaded.project, entry, None)
-        if reader is None:
-            missing.append((f"{component} annotations", f"Project.{entry}"))
-        else:
-            out[name] = tuple(project.as_record(r) for r in reader())
-    warnings = (*loaded.warnings, *project.missing_entries_warning(missing))
-    return Leadsheet("project", path, warnings=warnings, **out)
+    source = loaded.project
+    out = _maps(source, wanted)
+    if "key" in wanted:
+        out["key_segments"] = tuple(project.as_record(r) for r in source.key_annotations())
+    if "chords" in wanted:
+        out["chord_segments"] = tuple(project.as_record(r) for r in source.chord_annotations())
+    if "sections" in wanted:
+        out["section_segments"] = tuple(project.as_record(r) for r in source.section_annotations())
+    return Leadsheet("project", path, warnings=loaded.warnings, **out)

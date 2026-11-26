@@ -292,14 +292,19 @@ def _preview(buffer: audio_io.AudioBuffer, names: list[str]) -> list[dict[str, A
             "target_lufs": targets[item.name][0],
             "ceiling_dbtp": targets[item.name][1],
             "normalization_gain_db": num(item.normalization_gain_db, 2),
-            "true_peak_after_gain_dbtp": num(item.true_peak_dbtp + item.normalization_gain_db, 2),
+            "true_peak_after_gain_dbtp": num(
+                item.true_peak_dbtp + item.normalization_gain_db
+                if item.normalization_gain_db is not None
+                else None,
+                2,
+            ),
             "ceiling_risk": bool(item.ceiling_risk),
         }
         for item in preview.platforms
     ]
 
 
-def _program_lufs(buffer: audio_io.AudioBuffer, inter: Any) -> float:
+def _program_lufs(buffer: audio_io.AudioBuffer, inter: Any) -> float | None:
     """Integrated loudness as the playback renderer's meter reads it, fed one second at a time."""
     meter = libsonare.PlaybackLoudnessMeter(
         num_channels=buffer.n_channels, sample_rate=buffer.sample_rate
@@ -308,7 +313,7 @@ def _program_lufs(buffer: audio_io.AudioBuffer, inter: Any) -> float:
         step = buffer.sample_rate * buffer.n_channels
         for start in range(0, inter.size, step):
             meter.push_interleaved(inter[start : start + step])
-        return float(meter.integrated_lufs)
+        return meter.integrated_lufs
     finally:
         meter.close()
 

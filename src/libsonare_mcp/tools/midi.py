@@ -10,7 +10,7 @@ tempo map. A note is ``{pitch, start_ppq, length_ppq, velocity, channel}``.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +39,7 @@ from ..core.piece import (
 )
 from ..core.pitch import note_name
 from ..core.project import (
+    MIN_PROJECT_TEMPO_BPM,
     default_meter,
     default_tempo,
     load,
@@ -46,6 +47,7 @@ from ..core.project import (
     project_stem,
     reference_kind,
 )
+from ..core.project_midi import bar_length_ppq, meter_with_lead_in, pickup_start_ppq
 from ..core.response import page
 from ..core.schema import (
     MAX_LIMIT,
@@ -82,9 +84,14 @@ class TempoSegment(StrictModel):
     """One tempo segment."""
 
     start_ppq: float = Field(ge=0, description="Start in quarter notes; the first must be 0.")
-    tempo_bpm: float = Field(gt=0, le=1000, description="Quarter notes per minute.")
+    tempo_bpm: float = Field(
+        ge=MIN_PROJECT_TEMPO_BPM, le=1000, description="Quarter notes per minute."
+    )
     end_tempo_bpm: float | None = Field(
-        default=None, gt=0, le=1000, description="Tempo at the segment end for a ramp."
+        default=None,
+        ge=MIN_PROJECT_TEMPO_BPM,
+        le=1000,
+        description="Tempo at the segment end for a ramp.",
     )
 
 
@@ -94,11 +101,15 @@ class MeterSegment(TimeSignature):
     start_ppq: float = Field(ge=0, description="Start in quarter notes; the first must be 0.")
 
 
-def _bar_beat(meter: Sequence[dict[str, float | int]], ppq: float) -> tuple[int, float]:
-    """1-based bar and 1-based beat in the meter's own unit (the 3 of 6/8 is an eighth)."""
-    bars_before = 0.0
+def _bar_beat(meter: Sequence[Mapping[str, float | int]], ppq: float) -> tuple[int, float]:
+    """1-based bar and 1-based beat in the meter's own unit (the 3 of 6/8 is an eighth).
+
+    The incomplete opening bar, if any, is bar 0.
+    """
+    bars_before = -1.0 if pickup_start_ppq(meter) < 0 else 0.0
+    meter = meter_with_lead_in(meter)
     for k, sig in enumerate(meter):
-        bar = float(sig["numerator"]) * 4.0 / float(sig["denominator"])
+        bar = bar_length_ppq(sig)
         nxt = float(meter[k + 1]["start_ppq"]) if k + 1 < len(meter) else math.inf
         if ppq < nxt - 1e-9:
             into = (ppq - float(sig["start_ppq"])) / bar
@@ -154,7 +165,7 @@ async def _read(args: MidiReadInput, ctx: ToolContext) -> ToolResult:
         if full:
             bar, beat = _bar_beat(piece.meter, row["start_ppq"])
             row["name"] = (
-                libsonare.Project.gm_drum_name(row["pitch"]) if row["track"] in drums else None
+                libsonare.gm_drum_name(row["pitch"]) if row["track"] in drums else None
             ) or note_name(row["pitch"])
             row["bar"], row["beat"] = bar, beat
             row["start_sec"] = round(float(to_sec(row["start_ppq"])), 4)

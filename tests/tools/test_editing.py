@@ -25,7 +25,8 @@ import pytest
 import soundfile as sf
 
 from libsonare_mcp.core import response
-from libsonare_mcp.tools import editing, splitting
+from libsonare_mcp.core.audio_io import AudioBuffer, AudioInfo
+from libsonare_mcp.tools import editing, repair, splitting
 from libsonare_mcp.tools import generate as generate_tool
 
 pytestmark = pytest.mark.anyio
@@ -1063,6 +1064,16 @@ async def test_generate_room_ir_like_a_silent_take_is_refused(tmp_path, call_too
     assert result.is_error
     text = error_text(result)
     assert "no measurable dimensions" in text and '"like"' in text
+
+
+def test_room_dereverb_keeps_defaults_but_omits_unmeasured_values() -> None:
+    silence = np.zeros(48000, dtype=np.float32)
+    buffer = AudioBuffer(silence.reshape(1, -1), 48000, AudioInfo(path=None, format="wav"))
+    stages, room = repair._room_dereverb([libsonare.DereverbStage()], buffer, [])
+
+    assert stages[0].t60_sec == pytest.approx(0.4)
+    assert stages[0].late_delay_ms == pytest.approx(50.0)
+    assert room == {"confidence": 0.0}
 
 
 @pytest.mark.parametrize("feature", ["stft", "mel", "mfcc", "cqt", "vqt"])

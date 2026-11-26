@@ -27,6 +27,16 @@ MODULES = (
 ROOTS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 
+async def test_analyze_silent_dynamics_omits_unmeasured_values(tmp_path, call_tool) -> None:
+    path = tmp_path / "silence.wav"
+    sf.write(path, np.zeros(48000, dtype=np.float32), 48000)
+    data, result = await call_tool("audio_analyze", {"path": str(path), "aspects": ["dynamics"]})
+    assert not result.is_error, data
+    dynamics = data["dynamics"]
+    assert {"dynamic_range_db", "crest_factor", "loudness_range_lu"}.isdisjoint(dynamics)
+    assert dynamics["peak_db"] is None and dynamics["rms_db"] is None
+
+
 def _parse_symbol(symbol: str) -> tuple[int, str]:
     """Root pitch class and triad family (maj/min/dim/aug) of a chord symbol."""
     match = re.match(r"^([A-G])([#b]?)(.*)$", symbol)

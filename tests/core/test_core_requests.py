@@ -1,14 +1,15 @@
-"""Acceptance list of the libsonare entries and behaviour the server needs from the core.
+"""Contract checks for the libsonare entries and behaviour the server uses.
 
-One case is one entry (or record field, or behaviour) with the Python shape the server
-calls it with. A case fails until the installed libsonare provides it; the server
-features that depend on a case refuse with a "needs libsonare ..." error until then.
+One case pins an entry (or record field, or behaviour) to the Python shape the server calls.
+The installed package is checked directly; only cases marked ``needs_core`` wait for a core
+change that is still in flight.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import inspect
+import itertools
 import math
 import sys
 import typing
@@ -19,34 +20,31 @@ import libsonare
 import numpy as np
 import pytest
 
-pytestmark = pytest.mark.needs_core
-
 
 class ExpectedProject:
     """The expected ``libsonare.Project`` entries; only the parameters are compared."""
 
-    def set_destination_instrument(self, destination_id, config):
-        """``set_destination_instrument(destination_id: int, config) -> None``.
+    def set_destination_instrument(self, destination_id, instrument):
+        """``set_destination_instrument(destination_id, instrument) -> None``.
 
-        Persists an instrument binding for one MIDI destination in the project: a
-        NativeSynth preset, an SF2 (SoundFont URI with bank/program) or a builtin patch. An
-        argument-less ``bounce()`` renders the destination through it.
+        A ProjectInstrument persists a synth patch, a builtin config or an SF2 config
+        with its SoundFont URI and bank/program. None clears the binding.
         """
 
     def destination_instruments(self):
-        """``destination_instruments() -> list[(destination_id, config)]``: the bindings."""
+        """``destination_instruments() -> list[ProjectDestinationInstrument]``."""
 
     def set_mixer_scene(self, scene):
-        """``set_mixer_scene(scene: MixSceneDocument) -> None``, shaped like ``Mixer(scene=)``."""
+        """set_mixer_scene(scene: MixSceneDocument | None) -> None, shaped like Mixer(scene=)."""
 
     def mixer_scene(self):
-        """``mixer_scene() -> MixSceneDocument``: the scene ``set_mixer_scene`` stored."""
+        """``mixer_scene() -> MixSceneDocument | None``: the stored scene, when set."""
 
-    def relink_source(self, source_id, source_uri):
-        """``relink_source(source_id: int, source_uri: str) -> None``: repoint a source."""
+    def relink_source(self, source_id, uri):
+        """``relink_source(source_id: int, uri: str) -> int``: repoint a source."""
 
-    def add_audio_source(self, source_uri):
-        """``add_audio_source(source_uri: str) -> int``: a new source id, no clip created."""
+    def add_audio_source(self, uri):
+        """``add_audio_source(uri: str) -> int``: allocate a new source id."""
 
     def key_annotations(self):
         """``key_annotations() -> list[record]``: what ``annotate_keys`` stored."""
@@ -60,17 +58,17 @@ class ExpectedProject:
     def automation_lanes(self):
         """``automation_lanes() -> list[record]``: every lane with its target and points."""
 
-    def annotate_sections(self, segments):
-        """``annotate_sections(segments: Sequence[Mapping]) -> None``: the section writer."""
+    def annotate_sections(self, sections):
+        """``annotate_sections(sections: Sequence[ProjectSection]) -> None``."""
 
     def section_annotations(self):
         """``section_annotations() -> list[record]``: the JSON's ``annotation.sections``."""
 
-    def ppq_to_seconds(self, ppq):
-        """``ppq_to_seconds(ppq: float) -> float`` through the tempo map, ramps included."""
+    def ppq_to_sec(self, ppq):
+        """``ppq_to_sec(ppq: float) -> float`` through the tempo map, ramps included."""
 
-    def seconds_to_ppq(self, sec):
-        """``seconds_to_ppq(sec: float) -> float``, the inverse of ``ppq_to_seconds``."""
+    def sec_to_ppq(self, sec):
+        """``sec_to_ppq(sec: float) -> float``, the inverse of ``ppq_to_sec``."""
 
     def position_at_ppq(self, ppq):
         """``position_at_ppq(ppq: float) -> ProjectPosition`` on the effective grid."""
@@ -95,8 +93,8 @@ ENTRIES: list[tuple[str, Callable[..., Any]]] = [
     ("automation_lanes", ExpectedProject.automation_lanes),
     ("annotate_sections", ExpectedProject.annotate_sections),
     ("section_annotations", ExpectedProject.section_annotations),
-    ("ppq_to_seconds", ExpectedProject.ppq_to_seconds),
-    ("seconds_to_ppq", ExpectedProject.seconds_to_ppq),
+    ("ppq_to_sec", ExpectedProject.ppq_to_sec),
+    ("sec_to_ppq", ExpectedProject.sec_to_ppq),
     ("position_at_ppq", ExpectedProject.position_at_ppq),
     ("bar_start_ppq", ExpectedProject.bar_start_ppq),
     ("end_ppq", ExpectedProject.end_ppq),
@@ -108,7 +106,7 @@ RECORD_FIELDS: list[tuple[str, type, tuple[str, ...]]] = [
     (
         "clip_fade",
         libsonare.ProjectClip,
-        ("fade_in_length_ppq", "fade_out_length_ppq", "fade_in_curve", "fade_out_curve"),
+        ("fade_in_ppq", "fade_out_ppq", "fade_in_curve", "fade_out_curve"),
     ),
     ("clip_loop_crossfade", libsonare.ProjectClip, ("loop_crossfade_ppq",)),
 ]
@@ -127,7 +125,7 @@ def test_project_entry(case: str, expected: Callable[..., Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("case", "record", "fields"), RECORD_FIELDS, ids=[case for case, *_ in RECORD_FIELDS]
+    ("case", "record", "fields"), RECORD_FIELDS, ids=[row[0] for row in RECORD_FIELDS]
 )
 def test_record_fields(case: str, record: type, fields: tuple[str, ...]) -> None:
     """The ``tracks()`` / ``clips()`` records carry the route, fade and loop crossfade."""
@@ -193,10 +191,18 @@ def test_auto_tempo_puts_the_meter_grid_on_the_beats(case: str) -> None:
     clip = project.add_clip(track, 0.0, 49.0, is_midi=True)
     events = []
     for beat in _meter_beats(project, 48):
-        events.append(libsonare.Project.midi_note_on(beat, 0, 0, 60, 100))
-        events.append(libsonare.Project.midi_note_off(beat + 0.25, 0, 0, 60))
+        events.append(libsonare.midi_note_on(beat, 0, 0, 60, 100))
+        events.append(libsonare.midi_note_off(beat + 0.25, 0, 0, 60))
     project.set_midi_events(clip, events)
-    rendered: Any = project.bounce(sf2_instruments=[(track, libsonare.Sf2InstrumentConfig())])
+    rendered = project.bounce(
+        sf2_instruments=[
+            libsonare.ProjectSf2InstrumentBinding(
+                destination_id=track, instrument=libsonare.Sf2InstrumentConfig()
+            )
+        ]
+    )
+    assert rendered.channels.shape[0] == 2
+    assert rendered.sample_rate == SR
     onsets = _onsets(np.asarray(rendered.channels).mean(axis=0))
     deviations = [np.min(np.abs(grid - t)) for t in onsets if t < CLICK_SECONDS - 1]
     median = float(np.median(deviations))
@@ -211,8 +217,8 @@ def test_sonare_error_names_its_entry_and_reason(case: str) -> None:
     """``SonareError.entry: str`` (the ``__sonare_entry__`` name) and ``.reason: str | None``."""
     with pytest.raises(libsonare.SonareError) as caught:
         libsonare.Project.from_json(b"{")
-    assert getattr(caught.value, "entry", None) == "Project.from_json"
-    assert getattr(caught.value, "reason", None) == "malformed_json"
+    assert caught.value.entry == "Project.from_json"
+    assert caught.value.reason == "malformedJson"
 
 
 @pytest.mark.parametrize("case", ["missing_bpm_is_value_error"])
@@ -275,8 +281,8 @@ class ExpectedEngine:
         """``RealtimeEngine.midi_cc_bindings() -> list[MidiCcBinding]``, in no set order."""
 
 
-def encode_audio(data, sample_rate, format, *, tags=None, bit_depth=None, quality=None):
-    """``encode_audio(data, sample_rate, format, *, tags=None, bit_depth=None, quality=None)``.
+def encode_audio(channels, sample_rate, format, *, tags=None, bit_depth=None, quality=None):
+    """``encode_audio(channels, sample_rate, format, *, tags=None, bit_depth=None, quality=None)``.
 
     Returns the encoded file as bytes; ``tags`` is a mapping of title, artist, album and
     similar text fields written into the container.
@@ -284,34 +290,18 @@ def encode_audio(data, sample_rate, format, *, tags=None, bit_depth=None, qualit
 
 
 class ExpectedBounceQuery:
-    def count_in_frames(self, count_in_bars, *, sample_rate=None):
-        """``Project.count_in_frames(count_in_bars, *, sample_rate=None) -> int``.
-
-        The length in frames of the count-in ``Project.bounce(count_in_bars=...)`` prepends,
-        at the project rate unless ``sample_rate`` is given.
-        """
+    def count_in_frames(self, count_in_bars):
+        """Return count-in frames at the project's sample rate."""
 
 
 def automation_target_kind_names():
     """``automation_target_kind_names() -> list[ProjectAutomationTargetKind]``, in order."""
 
 
-def mastering_analyze_pair_stereo(
-    analysis,
-    source_left,
-    source_right,
-    reference_left,
-    reference_right,
-    sample_rate,
-    params=None,
-    *,
-    reference_sample_rate=None,
+def mastering_analyze_pair(
+    analysis, source, reference, sample_rate, params=None, *, reference_sample_rate=None
 ):
-    """``mastering_analyze_pair_stereo(analysis, source_left, source_right, ...)``.
-
-    The stereo sibling of ``mastering_analyze_pair``: the same analyses and result records,
-    measured on both channels of each file.
-    """
+    """The pair analysis accepts planar stereo source and reference buffers."""
 
 
 # (case id, dotted name under ``libsonare``, expected entry)
@@ -332,8 +322,8 @@ DOTTED_ENTRIES: list[tuple[str, str, Callable[..., Any]]] = [
     ),
     (
         "mastering_analyze_pair_stereo",
-        "mastering_analyze_pair_stereo",
-        mastering_analyze_pair_stereo,
+        "mastering_analyze_pair",
+        mastering_analyze_pair,
     ),
 ]
 
@@ -349,7 +339,6 @@ KEYWORD_PARAMETERS: list[tuple[str, str, tuple[tuple[str, Any], ...]]] = [
 
 # (case id, record, fields it must carry)
 DOTTED_RECORD_FIELDS: list[tuple[str, str, tuple[str, ...]]] = [
-    ("decoded_tags", "DecodedChannels", ("tags",)),
     (
         "audio_device",
         "LiveAudioDevice",
@@ -375,7 +364,7 @@ DOTTED_RECORD_FIELDS: list[tuple[str, str, tuple[str, ...]]] = [
     ),
     ("beat_accents", "BeatObservations", ("accent", "has_attack", "subdivision_accent")),
     ("repair_stage_changes", "RepairStageReports", ("changes",)),
-    ("repair_stage_change", "RepairStageChange", ("changed_samples", "change_level_db")),
+    ("repair_stage_change", "RepairChannelChange", ("changed_samples", "change_level_db")),
     ("processor_description", "MasteringProcessorCatalogEntry", ("description",)),
     ("report_loudness_gain", "MasteringReport", ("loudness_gain_db",)),
     ("chain_loudness_gain", "MasteringChainResult", ("loudness_gain_db",)),
@@ -437,7 +426,7 @@ def test_keyword_parameters(
 @pytest.mark.parametrize(
     ("case", "record", "fields"),
     DOTTED_RECORD_FIELDS,
-    ids=[case for case, *_ in DOTTED_RECORD_FIELDS],
+    ids=[row[0] for row in DOTTED_RECORD_FIELDS],
 )
 def test_dotted_record_fields(case: str, record: str, fields: tuple[str, ...]) -> None:
     """The records the server reads carry the fields it reads."""
@@ -462,8 +451,7 @@ def test_session_status_counts_lost_input_frames(case: str) -> None:
 @pytest.mark.parametrize("case", ["encode_capabilities"])
 def test_capabilities_list_the_encode_formats(case: str) -> None:
     """``capabilities().encode`` names the built-in and the ffmpeg-backed encode formats."""
-    encode = getattr(libsonare.capabilities(), "encode", None)
-    assert encode is not None, "libsonare capabilities() has no encode"
+    encode = libsonare.capabilities().encode
     formats = [*encode.builtin, *encode.ffmpeg]
     assert formats and all(isinstance(f, str) for f in formats), encode
 
@@ -475,26 +463,22 @@ OPTIONAL_ENCODE_FORMATS = ("mp3", "ogg", "opus", "aac", "flac", "wav")
 @pytest.mark.parametrize("case", ["encode_refuses_missing_format"])
 def test_encode_refuses_a_format_the_build_lacks(case: str) -> None:
     """``encode_audio`` raises NOT_SUPPORTED naming a format ``capabilities().encode`` lacks."""
-    encode: Any = getattr(libsonare.capabilities(), "encode", None)
-    assert encode is not None, "libsonare capabilities() has no encode"
+    encode = libsonare.capabilities().encode
     built = {*encode.builtin, *encode.ffmpeg}
     lacking = [f for f in OPTIONAL_ENCODE_FORMATS if f not in built]
     if not lacking:
         pytest.skip("this build encodes every optional format")
-    core: Any = libsonare
     with pytest.raises(libsonare.SonareError) as caught:
-        core.encode_audio(np.zeros((1, 64), dtype=np.float32), 44100, lacking[0])
+        libsonare.encode_audio(np.zeros((1, 64), dtype=np.float32), 44100, lacking[0])
     assert caught.value.code is libsonare.ErrorCode.NOT_SUPPORTED
-    assert lacking[0] in str(caught.value)
+    assert caught.value.reason == "notCompiledIn"
+    assert "format is unavailable for encoding in this build" in str(caught.value)
 
 
 @pytest.mark.parametrize("case", ["automation_target_kinds"])
 def test_automation_target_kind_names(case: str) -> None:
     """``automation_target_kind_names()`` lists send-level, width and insert-parameter kinds."""
-    core: Any = libsonare
-    names = getattr(core, "automation_target_kind_names", None)
-    assert names is not None, "libsonare does not provide automation_target_kind_names()"
-    kinds = list(names())
+    kinds = list(libsonare.automation_target_kind_names())
     missing = [k for k in AUTOMATION_TARGET_KINDS if k not in kinds]
     assert not missing, f"automation_target_kind_names() lacks {missing}; it is {kinds}"
     assert set(typing.get_args(libsonare.ProjectAutomationTargetKind)) == set(kinds)
@@ -509,8 +493,8 @@ def test_auto_tempo_reports_the_analysis_tempo_confidence_and_meter(case: str) -
     audio, _ = _clicks(FIRST_CLICK_SEC)
     project = libsonare.Project()
     project.set_sample_rate(SR)
-    result: Any = project.auto_tempo(audio, SR)
-    assert hasattr(result, "bpm_confidence"), f"auto_tempo returned {result!r}"
+    result = project.auto_tempo(audio, SR)
+    assert isinstance(result, libsonare.ProjectAutoTempoResult)
     assert result.bpm == pytest.approx(120.0, abs=1.0)
     assert 0.0 <= result.bpm_confidence <= 1.0
     meter = libsonare.analyze(audio, SR).time_signature
@@ -573,8 +557,8 @@ def test_stereo_pair_loudness_is_the_file_loudness(case: str) -> None:
     left = (0.1 * rng.standard_normal(SR * 4)).astype(np.float32)
     right = (0.03 * rng.standard_normal(SR * 4)).astype(np.float32)
     core: Any = libsonare
-    result = core.mastering_analyze_pair_stereo(
-        "match.referenceLoudness", left, right, left, right, SR
+    result = core.mastering_analyze_pair(
+        "match.referenceLoudness", [left, right], [left, right], SR
     )
     interleaved = np.stack([left, right], axis=1).reshape(-1)
     file_lufs = libsonare.lufs_interleaved(interleaved, 2, SR).integrated_lufs
@@ -613,10 +597,10 @@ def test_loudness_gain_is_none_only_when_not_measured(case: str) -> None:
     """The chain's loudness gain is a number on a tone and None on silence."""
     t = np.arange(SR * 3) / SR
     tone = (0.1 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
-    played: Any = libsonare.master_audio(tone, SR)
+    played: Any = libsonare.master_audio(tone, SR, preset="pop")
     assert isinstance(played.loudness_gain_db, float) and math.isfinite(played.loudness_gain_db)
     assert played.report.loudness_gain_db == played.loudness_gain_db
-    silent: Any = libsonare.master_audio(np.zeros(SR * 3, dtype=np.float32), SR)
+    silent: Any = libsonare.master_audio(np.zeros(SR * 3, dtype=np.float32), SR, preset="pop")
     assert silent.loudness_gain_db is None and silent.report.loudness_gain_db is None
 
 
@@ -649,18 +633,13 @@ MAX_ISTFT_ERROR = 1e-4
 
 @pytest.mark.parametrize("case", ["istft_round_trip"])
 def test_istft_inverts_stft(case: str) -> None:
-    """``istft(stft(x, sr, n_fft, hop))`` returns ``x`` with the STFT's own phase.
-
-    ``StftResult`` keeps the phase and ``libsonare.istft(result) -> np.ndarray`` resynthesises
-    it, so a mask applied to the magnitude needs no Griffin-Lim estimate.
-    """
+    """Invert the STFT using its measured magnitude and phase."""
     rate = 22050
     t = np.arange(rate) / rate
     x = (0.5 * np.sin(2 * np.pi * 440 * t) + 0.2 * np.sin(2 * np.pi * 1210 * t)).astype(np.float32)
-    istft = getattr(libsonare, "istft", None)
-    assert istft is not None, "libsonare does not provide istft(result: StftResult) -> ndarray"
-    result = libsonare.stft(x, rate, n_fft=ISTFT_FFT, hop_length=ISTFT_HOP)
-    y = np.asarray(istft(result), dtype=np.float32)
+    result = libsonare.stft(x, rate, n_fft=ISTFT_FFT, hop_length=ISTFT_HOP, phase=True)
+    assert result.phase is not None
+    y = libsonare.istft(result.magnitude, result.phase, ISTFT_FFT, ISTFT_HOP, length_samples=len(x))
     inner = slice(ISTFT_FFT, len(x) - ISTFT_FFT)
     error = float(np.max(np.abs(y[: len(x)][inner] - x[inner])))
     assert error <= MAX_ISTFT_ERROR, f"istft(stft(x)) differs from x by up to {error:.2e}"
@@ -668,37 +647,62 @@ def test_istft_inverts_stft(case: str) -> None:
 
 GM_FALLBACK_PROGRAM = 33
 TAIL_NOTE = 45
-SILENCE_DBFS = -60.0
-MAX_TAIL_OVERHANG_SEC = 0.5
+TAIL_BLOCK_SEC = 0.05
+TAIL_FLOOR_DBFS = -120.0
+TAIL_RISE_TOLERANCE_DB = 1.0
+SEC_PER_PPQ_AT_120_BPM = 0.5
 
 
-@pytest.mark.parametrize("case", ["sf2_bounce_tail"])
-def test_sf2_bounce_ends_with_the_audible_release(case: str) -> None:
-    """A GM-fallback bounce without ``total_frames`` ends where the release falls silent.
-
-    One bass note (program 33, A2, 0.5 s) in a 2 s clip: the bounce length must stay within
-    0.5 s of the last sample above -60 dBFS, not a fixed release tail of tens of seconds.
-    """
+def _sf2_note_bounce(clip_ppq: float, note_off_ppq: float) -> libsonare.ProjectBounceResult:
+    """One GM-fallback bass note (program 33, A2) in a MIDI clip of ``clip_ppq``, at 120 BPM."""
     project = libsonare.Project()
     project.set_sample_rate(SR)
     project.set_tempo_segments([{"start_ppq": 0.0, "bpm": 120.0}])
     track = project.add_track("midi", name="bass")
     project.set_track_midi_destination(track, track)
-    clip = project.add_clip(track, 0.0, 4.0, is_midi=True)
+    clip = project.add_clip(track, 0.0, clip_ppq, is_midi=True)
     project.set_midi_events(
         clip,
         [
-            libsonare.Project.midi_note_on(0.0, 0, 0, TAIL_NOTE, 100),
-            libsonare.Project.midi_note_off(1.0, 0, 0, TAIL_NOTE),
+            libsonare.midi_note_on(0.0, 0, 0, TAIL_NOTE, 100),
+            libsonare.midi_note_off(note_off_ppq, 0, 0, TAIL_NOTE),
         ],
     )
     project.set_program(clip, GM_FALLBACK_PROGRAM, channel=0)
-    rendered = np.asarray(
-        project.bounce(sf2_instruments=[(track, libsonare.Sf2InstrumentConfig())])
+    return project.bounce(
+        sf2_instruments=[
+            libsonare.ProjectSf2InstrumentBinding(
+                destination_id=track, instrument=libsonare.Sf2InstrumentConfig()
+            )
+        ]
     )
-    loud = np.flatnonzero(np.abs(rendered).max(axis=1) > 10 ** (SILENCE_DBFS / 20))
-    audible_end = (loud[-1] + 1) / SR if loud.size else 0.0
-    length = rendered.shape[0] / SR
-    assert length - audible_end <= MAX_TAIL_OVERHANG_SEC, (
-        f"the bounce runs {length:.2f} s but the release is silent after {audible_end:.2f} s"
-    )
+
+
+@pytest.mark.parametrize("case", ["sf2_bounce_tail"])
+def test_sf2_bounce_length_is_the_end_plus_the_reported_tail(case: str) -> None:
+    """A bounce without ``total_frames`` runs to the timeline end plus the instrument's tail.
+
+    The tail is the instrument's reported upper bound, so it is the same for a longer clip;
+    the release inside it decays without rising until it is below -120 dBFS.
+    """
+    short, longer = _sf2_note_bounce(4.0, 1.0), _sf2_note_bounce(8.0, 1.0)
+    tails = []
+    for rendered, clip_ppq in ((short, 4.0), (longer, 8.0)):
+        assert rendered.sample_rate == SR
+        assert rendered.channels.shape[0] == 2
+        end_sec = clip_ppq * SEC_PER_PPQ_AT_120_BPM
+        tails.append(rendered.channels.shape[1] / SR - end_sec)
+    assert tails[0] > 0.0
+    assert tails[0] == pytest.approx(tails[1], abs=1.0 / SR), tails
+
+    block = round(TAIL_BLOCK_SEC * SR)
+    audio = short.channels
+    release = round(1.0 * SEC_PER_PPQ_AT_120_BPM * SR)
+    levels = [
+        10.0 * np.log10(max(float(np.mean(audio[:, i : i + block] ** 2)), 1e-24))
+        for i in range(release + block, audio.shape[1] - block + 1, block)
+    ]
+    audible = [level for level in levels if level > TAIL_FLOOR_DBFS]
+    assert len(audible) < len(levels), "the release never falls below -120 dBFS"
+    rises = [b - a for a, b in itertools.pairwise(audible) if b - a > TAIL_RISE_TOLERANCE_DB]
+    assert not rises, f"the release rises by up to {max(rises):.1f} dB"

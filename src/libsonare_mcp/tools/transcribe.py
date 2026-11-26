@@ -59,7 +59,7 @@ class TranscribeArgs(OutputArgs):
     )
     tempo_bpm: float | None = Field(
         default=None,
-        gt=0,
+        ge=project.MIN_PROJECT_TEMPO_BPM,
         le=MAX_TEMPO_BPM,
         description=(
             "A constant tempo for the .mid (quarter notes per minute). Default: the "

@@ -5,15 +5,15 @@ from pathlib import Path
 import libsonare
 import numpy as np
 import pytest
+import soundfile as sf
 
 from fixtures import song_am_beats
-from libsonare_mcp.core import audio_io, cache
+from libsonare_mcp.core import audio_io, cache, leadsheet
 from libsonare_mcp.core import project as proj
 from libsonare_mcp.core.errors import ToolError
 from libsonare_mcp.core.leadsheet import (
     COMPONENTS,
     PPQ_DIGITS,
-    Component,
     Leadsheet,
     derive_leadsheet,
     full_analysis,
@@ -35,7 +35,8 @@ def fresh_cache():
 def test_song_am_tempo_key_chords(fx) -> None:
     sheet = derive_leadsheet(TOOL, str(fx.song_am), ["tempo", "key", "chords"])
     assert sheet.kind == "audio"
-    assert sheet.tempo_segments[0]["tempo_bpm"] == pytest.approx(120.0, abs=1.0)
+    # A lead-in segment may precede the detected tempo; the detected tempo is the last one.
+    assert sheet.tempo_segments[-1]["tempo_bpm"] == pytest.approx(120.0, abs=1.0)
     assert sheet.tempo_candidates[0]["label"] == "primary"
     top_two = [(k["tonic"], k["mode"]) for k in sheet.key_candidates[:2]]
     assert ("A", "minor") in top_two
@@ -88,6 +89,22 @@ def test_song_am_meter_and_sections_carry_no_confidence(fx) -> None:
     assert sheet.tempo_segments == ()
 
 
+def test_tempo_and_meter_use_the_scratch_project_without_full_analysis(fx, monkeypatch) -> None:
+    def unexpected_analysis(*args, **kwargs):
+        pytest.fail("tempo and meter should come from the scratch project")
+
+    monkeypatch.setattr(leadsheet, "full_analysis", unexpected_analysis)
+    audio = audio_io.load_audio(TOOL, str(fx.song_am_offset))
+    with libsonare.Project() as scratch:
+        scratch.set_sample_rate(audio.sample_rate)
+        scratch.auto_tempo(audio.mono(), audio.sample_rate, apply_time_signatures=True)
+        expected = proj.read_time_signatures(scratch)[0]
+    sheet = derive_leadsheet(TOOL, str(fx.song_am_offset), ["tempo", "meter"])
+    [meter] = sheet.time_signatures
+    assert meter == pytest.approx(expected, abs=10**-PPQ_DIGITS)
+    assert sheet.tempo_segments
+
+
 def test_tempo_candidate_out_of_range_is_refused(fx) -> None:
     with pytest.raises(ToolError, match=r"tempo_candidate 5 does not exist.*tempo_bpm"):
         derive_leadsheet(TOOL, str(fx.song_am), ["tempo"], tempo_candidate=5)
@@ -112,19 +129,22 @@ def test_project_tempo_map(fx) -> None:
     assert sheet.time_signatures == ({"start_ppq": 0.0, "numerator": 4, "denominator": 4},)
 
 
-@pytest.mark.parametrize(
-    ("component", "entry"),
-    [
-        ("key", "key_annotations"),
-        ("chords", "chord_annotations"),
-        ("sections", "section_annotations"),
-    ],
-)
-def test_project_annotations_name_the_missing_reader(fx, component: Component, entry: str) -> None:
-    if hasattr(libsonare.Project, entry):
-        pytest.skip(f"libsonare provides Project.{entry}")
-    sheet = derive_leadsheet(TOOL, str(fx.project_song), [component])
-    assert any(f"Project.{entry}" in w and "does not provide" in w for w in sheet.warnings)
+def test_project_annotation_readers_preserve_annotations(fx, tmp_path: Path) -> None:
+    path = tmp_path / "annotated.sonare.json"
+    loaded = proj.load(TOOL, fx.project_song)
+    loaded.project.annotate_keys(
+        [{"start_ppq": 0.0, "end_ppq": 4.0, "tonic_pc": 9, "mode": "minor"}]
+    )
+    loaded.project.annotate_chords(
+        [{"start_ppq": 0.0, "end_ppq": 4.0, "root_pc": 9, "quality": "minor"}]
+    )
+    loaded.project.annotate_sections([{"start_ppq": 0.0, "end_ppq": 4.0, "label": "intro"}])
+    proj.save(TOOL, loaded, output=str(path))
+
+    sheet = derive_leadsheet(TOOL, str(path), ["key", "chords", "sections"])
+    assert sheet.key_segments[0]["tonic_pc"] == 9
+    assert sheet.chord_segments[0]["quality"] == "minor"
+    assert sheet.section_segments[0]["label"] == "intro"
 
 
 def test_a_json_that_is_not_a_project_is_refused(tmp_path: Path) -> None:
@@ -155,7 +175,8 @@ def test_components_order_does_not_split_the_cache(fx) -> None:
 def test_audio_segments_carry_ppq(fx) -> None:
     sheet = derive_leadsheet(TOOL, str(fx.song_am), ["tempo", "chords"])
     assert "start_ppq" in sheet.chord_segments[1], sheet.warnings
-    assert sheet.chord_segments[1]["start_ppq"] == pytest.approx(4.0, abs=0.1)
+    lead_in = sheet.tempo_segments[-1]["start_ppq"]
+    assert sheet.chord_segments[1]["start_ppq"] == pytest.approx(4.0 + lead_in, abs=0.1)
     assert not sheet.warnings
 
 
@@ -179,7 +200,6 @@ def _onsets(x: np.ndarray, sr: int) -> np.ndarray:
     return np.array(out)
 
 
-@pytest.mark.needs_core
 def test_derived_tempo_map_is_in_phase_with_a_late_first_beat(fx) -> None:
     """Notes on integer PPQs of the derived map sound on the beats of a song starting at 0.13 s."""
     sheet = derive_leadsheet(TOOL, str(fx.song_am_offset), ["tempo"])
@@ -189,10 +209,10 @@ def test_derived_tempo_map_is_in_phase_with_a_late_first_beat(fx) -> None:
     clip = loaded.project.add_clip(track, 0.0, 60.0, is_midi=True)
     events = []
     for k in range(60):
-        events.append(libsonare.Project.midi_note_on(float(k), 0, 0, 60, 100))
-        events.append(libsonare.Project.midi_note_off(k + 0.25, 0, 0, 60))
+        events.append(libsonare.midi_note_on(float(k), 0, 0, 60, 100))
+        events.append(libsonare.midi_note_off(k + 0.25, 0, 0, 60))
     loaded.project.set_midi_events(clip, events)
-    rendered = proj.bounce(TOOL, loaded)
+    rendered = proj.bounce(TOOL, loaded).channels.T
     truth = np.array(song_am_beats(0.13))
     onsets = _onsets(rendered.mean(axis=1), 48000)
     deviations = [np.min(np.abs(truth - t)) for t in onsets if t < truth[-1]]
@@ -201,3 +221,27 @@ def test_derived_tempo_map_is_in_phase_with_a_late_first_beat(fx) -> None:
         f"integer-PPQ notes sound {1000 * median:.1f} ms (median) off the beats; derived map "
         f"{sheet.tempo_segments}"
     )
+
+
+def _unaccented_clicks(path: Path, bpm: float, first_sec: float, seconds: float, sr: int) -> Path:
+    beats = list(np.arange(first_sec, seconds - 0.05, 60.0 / bpm))
+    samples = np.asarray(libsonare.clicks(beats, sr, round(sr * seconds), 1000.0, 0.05))
+    sf.write(path, samples.astype(np.float32), sr)
+    return path
+
+
+@pytest.mark.parametrize(
+    "source",
+    [{"clicks": (120.0, 0.13, 24.0, 44100)}, {"song_am": 0.13}],
+    ids=["unaccented_clicks_120bpm", "song_am_offset"],
+)
+def test_derived_meter_matches_the_analysis_meter(fx, tmp_path, source) -> None:
+    if "clicks" in source:
+        path = _unaccented_clicks(tmp_path / "clicks.wav", *source["clicks"])
+    else:
+        path = fx.song_am_offset
+    sheet = derive_leadsheet(TOOL, str(path), ["meter"])
+    buffer = audio_io.load_audio(TOOL, str(path))
+    analysis = full_analysis(buffer.mono(), buffer.sample_rate).time_signature
+    derived = [(s["numerator"], s["denominator"]) for s in sheet.time_signatures]
+    assert derived == [(analysis.numerator, analysis.denominator)]

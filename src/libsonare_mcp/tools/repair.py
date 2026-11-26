@@ -124,9 +124,10 @@ class RepairArgs(AudioWriteArgs, DetailArgs):
     dereverb_from_room: bool = Field(
         default=False,
         description=(
-            "Measure the room of the recording and set the dereverb stage's reverberation "
-            "time and late delay from it instead of the defaults; the stage's other settings "
-            "are kept. Needs a dereverb stage in 'stages' or an 'auto' run that recommends one."
+            "Measure the room of the recording and use its measured reverberation time and "
+            "late delay for the dereverb stage; values with no measurement keep the defaults. "
+            "The stage's other settings are kept. Needs a dereverb stage in 'stages' or an "
+            "'auto' run that recommends one."
         ),
     )
     range: TimeRange | None = processing.RANGE_FIELD
@@ -221,11 +222,15 @@ def _room_dereverb(
                 estimate, **cast(Any, kept)
             )
             stage = libsonare.DereverbStage(**config)
-            room = {
-                "t60_sec": num(config["t60_sec"], 3),
-                "late_delay_ms": num(config["late_delay_ms"], 1),
-                "confidence": num(estimate.confidence, 2),
-            }
+            room = {"confidence": num(estimate.confidence, 2)}
+            if (np.isfinite(estimate.rt60_bands) & (estimate.rt60_bands > 0)).any():
+                room["t60_sec"] = num(config["t60_sec"], 3)
+            if (
+                estimate.volume is not None
+                and math.isfinite(estimate.volume)
+                and estimate.volume > 0
+            ):
+                room["late_delay_ms"] = num(config["late_delay_ms"], 1)
         out.append(stage)
     return out, room
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -21,16 +22,6 @@ SEC_PER_PPQ = 0.5
 
 def _tools() -> list[ToolDef]:
     return [*midi.tools(), *midi_edit.tools()]
-
-
-def _lacks(entry: str) -> bool:
-    return not hasattr(libsonare.Project, entry)
-
-
-needs_midi_events = pytest.mark.needs_core
-refusal_only = pytest.mark.skipif(
-    not _lacks("midi_events"), reason="libsonare provides Project.midi_events"
-)
 
 
 @pytest.fixture
@@ -168,23 +159,26 @@ async def test_read_full_detail_has_bar_beat_and_names(call_tool) -> None:
     data, _ = await call_tool("midi_read", {"source": source, "detail": "full"})
     note = data["notes"][0]
     assert (note["bar"], note["beat"]) == (2, 2.5)
-    assert note["name"] == libsonare.Project.gm_drum_name(36)
+    assert note["name"] == libsonare.gm_drum_name(36)
     concise, _ = await call_tool("midi_read", {"source": source})
     assert "bar" not in concise["notes"][0]
+
+
+def test_bar_beat_counts_a_pickup_as_bar_zero() -> None:
+    meter = [{"start_ppq": 0.5, "numerator": 3, "denominator": 4}]
+    assert midi._bar_beat(meter, 0.0) == (0, 3.5)
+    assert midi._bar_beat(meter, 0.5) == (1, 1.0)
+    assert midi._bar_beat(meter, 4.0) == (2, 1.5)
+    late = [{"start_ppq": 20.0, "numerator": 3, "denominator": 4}]
+    assert midi._bar_beat(late, 0.0) == (0, 2.0)
+    assert midi._bar_beat(late, 2.0) == (1, 1.0)
+    assert midi._bar_beat(late, 20.0) == (7, 1.0)
 
 
 async def test_read_seconds_follow_the_tempo_map(call_tool) -> None:
     data, _ = await call_tool("midi_read", {"source": [_lead(60)], "detail": "full"})
     assert data["length_sec"] == pytest.approx(SEC_PER_PPQ)
     assert not any("ppq_to_seconds" in w for w in data.get("warnings", []))
-
-
-@refusal_only
-async def test_read_of_a_file_names_the_missing_entry(call_tool, fx) -> None:
-    for source in (fx.smf_two_tracks, fx.project_song):
-        data, result = await call_tool("midi_read", {"source": str(source)})
-        assert result.is_error is True
-        assert "needs libsonare Project.midi_events" in data
 
 
 async def test_read_rejects_audio_and_unknown_json(call_tool, fx, tmp_path) -> None:
@@ -196,21 +190,24 @@ async def test_read_rejects_audio_and_unknown_json(call_tool, fx, tmp_path) -> N
     assert result.is_error is True and "not a music reference" in data
 
 
-@needs_midi_events
 async def test_read_smf_tracks_tempo_and_meter(call_tool, fx) -> None:
     data, result = await call_tool("midi_read", {"source": str(fx.smf_two_tracks)})
     assert result.is_error is False, data
     bass, drums = data["tracks"]
     assert (bass["name"], bass["channel"], bass["program"]) == ("bass", 1, 33)
     assert bass["n_notes"] == 7 and drums["is_drum"] is True and drums["n_notes"] == 10
-    assert [(t["start_ppq"], t["tempo_bpm"]) for t in data["tempo"]] == [(0, 120), (6, 90)]
+    assert [t["start_ppq"] for t in data["tempo"]] == [0, 6]
+    # SMF stores whole microseconds per quarter note.
+    bpm = [60_000_000 / usec for usec in (500_000, 666_667)]
+    assert [t["tempo_bpm"] for t in data["tempo"]] == pytest.approx(
+        bpm, rel=0, abs=math.ulp(max(bpm))
+    )
     assert [(m["numerator"], m["denominator"]) for m in data["time_signatures"]] == [
         (3, 4),
         (4, 4),
     ]
 
 
-@needs_midi_events
 async def test_read_project_selects_a_track(call_tool, fx) -> None:
     data, result = await call_tool("midi_read", {"source": str(fx.project_song), "track": "bass"})
     assert result.is_error is False, data
@@ -713,16 +710,6 @@ async def test_edit_output_extension_follows_the_source(call_tool, fx) -> None:
     assert result.is_error is True and ".sonare.json" in data
 
 
-@refusal_only
-async def test_edit_of_a_file_names_the_missing_entry(call_tool, fx) -> None:
-    ops = [{"op": "transpose", "shift_semitones": 1}]
-    for source in (fx.smf_two_tracks, fx.project_song):
-        data, result = await call_tool("midi_edit", {"source": str(source), "ops": ops})
-        assert result.is_error is True
-        assert "needs libsonare Project.midi_events" in data
-
-
-@needs_midi_events
 async def test_edit_project_rewrites_one_track_in_place(call_tool, fx, tmp_path) -> None:
     target = tmp_path / "song.sonare.json"
     target.write_bytes(Path(fx.project_song).read_bytes())
@@ -740,7 +727,6 @@ async def test_edit_project_rewrites_one_track_in_place(call_tool, fx, tmp_path)
     assert after["tracks"][0]["pitch_low"] == 41 + 12
 
 
-@needs_midi_events
 async def test_edit_smf_keeps_tempo_and_meter(call_tool, fx, tmp_path) -> None:
     out = tmp_path / "edited.mid"
     _, result = await call_tool(

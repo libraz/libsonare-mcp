@@ -1,0 +1,8 @@
+minimal_gs.sf2 is an unmodified synthetic sound bank from libsonare.
+Source: tests/fixtures/sf2/minimal_gs.sf2 at ae0e369c213082f7dcbd2e2c2052e6b4ddceed32
+https://github.com/libraz/libsonare/blob/ae0e369c213082f7dcbd2e2c2052e6b4ddceed32/tests/fixtures/sf2/minimal_gs.sf2
+
+libsonare
+Copyright 2025 libraz
+
+This fixture is licensed under Apache-2.0. See LICENSE in this directory.

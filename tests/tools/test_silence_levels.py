@@ -77,17 +77,23 @@ def test_conversions_read_no_energy_as_minus_infinity(value, expected) -> None:
         ("silence", "mono_fold_loss_db", None),
         ("quiet_left", "mono_fold_loss_db", -3.01),
         ("quiet_opposed", "mono_fold_loss_db", None),
-        ("silence", "side_to_mid_db", None),
+        ("silence", "side_to_mid_db", ABSENT),
         # The core reports the width of a -150 dBFS one-sided pair as 0, not 1.
-        pytest.param("quiet_left", "side_to_mid_db", 0.0, marks=pytest.mark.needs_core),
+        ("quiet_left", "side_to_mid_db", 0.0),
         ("quiet_opposed", "side_to_mid_db", None),
     ],
     ids=lambda v: v if isinstance(v, str) else None,
 )
-def test_phase_levels(tmp_path: Path, signal: str, key: str, expected: float | None) -> None:
+def test_phase_levels(
+    tmp_path: Path, signal: str, key: str, expected: float | response.Absent | None
+) -> None:
     path = _write(tmp_path / f"{signal}.wav", *SIGNALS[signal](_tone()))
     out = diagnose._phase(audio_io.load_audio("audio_diagnose", str(path)))
-    assert out[key] == expected
+    if expected is ABSENT:
+        assert out[key] is ABSENT
+        assert key not in response.sanitize(out, [])
+    else:
+        assert out[key] == expected
 
 
 @pytest.mark.parametrize("signal", ["silence", "quiet_left"])
@@ -113,9 +119,6 @@ async def test_band_balance_is_null_only_without_energy(call_tool, tmp_path, sig
         assert all(v is not None for v in bands.values())
 
 
-# The core's repair analysis reads a silent file's integrated loudness (null on its wire) as a
-# float and fails; audio_diagnose and audio_repair auto both go through it.
-@pytest.mark.needs_core
 @pytest.mark.parametrize(
     ("tool", "extra"),
     [("audio_diagnose", {}), ("audio_repair", {"auto": True, "dry_run": True})],
@@ -137,21 +140,28 @@ AUDIO_SUFFIXES = (".wav", ".flac", ".mp3", ".ogg", ".aiff")
 AUDIO_TOOLS = sorted(t.name for t in collect_tools() if t.name.startswith("audio_"))
 LEVEL_SUFFIXES = ("_db", "_dbfs", "_dbtp", "_lufs")
 # Reported settings, not measurements of the audio: silence leaves them as they were set.
-SETTINGS = frozenset({"target_lufs", "ceiling_dbtp"})
-# The core reads silence as a finite floor (-120 dB peaks and RMS, -200 dB dynamics, 0 dB
-# crest) and its repair analysis fails on silence.
-CORE_FLOORS = frozenset(
-    {
-        "audio_analyze",
-        "audio_compare",
-        "audio_info",
-        "audio_loudness",
-        "audio_master",
-        "audio_process",
-        "audio_separate",
-    }
-)
-CORE_SILENCE_FAILS = frozenset({"audio_diagnose", "audio_repair"})
+SETTINGS = frozenset({"target_lufs", "ceiling_dbtp", "drop_db"})
+# Loudness matching requires a measurable source and reference.
+SILENT_PAIR_REFUSALS = {
+    "audio_compare": "mastering_ab_match_loudness: reference has no measurable loudness",
+    "audio_master": "mastering_analyze_pair: source has no measurable level",
+}
+SILENT_UNMEASURED_LEVELS = {
+    "audio_analyze": {".dynamics.dynamic_range_db"},
+    "audio_loudness": {
+        ".loudness.plr_db",
+        ".loudness.crest_factor_db",
+        ".loudness.dynamic_range_db",
+        ".platforms[].normalization_gain_db",
+        ".platforms[].true_peak_after_gain_dbtp",
+    },
+    "audio_diagnose": {
+        ".issues[].metrics.crest_factor_db",
+        ".issues[].metrics.side_to_mid_db",
+        ".issues[].metrics.late_decay_ratio_db",
+        ".detectors[].reverb.late_decay_ratio_db",
+    },
+}
 INPUTS = ("silent", "normal", "short")
 
 
@@ -219,8 +229,9 @@ async def _reply(call_tool, server, fx, inputs, tool: str, kind: str) -> tuple[A
     return _REPLIES[tool, kind]
 
 
-def _core(tools: frozenset[str]) -> list[Any]:
-    return [pytest.param(t, marks=pytest.mark.needs_core) if t in tools else t for t in AUDIO_TOOLS]
+def _silence_measurement_tools() -> list[str]:
+    """Tools measuring silence: every audio tool that does not refuse a silent pair."""
+    return [tool for tool in AUDIO_TOOLS if tool not in SILENT_PAIR_REFUSALS]
 
 
 @pytest.mark.parametrize("kind", ["silent", "short"])
@@ -235,8 +246,10 @@ async def test_degenerate_input_replies_cleanly(
         assert "None" not in text["summary"] and "ABSENT" not in text["summary"], text
 
 
-@pytest.mark.parametrize("tool", _core(CORE_SILENCE_FAILS))
-async def test_silence_keeps_every_level_key(call_tool, full_server, fx, inputs, tool) -> None:
+@pytest.mark.parametrize("tool", _silence_measurement_tools())
+async def test_silence_distinguishes_unmeasured_levels(
+    call_tool, full_server, fx, inputs, tool
+) -> None:
     normal, normal_error = await _reply(call_tool, full_server, fx, inputs, tool, "normal")
     silent, silent_error = await _reply(call_tool, full_server, fx, inputs, tool, "silent")
     if normal_error:
@@ -245,12 +258,23 @@ async def test_silence_keeps_every_level_key(call_tool, full_server, fx, inputs,
     have = _levels(silent)
     # A key under a list is compared only when the silent reply has rows in that list.
     rowed = {k[: k.rindex("[]") + 2] for k in have if "[]" in k}
-    lost = [
+    lost = {
         k
         for k in _levels(normal)
         if k not in have and ("[]" not in k or k[: k.rindex("[]") + 2] in rowed)
-    ]
-    assert lost == [], f"silence left these level keys out instead of null: {lost}"
+    }
+    unmeasured = SILENT_UNMEASURED_LEVELS.get(tool, set())
+    assert have.keys().isdisjoint(unmeasured)
+    assert lost == unmeasured
+
+
+@pytest.mark.parametrize("tool", SILENT_PAIR_REFUSALS)
+async def test_silent_pair_refuses_matching(call_tool, full_server, fx, inputs, tool) -> None:
+    normal, normal_error = await _reply(call_tool, full_server, fx, inputs, tool, "normal")
+    assert not normal_error, normal
+    silent, silent_error = await _reply(call_tool, full_server, fx, inputs, tool, "silent")
+    assert silent_error, silent
+    assert SILENT_PAIR_REFUSALS[tool] in silent
 
 
 @pytest.mark.parametrize("tool", AUDIO_TOOLS)
@@ -258,11 +282,17 @@ async def test_an_unmeasurable_level_is_absent(call_tool, full_server, fx, input
     short, is_error = await _reply(call_tool, full_server, fx, inputs, tool, "short")
     if is_error:
         return
-    nulls = [k for k, values in _levels(short).items() if any(v is None for v in values)]
-    assert nulls == [], f"a short noise burst reported these levels as silent: {nulls}"
+    nulls = {k for k, values in _levels(short).items() if any(v is None for v in values)}
+    # The probe uses the same burst for both files, leaving a silent comparison residual.
+    expected = (
+        {".differences[].null.residual_rms_db", ".differences[].null.residual_vs_reference_db"}
+        if tool == "audio_compare"
+        else set()
+    )
+    assert nulls == expected, f"a short noise burst reported these levels as silent: {nulls}"
 
 
-@pytest.mark.parametrize("tool", _core(CORE_FLOORS | CORE_SILENCE_FAILS))
+@pytest.mark.parametrize("tool", _silence_measurement_tools())
 async def test_silence_reads_null_not_a_floor(call_tool, full_server, fx, inputs, tool) -> None:
     silent, is_error = await _reply(call_tool, full_server, fx, inputs, tool, "silent")
     _, normal_error = await _reply(call_tool, full_server, fx, inputs, tool, "normal")

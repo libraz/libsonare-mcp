@@ -18,6 +18,7 @@ from typing import Any
 import libsonare
 import numpy as np
 import soundfile as sf
+from libsonare import ProjectSf2InstrumentBinding, Sf2InstrumentConfig
 
 SR = 48000
 BPM = 120.0
@@ -94,12 +95,8 @@ def _pad_part(chords: Sequence[tuple[int, tuple[int, ...]]], bars: int, at_ppq: 
 def _events(part: _Part) -> list[libsonare.ProjectMidiEvent]:
     events: list[libsonare.ProjectMidiEvent] = []
     for n in part.notes:
-        events.append(
-            libsonare.Project.midi_note_on(n.start_ppq, 0, part.channel, n.pitch, n.velocity)
-        )
-        events.append(
-            libsonare.Project.midi_note_off(n.start_ppq + n.length_ppq, 0, part.channel, n.pitch)
-        )
+        events.append(libsonare.midi_note_on(n.start_ppq, 0, part.channel, n.pitch, n.velocity))
+        events.append(libsonare.midi_note_off(n.start_ppq + n.length_ppq, 0, part.channel, n.pitch))
     return sorted(events, key=lambda e: e.ppq)
 
 
@@ -123,8 +120,13 @@ def _bounce(parts: Sequence[_Part], seconds: float) -> np.ndarray:
     """Render ``parts`` at 120 BPM in 4/4 to ``seconds`` of stereo, peak-normalized."""
     project = _project(parts, [{"start_ppq": 0.0, "bpm": BPM}])
     project.set_time_signatures([{"start_ppq": 0.0, "numerator": 4, "denominator": 4}])
-    bindings = [(t.id, libsonare.Sf2InstrumentConfig()) for t in project.tracks()]
-    audio = np.asarray(project.bounce(sf2_instruments=bindings, total_frames=round(seconds * SR)))
+    bindings = [
+        ProjectSf2InstrumentBinding(destination_id=track.id, instrument=Sf2InstrumentConfig())
+        for track in project.tracks()
+    ]
+    result = project.bounce(sf2_instruments=bindings, total_frames=round(seconds * SR))
+    assert result.sample_rate == SR
+    audio = result.channels.T
     return audio * (PEAK / float(np.max(np.abs(audio))))
 
 

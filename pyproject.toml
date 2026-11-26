@@ -49,7 +49,7 @@ dependencies = [
     # The next major of mcp, libsonare and libcantus is a breaking release by each
     # project's own versioning rule, so each is capped below it.
     "mcp>=2.3,<3",
-    "libsonare>=1.10,<3",
+    "libsonare>=2.0,<3",
     # numpy 2.5 requires Python 3.12; 2.4 is the newest line that still installs on 3.11.
     "numpy>=2.4",
     "soundfile>=0.14",
@@ -75,12 +75,6 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/libsonare_mcp"]
 
-[tool.hatch.metadata]
-allow-direct-references = true
-
-[tool.uv.sources]
-libsonare = { path = "../libsonare/bindings/python", editable = true }
-
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
@@ -93,7 +87,7 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers --import-mode=importlib"
 pythonpath = ["tests"]
 markers = [
-    "needs_core: a strict expected failure until libsonare provides the entry or behaviour; delete the marker when it passes",
+    "needs_core(reason): a strict expected failure until libsonare provides the entry or behaviour named by reason; delete the marker when it passes",
 ]
 
 [tool.ruff]

@@ -174,8 +174,7 @@ def _extract_notes(buffer: audio_io.AudioBuffer, track: _Track) -> list[dict[str
         sr,
         np.nan_to_num(track.f0, nan=0.0),
         sr / track.hop,
-        voiced=track.voiced.astype(int),
-        voiced_prob=track.prob,
+        voiced=track.voiced.astype(np.int32).tolist(),
     )
     notes = []
     for n in raw:

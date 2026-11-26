@@ -24,7 +24,7 @@ Repairs recordings: declip, declick, decrackle, dehum (50/60 Hz mains hum), deno
 | `stages` | array of [RepairStage](#repairstage) (≥ 1 items) | optional | Explicit repair stages, e.g. [{stage: 'denoise', params: {reductionDb: 12}}]. audio_diagnose's suggested_stages can be passed unchanged. |
 | `preset` | one of `"vinyl"`, `"tapeHiss"`, `"fieldRecording"`, `"voiceMemo"`, `"shellac78"` | optional | Restoration preset: vinyl, tapeHiss, fieldRecording, voiceMemo or shellac78 (a full restoration master; mono or stereo only). |
 | `auto` | boolean | `false` | Measure the defects and apply the stages the analysis recommends. |
-| `dereverb_from_room` | boolean | `false` | Measure the room of the recording and set the dereverb stage's reverberation time and late delay from it instead of the defaults; the stage's other settings are kept. Needs a dereverb stage in 'stages' or an 'auto' run that recommends one. |
+| `dereverb_from_room` | boolean | `false` | Measure the room of the recording and use its measured reverberation time and late delay for the dereverb stage; values with no measurement keep the defaults. The stage's other settings are kept. Needs a dereverb stage in 'stages' or an 'auto' run that recommends one. |
 | `range` | [TimeRange](#timerange) | optional | Only process this window {start_sec, end_sec}; the output contains just the window. An end_sec past the end is clipped (reported in warnings). Default: the whole file. |
 
 ### RepairStage

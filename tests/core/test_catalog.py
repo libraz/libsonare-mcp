@@ -56,8 +56,13 @@ def test_unknown_processor_and_param_get_suggestions() -> None:
         validate("audio_process", chain("eq.parametrc"))
     with pytest.raises(
         ToolError, match=r"unknown parameter of dynamics\.compressor 'ratoi'; did you mean 'ratio'"
-    ):
+    ) as refused:
         validate("audio_process", chain("dynamics.compressor", ratoi=2))
+    assert str(refused.value).startswith("audio_process: chain[0] (dynamics.compressor): ")
+    with pytest.raises(ToolError, match=r"valid names: .*\bratio\b") as unknown:
+        validate("audio_process", chain("dynamics.compressor", zzzz=2))
+    assert str(unknown.value).count("valid names:") == 1
+    assert "(expected " not in str(unknown.value)
     with pytest.raises(ToolError, match=r"unknown detector choice 'rmss'; did you mean 'rms'"):
         validate("audio_process", chain("dynamics.compressor", detector="rmss"))
 
@@ -160,9 +165,9 @@ def test_names_match_the_libraries() -> None:
     assert styles == ["dance", "idol", "minimal", "rock"]
     assert [e["name"] for e in catalog.list_entries("bassStyles")] == list(libcantus.BASS_STYLES)
     programs = catalog.list_entries("gmPrograms")
-    assert programs[33] == {"program": 33, "name": libsonare.Project.gm_instrument_name(33)}
+    assert programs[33] == {"program": 33, "name": libsonare.gm_instrument_name(33)}
     drums = {e["pitch"]: e["name"] for e in catalog.list_entries("gmDrums")}
-    assert drums[36] == libsonare.Project.gm_drum_name(36)
+    assert drums[36] == libsonare.gm_drum_name(36)
     major = next(e for e in catalog.list_entries("scales") if e["name"] == "major")
     assert major["intervals_semitones"] == [0, 2, 4, 5, 7, 9, 11]
     dom7 = next(e for e in catalog.list_entries("chordQualities") if e["name"] == "dom7")

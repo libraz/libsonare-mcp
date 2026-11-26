@@ -289,14 +289,17 @@ def _cannot_read(tool: str, path: Path, why: str) -> ToolError:
 _UNREADABLE_CODES = (libsonare.ErrorCode.INVALID_FORMAT, libsonare.ErrorCode.DECODE_FAILED)
 
 
-def _decode_libsonare(tool: str, path: Path) -> tuple[np.ndarray, int]:
+def _decode_libsonare(tool: str, path: Path) -> tuple[np.ndarray, int, dict[str, str]]:
+    """Samples, rate and the container's text tags."""
+    data = path.read_bytes()
     try:
-        decoded = libsonare.decode_channels(path.read_bytes())
+        decoded = libsonare.decode_channels(data)
     except libsonare.SonareError as exc:
         if exc.code not in _UNREADABLE_CODES:
             raise
         raise _cannot_read(tool, path, str(exc)) from exc
-    return np.asarray(decoded.channels, dtype=np.float32), int(decoded.sample_rate)
+    tags = {k: v for k, v in libsonare.read_audio_tags(data).items() if v}
+    return np.asarray(decoded.channels, dtype=np.float32), int(decoded.sample_rate), tags
 
 
 def _decode_soundfile(tool: str, path: Path) -> tuple[np.ndarray, int]:
@@ -348,7 +351,10 @@ class _Header:
 
 
 def _probe(path: Path, fmt: str) -> _Header:
-    """What soundfile reads from the header; tags only for tag-carrying formats."""
+    """What soundfile reads from the header; tags only for tag-carrying formats.
+
+    The libsonare route replaces these tags with the ones the library reads.
+    """
     try:
         with sf.SoundFile(path) as handle:
             tags = handle.copy_metadata() if fmt in TAG_FORMATS else {}
@@ -395,8 +401,9 @@ def _decode(tool: str, path: Path) -> AudioBuffer:
     # Reject from the header first so the message names the cause, not a decoder error.
     if header.sample_rate and header.frames is not None and header.frames > 0:
         _check_rate_and_length(tool, path, header.sample_rate, header.frames)
+    tags = header.tags
     if route == "libsonare":
-        data, sr = _decode_libsonare(tool, path)
+        data, sr, tags = _decode_libsonare(tool, path)
     elif route == "soundfile":
         data, sr = _decode_soundfile(tool, path)
     else:
@@ -406,7 +413,7 @@ def _decode(tool: str, path: Path) -> AudioBuffer:
         raise _cannot_read(tool, path, "it contains no audio samples")
     _check_rate_and_length(tool, path, sr, data.shape[1])
     data.flags.writeable = False
-    info = AudioInfo(path=path, format=fmt, subtype=header.subtype, tags=header.tags, route=route)
+    info = AudioInfo(path=path, format=fmt, subtype=header.subtype, tags=tags, route=route)
     return AudioBuffer(channels=data, sample_rate=sr, info=info, key=cache.file_key(path))
 
 

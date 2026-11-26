@@ -161,6 +161,10 @@ def _worst(
     return index, per_channel[index]
 
 
+def _or_lowest(value: float | None) -> float:
+    return value if value is not None and math.isfinite(value) else -math.inf
+
+
 def _clip_metrics(clip: Any, n: int, regions: Any) -> dict[str, Any]:
     return {
         "clipped_samples": clip.clipped_samples,
@@ -246,13 +250,15 @@ def _phase(buffer: audio_io.AudioBuffer) -> dict[str, Any]:
     mean_power = (p_left + p_right) / 2.0
     # A silent pair reads as silent; a cancelling fold and pure side are infinite.
     fold = audio_io.power_db(p_mid / mean_power) if mean_power > 0 else -math.inf
-    ms = -math.inf if mean_power == 0 else audio_io.amplitude_db(width)
+    ms = ABSENT if width is None else audio_io.amplitude_db(width)
     return {
         "applicable": True,
         "stereo_correlation": num(corr),
         "side_to_mid_db": num(ms, 2),
         "mono_fold_loss_db": num(fold, 2),
-        "flagged": bool(corr < 0 or (mean_power > 0 and fold < MONO_FOLD_LOSS_FLAG_DB)),
+        "flagged": bool(
+            (corr is not None and corr < 0) or (mean_power > 0 and fold < MONO_FOLD_LOSS_FLAG_DB)
+        ),
     }
 
 
@@ -269,7 +275,7 @@ def _head_tail(per_channel: list[dict[str, Any]], n: int, joint: Any | None) -> 
     return head, tail
 
 
-def _noise_bands(noise: Any, sr: int) -> list[dict[str, Any]]:
+def _noise_bands(noise: libsonare.NoiseDetection, sr: int) -> list[dict[str, Any]]:
     """The noise floor per band on the detector's grid; bands narrower than a bin are left out."""
     bins = libsonare.mastering_repair_noise_band_bins(sr, NOISE_FFT)
     return [
@@ -278,8 +284,7 @@ def _noise_bands(noise: Any, sr: int) -> list[dict[str, Any]]:
             "high_hz": num(min(bins[k + 1] * sr / NOISE_FFT, sr / 2), 1),
             "floor_dbfs": num(level, 1),
         }
-        for k, level in enumerate(noise.band_floor_dbfs)
-        if bins[k] != bins[k + 1]
+        for k, level in zip(noise.band_floor_band, noise.band_floor_dbfs, strict=True)
     ]
 
 
@@ -468,7 +473,15 @@ def _issues(
             else None,
         )
     )
-    ch, found = _worst(per_channel, lambda d: d["reverb"].late_decay_ratio_db)
+    # Unmeasured decay ranks below every finite channel and does not select a channel alone.
+    if any(
+        d["reverb"].late_decay_ratio_db is not None
+        and math.isfinite(d["reverb"].late_decay_ratio_db)
+        for d in per_channel
+    ):
+        ch, found = _worst(per_channel, lambda d: _or_lowest(d["reverb"].late_decay_ratio_db))
+    else:
+        ch, found = None, per_channel[0]
     rows.append(
         _issue_row(
             "reverb",

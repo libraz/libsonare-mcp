@@ -7,14 +7,14 @@ through ``decode`` and ``is_note`` and the render path can size a bar with ``bar
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import libsonare
 
 from ._tempo_map import core_tempo
-from .errors import ToolError, not_supported
+from .errors import ToolError
 from .schema import DRUM_CHANNEL, MAX_NOTES, InlineTrack
 
 DEFAULT_BAR = {"start_ppq": 0.0, "numerator": 4, "denominator": 4}
@@ -28,22 +28,39 @@ _NOTE_ON = 0x9
 PROGRAM = 0xC
 
 
-def require_entry(tool: str, owner: Any, name: str, what: str) -> Callable[..., Any]:
-    """``owner.<name>``, or the not-supported refusal naming ``Project.<name>``."""
-    fn = getattr(owner, name, None)
-    if fn is None:
-        raise not_supported(tool, what, f"Project.{name}")
-    return fn
+def bar_length_ppq(signature: Mapping[str, float | int]) -> float:
+    """The length of one bar of the signature, in quarter notes."""
+    return 4.0 * float(signature["numerator"]) / float(signature["denominator"])
+
+
+def pickup_start_ppq(signatures: Sequence[Mapping[str, float | int]]) -> float:
+    """The nominal start of bar 0, or zero if the opening bar is complete."""
+    if not signatures:
+        return 0.0
+    first = signatures[0]
+    bar = bar_length_ppq(first)
+    remainder = float(first["start_ppq"]) % bar
+    return remainder - bar if remainder else 0.0
+
+
+def meter_with_lead_in(
+    signatures: Sequence[Mapping[str, float | int]],
+) -> Sequence[Mapping[str, float | int]]:
+    """Extend the first signature's bar grid back to the start of the piece."""
+    if not signatures or float(signatures[0]["start_ppq"]) <= 0:
+        return signatures
+    return [{**signatures[0], "start_ppq": pickup_start_ppq(signatures)}, *signatures]
 
 
 def bar_end_ppq(signatures: Sequence[Mapping[str, float | int]], ppq: float) -> float:
     """The end of the bar containing ``ppq`` on a time-signature map (4/4 when empty)."""
-    segments = sorted(signatures, key=lambda s: float(s["start_ppq"])) or [DEFAULT_BAR]
+    ordered = sorted(signatures, key=lambda s: float(s["start_ppq"])) or [DEFAULT_BAR]
+    segments = meter_with_lead_in(ordered) if ppq < float(ordered[0]["start_ppq"]) else ordered
     for index, segment in enumerate(segments):
         last = index == len(segments) - 1
         if last or ppq <= float(segments[index + 1]["start_ppq"]):
             start = float(segment["start_ppq"])
-            bar = 4.0 * float(segment["numerator"]) / float(segment["denominator"])
+            bar = bar_length_ppq(segment)
             bars = max(1, math.ceil((ppq - start) / bar - 1e-9))
             return start + bars * bar
     raise AssertionError("unreachable: the last segment always returns")
@@ -90,7 +107,12 @@ def inline_parts(tool: str, tracks: Sequence[InlineTrack]) -> list[MidiPart]:
         elif track.channel is not None:
             channel = track.channel
         else:
-            channel = next(c for c in range(16) if c != DRUM_CHANNEL and c not in used)
+            channel = next((c for c in range(16) if c != DRUM_CHANNEL and c not in used), None)
+            if channel is None:
+                raise ToolError(
+                    f"{tool}: at most 15 pitched tracks without a channel. "
+                    "Give channels explicitly."
+                )
             used.add(channel)
         rows = [
             {
@@ -126,19 +148,17 @@ def build_midi_project(
     for part in parts:
         marked: list[tuple[int, int, libsonare.ProjectMidiEvent]] = []
         if part.program is not None:
-            marked.append(
-                (0, 0, libsonare.Project.midi_program(0.0, 0, part.channel, part.program))
-            )
+            marked.append((0, 0, libsonare.midi_program(0.0, 0, part.channel, part.program)))
         last = 0
         for n in part.notes:
             on = _tick(n["start_ppq"])
             off = max(on + 1, _tick(n["start_ppq"] + n["length_ppq"]))
             last = max(last, off)
             channel, pitch = int(n.get("channel", part.channel)), int(n["pitch"])
-            note_on = libsonare.Project.midi_note_on(
+            note_on = libsonare.midi_note_on(
                 on / TICKS_PER_QUARTER, 0, channel, pitch, int(n["velocity"])
             )
-            note_off = libsonare.Project.midi_note_off(off / TICKS_PER_QUARTER, 0, channel, pitch)
+            note_off = libsonare.midi_note_off(off / TICKS_PER_QUARTER, 0, channel, pitch)
             marked.append((on, 2, note_on))
             marked.append((off, 1, note_off))
         marked.sort(key=lambda m: (m[0], m[1]))
@@ -166,7 +186,7 @@ def notes(tool: str, project: libsonare.Project, track_id: int) -> list[dict[str
 
     Each note is ``{clip, channel, pitch, start_ppq, length_ppq, velocity}``.
     """
-    read_events = require_entry(tool, project, "midi_events", "reading notes")
+    read_events = project.midi_events
     out: list[dict[str, Any]] = []
     for clip in _midi_clips(project, track_id):
         sounding: dict[tuple[int, int], list[tuple[float, int]]] = {}
@@ -202,7 +222,7 @@ def replace_notes(
     timeline. Other events (programs, controllers) are kept. A track without a MIDI clip
     gets one from PPQ 0; the clip grows to the end of the bar holding the last note.
     """
-    read_events = require_entry(tool, project, "midi_events", "replacing notes")
+    read_events = project.midi_events
     clips = _midi_clips(project, track_id)
     if len(clips) > 1:
         raise ToolError(
@@ -235,9 +255,7 @@ def replace_notes(
         channel = int(note.get("channel", 0))
         on = float(note["start_ppq"]) - origin
         pitch = int(note["pitch"])
-        events.append(libsonare.Project.midi_note_on(on, 0, channel, pitch, int(note["velocity"])))
-        events.append(
-            libsonare.Project.midi_note_off(on + float(note["length_ppq"]), 0, channel, pitch)
-        )
+        events.append(libsonare.midi_note_on(on, 0, channel, pitch, int(note["velocity"])))
+        events.append(libsonare.midi_note_off(on + float(note["length_ppq"]), 0, channel, pitch))
     project.set_midi_events(clip_id, sorted(events, key=lambda e: e.ppq))
     return clip_id

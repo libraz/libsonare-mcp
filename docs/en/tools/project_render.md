@@ -6,7 +6,7 @@
 
 Writes new files; an existing file is replaced only with `overwrite: true`, and `dry_run: true` writes nothing. Annotations: `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`.
 
-Renders a project file, or a .mid file through the General MIDI bank, to a stereo audio file. 'instruments' plays chosen MIDI tracks through a synth preset or patch, the built-in oscillator synth, a SoundFont program or a sampler built from audio files, for this render only; other MIDI tracks play the General MIDI bank. A render that plays the General MIDI bank or a SoundFont ends a fixed 3 s after the last clip, so a longer release is cut. 'range' keeps one window in quarter notes. Use it to hear a project, or before audio_master and the audio\_ measuring tools. It does not master (audio_master). Example: {"source": "song.sonare.json", "instruments": [{"track": "bass", "instrument": {"kind": "synth", "preset": "subBass"}}], "format": "wav"}.
+Renders a project file, or a .mid file through the General MIDI bank, to a stereo audio file. 'instruments' plays chosen MIDI tracks through a synth preset or patch, the built-in oscillator synth, a SoundFont program or a sampler built from audio files, for this render only. MIDI tracks without an instrument play the General MIDI bank. A render that plays the General MIDI bank or a SoundFont ends a fixed 3 s after the last clip, so a longer release is cut. 'range' keeps one window in quarter notes. Use it to hear a project, or before audio_master and the audio\_ measuring tools. It does not master (audio_master). Example: {"source": "song.sonare.json", "instruments": [{"track": "bass", "instrument": {"kind": "synth", "preset": "subBass"}}], "format": "wav"}.
 
 ## Parameters
 
@@ -21,9 +21,9 @@ Renders a project file, or a .mid file through the General MIDI bank, to a stere
 | `dry_run` | boolean | `false` | Report the resolved output plan and paths without processing or writing. |
 | `output` | string | optional | Output file path. Default: an auto-named new file '&lt;input stem>.&lt;tool>.&lt;ext>' in the output directory. |
 | `source` | string | required | A project file (.sonare.json) or a .mid file (rendered through the General MIDI bank). |
-| `instruments` | array of [RenderInstrument](#renderinstrument) (≤ 64 items) | optional | Instruments for this render only, one entry per MIDI track; the file is not changed. Other MIDI tracks play the General MIDI bank. A SoundFont applies to every track that plays one, so all sf2 entries must name the same file. |
+| `instruments` | array of [RenderInstrument](#renderinstrument) (≤ 64 items) | optional | Instruments for this render only, one entry per MIDI track; the file is not changed. Tracks without an instrument play the General MIDI bank. Each sf2 entry selects the SoundFont for its track. |
 | `metronome` | boolean | `false` | Mix a metronome click into the render. |
-| `count_in_bars` | integer (≥ 1, ≤ 16) | optional | Bars of click before the project starts, 1-16. |
+| `count_in_bars` | integer (≥ 1, ≤ 16) | optional | Bars before the project starts, 1-16. The count-in is silent unless metronome is enabled. |
 | `range` | [PpqRange](#ppqrange) | optional | Keep only this window ({start_ppq, end_ppq}, quarter notes). Default: the whole timeline. |
 
 ### RenderInstrument
@@ -54,7 +54,7 @@ The SoundFont-less General MIDI bank, voiced by the clips' programs.
 
 ### SynthInstrument
 
-A libsonare synth: a preset, a patch, or a preset with patch overrides.
+A render-only libsonare synth with optional performance settings.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |

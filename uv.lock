@@ -328,33 +328,16 @@ wheels = [
 
 [[package]]
 name = "libsonare"
-version = "1.11.0"
-source = { editable = "../libsonare/bindings/python" }
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-
-[package.metadata]
-requires-dist = [{ name = "numpy", specifier = ">=2.0.2" }]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "clang-format", specifier = "==18.1.8" },
-    { name = "h5py", specifier = ">=3.12" },
-    { name = "mypy", specifier = ">=1.13" },
-    { name = "pytest", specifier = ">=9.0.2" },
-    { name = "ruff", specifier = ">=0.17.6" },
-    { name = "sounddevice", specifier = ">=0.5" },
-]
-lint = [
-    { name = "clang-format", specifier = "==18.1.8" },
-    { name = "ruff", specifier = ">=0.17.6" },
-]
-test = [{ name = "pytest", specifier = ">=9.0.2" }]
-wheel = [
-    { name = "auditwheel", specifier = ">=6" },
-    { name = "wheel", specifier = ">=0.45" },
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ad/6e/cbaec44fe028c59fe1e1da1f0271d7cc6550f58964adee066948a1c135ff/libsonare-2.0.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:6d0937e9b96f74932d07ae02a89ae10c6569bc93999fc237540e8023f42f9ded", size = 5999703, upload-time = "2026-11-26T15:15:25.014Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/32/c08b8e06080066f31be2a550b9f4a944b5740b0eaed5a7b11d5d69058ab9/libsonare-2.0.0-py3-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c8d266c3ceac4bc455a36366bfb9eb4746d5eda172f4808c04c641bfcdac20a4", size = 7626738, upload-time = "2026-11-26T15:15:26.665Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/ad/59399a033a4e399f38b2d7c815ac5e57a35958779c07b7d1dbc57fe0f2f6/libsonare-2.0.0-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ea1b896f61e060288f56c4926c90a4eed292184d9aa33fea88f8e79f9aaa8fa0", size = 8363033, upload-time = "2026-11-26T15:15:29.035Z" },
 ]
 
 [[package]]
@@ -384,7 +367,7 @@ dev = [
 requires-dist = [
     { name = "anyio", specifier = ">=4.16" },
     { name = "libcantus", specifier = ">=1.4.3,<2" },
-    { name = "libsonare", editable = "../libsonare/bindings/python" },
+    { name = "libsonare", specifier = ">=2.0,<3" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "numpy", specifier = ">=2.4" },
     { name = "pillow", specifier = ">=13" },

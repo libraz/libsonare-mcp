@@ -71,9 +71,7 @@ def _pick(obj: Any, names: Sequence[str]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for name in names:
         value = getattr(obj, name, None)
-        out[name] = (
-            num(value) if isinstance(value, float) and not isinstance(value, bool) else value
-        )
+        out[name] = num(value) if value is None or isinstance(value, float) else value
     return out
 
 

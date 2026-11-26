@@ -6,7 +6,7 @@
 
 Read-only: it never changes an existing file, though it may add a derived file to the output directory. Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
-Measures room acoustics: from an impulse response it reports reverberation time (RT60), early decay time, clarity (C50, C80) and definition (D50) per octave band; from any recording it estimates the equivalent room (volume, dimensions, absorption, direct-to-reverberant ratio) blindly, which can take tens of seconds on a long file. Use it to judge a room, a reverb or a convolution impulse. Do not use it to add or remove reverb (audio_process, audio_repair) or to make an impulse response (audio_generate kind roomIr). Example: {"path": "hall_ir.wav", "mode": "ir", "n_octave_bands": 6}.
+Measures room acoustics: from an impulse response it reports reverberation time (RT60), early decay time, clarity (C50, C80) and definition (D50) per octave band. Unmeasured RT60 and absorption values are omitted and named in warnings. From any recording it estimates the equivalent room (volume, dimensions, per-band absorption, direct-to-reverberant ratio) blindly, which can take tens of seconds on a long file. Use it to judge a room, a reverb or a convolution impulse. Do not use it to add or remove reverb (audio_process, audio_repair) or to make an impulse response (audio_generate kind roomIr). Example: {"path": "hall_ir.wav", "mode": "ir", "n_octave_bands": 6}.
 
 ## Parameters
 
@@ -14,7 +14,7 @@ Measures room acoustics: from an impulse response it reports reverberation time 
 | --- | --- | --- | --- |
 | `detail` | one of `"concise"`, `"full"` | `"concise"` | 'concise' returns the summary and the most useful fields; 'full' returns all. |
 | `path` | string | required | Audio file: an impulse response (mode ir) or a recording. |
-| `mode` | one of `"ir"`, `"estimate"` | `"ir"` | 'ir': the file is a measured or synthesized room impulse response; returns RT60, EDT, C50, C80, D50 overall and per octave band. 'estimate': the file is any recording (speech, music) or an impulse response; estimates the equivalent room (volume, dimensions, absorption, direct-to-reverberant ratio) blindly, which is slow on long files. |
+| `mode` | one of `"ir"`, `"estimate"` | `"ir"` | 'ir': the file is a measured or synthesized room impulse response; returns RT60, EDT, C50, C80, D50 overall and per octave band. 'estimate': the file is any recording (speech, music) or an impulse response; estimates the equivalent room (volume, dimensions, absorption, direct-to-reverberant ratio) blindly, which is slow on long files. Unmeasured RT60 and absorption values are omitted and named in warnings. |
 | `n_octave_bands` | integer (≥ 1, ≤ 8) | `6` | Octave bands to report, starting at 125 Hz and doubling: 6 covers 125 Hz to 4 kHz, 8 reaches 16 kHz. Range 1 to 8. |
 | `range` | [TimeRange](#timerange) | optional | Analyze only this window ({start_sec, end_sec}, in seconds); an end_sec past the file length is clipped. Omit for the whole file. |
 

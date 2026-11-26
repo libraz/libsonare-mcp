@@ -13,7 +13,7 @@ as a new file in the output directory. midi_visualize reads notes the way midi_r
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -36,7 +36,13 @@ from ..core.project import (
     read_time_signatures,
     reference_kind,
 )
-from ..core.project_midi import inline_parts, notes
+from ..core.project_midi import (
+    bar_length_ppq,
+    inline_parts,
+    meter_with_lead_in,
+    notes,
+    pickup_start_ppq,
+)
 from ..core.schema import (
     DRUM_CHANNEL,
     DetailArgs,
@@ -679,10 +685,9 @@ def _scope(view: _View) -> tuple[bytes, dict[str, Any], str]:
         top = max(SCOPE_MIN_LIMIT, float(report.max_radius) * SCOPE_HEADROOM)
         x_range, y_range = (-math.pi, math.pi), (0.0, top)
         labels = ("angle (rad)", "radius")
-        detail = (
-            f"correlation {report.correlation:.2f}, mean absolute angle "
-            f"{report.average_abs_angle_rad:.2f} rad"
-        )
+        correlation = response.stated(response.num(report.correlation, 2), "").strip()
+        angle = response.stated(response.num(report.average_abs_angle_rad, 2), "rad")
+        detail = f"correlation {correlation}, mean absolute angle {angle}"
         analysis = {
             "n_points": int(x.size),
             "stereo_correlation": response.num(report.correlation, 3),
@@ -901,17 +906,24 @@ def _pick(score: _Score, ref: int | str | None) -> list[_Track]:
     return hits
 
 
-def bar_lines(meter: Sequence[dict[str, float | int]], end: float) -> list[float] | None:
-    """PPQ positions of bar starts up to ``end`` from the time signatures (None if too many)."""
+def bar_lines(meter: Sequence[Mapping[str, float | int]], end: float) -> list[float] | None:
+    """PPQ positions of bar starts up to ``end`` from the time signatures (None if too many).
+
+    The opening partial bar is marked at PPQ 0.
+    """
+    meter = meter_with_lead_in(meter)
     out: list[float] = []
     for k, sig in enumerate(meter):
         nxt = float(meter[k + 1]["start_ppq"]) if k + 1 < len(meter) else math.inf
-        stop = min(nxt, end + 1e-9)
-        bar = float(sig["numerator"]) * 4.0 / float(sig["denominator"])
-        count = math.ceil((stop - float(sig["start_ppq"])) / bar - 1e-9)
+        start = float(sig["start_ppq"])
+        bar = bar_length_ppq(sig)
+        if end < nxt:
+            count = math.floor((end - start) / bar + 1e-9) + 1
+        else:
+            count = math.ceil((nxt - start) / bar - 1e-9)
         if len(out) + count > MAX_BAR_LINES:
             return None
-        out.extend(float(sig["start_ppq"]) + i * bar for i in range(max(count, 0)))
+        out.extend(max(0.0, start + i * bar) for i in range(count))
     return out
 
 
@@ -974,6 +986,7 @@ def _roll(
         range_ppq=window,
         chords=chords or None,
         bar_lines=bars,
+        first_bar=0 if pickup_start_ppq(score.meter) < 0 else 1,
         track_names={t.id: t.name for t in picked},
         width=args.width,
         height=args.height,

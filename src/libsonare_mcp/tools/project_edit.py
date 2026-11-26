@@ -15,13 +15,13 @@ import re
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
-from typing import Annotated, Any, Literal, cast, get_args
+from typing import Annotated, Any, Literal, cast
 
 import libsonare
 from pydantic import Field, field_validator, model_validator
 
 from ..core import audio_io, catalog, jobs, paths, project
-from ..core.errors import ToolError, library_message, not_supported
+from ..core.errors import ToolError, library_message
 from ..core.piece import TrackRef as SmfTrackRef
 from ..core.piece import smf_track_index
 from ..core.project import (
@@ -29,14 +29,17 @@ from ..core.project import (
     MAX_TEMPO_BPM,
     check_output_name,
     concise_summary,
-    project_entry,
     project_file,
     project_stem,
 )
 from ..core.project_instruments import (
     GAIN_DB_MAX,
     GAIN_DB_MIN,
-    Instrument,
+    BuiltinInstrument,
+    GmDefaultInstrument,
+    PersistedInstrument,
+    PersistedSynthInstrument,
+    Sf2Instrument,
     TrackId,
     TrackName,
     gain_db_field,
@@ -70,7 +73,8 @@ NAMING_ALLOW: dict[str, str] = {
     "new_track": "a track address (id, name or op reference), not a quantity",
 }
 
-_FADE_FIELDS = ("fade_in_length_ppq", "fade_out_length_ppq", "fade_in_curve", "fade_out_curve")
+# The ProjectClip fields a partial fade edit keeps, in the order of SetClipOp.fades().
+_CLIP_FADE_FIELDS = ("fade_in_ppq", "fade_out_ppq", "fade_in_curve", "fade_out_curve")
 _NOTE_PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 _TONIC = re.compile(r"^([A-Ga-g])([#b]?)$")
 
@@ -107,18 +111,12 @@ FadeCurve = Literal["linear", "equalPower", "exponential", "logarithmic"]
 LoopMode = Literal["off", "loop"]
 KeyMode = Literal["major", "minor", "dorian", "phrygian", "lydian", "mixolydian", "locrian"]
 MarkerKind = Literal["marker", "text", "cuePoint"]
-AutomationTarget = Literal["trackFaderDb", "trackPan", "sendDb", "width", "insertParam"]
+AutomationTarget = Literal["trackFaderDb", "trackPan", "width"]
 # Scene pan-law tokens; the core's 'const4.5Db' is not a valid token name here.
 PanLaw = Literal["const3Db", "const4p5Db", "const6Db", "linear0Db"]
 _PAN_LAW = {"const4p5Db": "const4.5Db"}
 AutomationCurve = Literal["linear", "exponential", "hold", "sCurve"]
 PartRigMode = Literal["bank", "none", "chain"]
-
-
-def _has_field(record: type, name: str) -> bool:
-    return dataclasses.is_dataclass(record) and any(
-        f.name == name for f in dataclasses.fields(record)
-    )
 
 
 # --- addresses ------------------------------------------------------------------------------
@@ -371,7 +369,7 @@ class SetInstrumentOp(StrictModel):
 
     op: Literal["setInstrument"] = op_field("setInstrument")
     track: TrackRef = _track_field()
-    instrument: Instrument = Field(description="What the track's destination plays.")
+    instrument: PersistedInstrument = Field(description="What the track's destination plays.")
 
 
 class SetProgramOp(StrictModel):
@@ -587,10 +585,14 @@ class TempoSegment(StrictModel):
     """One tempo segment."""
 
     start_ppq: float = _ppq_field("Segment start", ge=0)
-    tempo_bpm: float = Field(gt=0, le=MAX_TEMPO_BPM, description="Tempo in quarter notes/minute.")
+    tempo_bpm: float = Field(
+        ge=project.MIN_PROJECT_TEMPO_BPM,
+        le=MAX_TEMPO_BPM,
+        description="Tempo in quarter notes/minute.",
+    )
     end_tempo_bpm: float | None = Field(
         default=None,
-        gt=0,
+        ge=project.MIN_PROJECT_TEMPO_BPM,
         le=MAX_TEMPO_BPM,
         description="Tempo at the segment end for a ramp. Default: constant.",
     )
@@ -708,15 +710,21 @@ class AutomationPoint(StrictModel):
     value: float = Field(
         ge=GAIN_DB_MIN,
         le=GAIN_DB_MAX,
-        description="dB for a trackFaderDb or sendDb lane, -1 to 1 for a trackPan lane, 0-2 for "
-        "a width lane, the parameter's own unit for insertParam.",
+        description="dB for a trackFaderDb lane, -1 to 1 for trackPan, or 0-2 for width.",
     )
     curve_to_next: AutomationCurve = Field(
         default="linear", description="Curve to the next point: linear, exponential, hold, sCurve."
     )
 
 
-TARGET_HELP = "'trackFaderDb', 'trackPan', 'sendDb', 'width' or 'insertParam'."
+TARGET_HELP = "'trackFaderDb', 'trackPan' or 'width'."
+
+
+_AUTOMATION_TARGET_KINDS: dict[str, libsonare.ProjectAutomationTargetKind] = {
+    "trackFaderDb": "trackFaderDb",
+    "trackPan": "trackPan",
+    "width": "trackWidth",
+}
 
 
 class AddAutomationLaneOp(StrictModel):
@@ -735,7 +743,7 @@ class AddAutomationLaneOp(StrictModel):
 
 
 LaneRef = TrackId | OpRef
-LANE_HELP = 'The lane: its id on the track, or {"op": n} for the lane op n of this batch created.'
+LANE_HELP = 'The project lane id, or {"op": n} for the lane op n of this batch created.'
 
 
 class EditAutomationLaneOp(StrictModel):
@@ -850,10 +858,10 @@ class _Batch:
 
     loaded: project.LoadedProject
     created: dict[int, tuple[str, int]] = field(default_factory=dict)
-    lanes: dict[int, tuple[int, str]] = field(default_factory=dict)
+    lanes: dict[int, int] = field(default_factory=dict)
     records: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    scene: dict[str, Any] | None = None
+    scene: libsonare.MixSceneDocument | None = None
     decided: dict[int, dict[str, Any]] = field(default_factory=dict)
 
     @property
@@ -1014,7 +1022,7 @@ def _set_clip_source(where: str, i: int, op: SetClipSourceOp, b: _Batch) -> None
 
 def _relink_source(where: str, i: int, op: RelinkSourceOp, b: _Batch) -> None:
     p = b.project
-    relink = project_entry(where, "relink_source", "relinkSource", p)
+    relink = p.relink_source
     found = [s for s in p.sources() if s.id == op.source]
     if not found:
         raise ToolError(
@@ -1073,13 +1081,11 @@ def _set_track(where: str, i: int, op: SetTrackOp, b: _Batch) -> None:
 
 def _set_track_route(where: str, i: int, op: SetTrackRouteOp, b: _Batch) -> None:
     track = _track(where, i, op.track, b)
-    # The core sets strip and output target together; the output target must be read back.
-    if not _has_field(libsonare.ProjectTrack, "output_target"):
-        raise not_supported(where, "setTrackRoute", "ProjectTrack.output_target")
+    # The core sets strip and output target together; preserve the target as it is read back.
     b.project.set_track_route(
         track.id,
         channel_strip_ref=None if op.strip == "master" else op.strip,
-        output_target=getattr(track, "output_target", None),
+        output_target=track.output_target or None,
     )
 
 
@@ -1090,13 +1096,7 @@ def _set_clip(where: str, i: int, op: SetClipOp, b: _Batch) -> None:
         p.set_clip_gain(clip.id, audio_io.db_to_gain(op.gain_db))
     fades = op.fades()
     if any(v is not None for v in fades):
-        if any(v is None for v in fades) and not _has_field(
-            libsonare.ProjectClip, "fade_in_length_ppq"
-        ):
-            raise not_supported(
-                where, "setClip with only some fade fields", "ProjectClip.fade_in_length_ppq"
-            )
-        current = [getattr(clip, name, None) for name in _FADE_FIELDS]
+        current = [getattr(clip, name) for name in _CLIP_FADE_FIELDS]
         fade_in, fade_out, curve_in, curve_out = cast(
             list[Any],
             [
@@ -1110,11 +1110,7 @@ def _set_clip(where: str, i: int, op: SetClipOp, b: _Batch) -> None:
     if any(v is not None for v in op.loop()):
         crossfade = op.loop_crossfade_ppq
         if crossfade is None:
-            if not _has_field(libsonare.ProjectClip, "loop_crossfade_ppq"):
-                raise not_supported(
-                    where, "setClip without loop_crossfade_ppq", "ProjectClip.loop_crossfade_ppq"
-                )
-            crossfade = getattr(clip, "loop_crossfade_ppq", 0.0)
+            crossfade = clip.loop_crossfade_ppq
         p.set_clip_loop(
             clip.id,
             op.loop_mode or clip.loop_mode,
@@ -1126,10 +1122,45 @@ def _set_clip(where: str, i: int, op: SetClipOp, b: _Batch) -> None:
 
 
 def _set_instrument(where: str, i: int, op: SetInstrumentOp, b: _Batch) -> None:
-    bind = project_entry(where, "set_destination_instrument", "setInstrument", b.project)
-    destination = _midi_track(where, _track(where, i, op.track, b))
+    spec = op.instrument
+    bind = b.project.set_destination_instrument
+    track = _track(where, i, op.track, b)
+    destination = _midi_track(where, track)
     with ExitStack() as stack:
-        bind(destination, instrument_config(where, op.instrument, stack))
+        config = instrument_config(where, spec, stack)
+        if isinstance(spec, GmDefaultInstrument):
+            assert isinstance(config, libsonare.Sf2InstrumentConfig)
+            instrument = libsonare.ProjectInstrument(kind="sf2", config=config)
+        elif isinstance(spec, PersistedSynthInstrument):
+            assert isinstance(config, libsonare.SynthPatch)
+            instrument = libsonare.ProjectInstrument(kind="synth", patch=config)
+        elif isinstance(spec, BuiltinInstrument):
+            assert isinstance(config, libsonare.BuiltinSynthConfig)
+            instrument = libsonare.ProjectInstrument(kind="builtin", config=config)
+        else:
+            assert isinstance(spec, Sf2Instrument)
+            assert isinstance(config, libsonare.Sf2InstrumentConfig)
+            font = paths.resolve_input(where, spec.sound_font_path)
+            font_uri = font.resolve().as_uri()
+            b.project.load_sound_font(font.read_bytes(), uri=font_uri)
+            instrument = libsonare.ProjectInstrument(
+                kind="sf2",
+                config=config,
+                sound_font_uri=font_uri,
+                bank_msb=spec.bank_msb,
+                bank_lsb=spec.bank_lsb,
+                program=spec.program,
+            )
+            if spec.program is not None:
+                for clip in b.project.clips():
+                    if clip.track_id == track.id and clip.source_kind == "midi":
+                        b.project.set_program(
+                            clip.id,
+                            spec.program,
+                            bank_msb=spec.bank_msb,
+                            bank_lsb=spec.bank_lsb,
+                        )
+        bind(destination, instrument)
 
 
 def _set_program(where: str, i: int, op: SetProgramOp, b: _Batch) -> None:
@@ -1192,23 +1223,29 @@ def _mix_report(result: libsonare.MixAssistantResult) -> dict[str, Any]:
     return {"strips": strips, "buses": buses, "explanation": list(result.explanation)}
 
 
-def _scene(where: str, b: _Batch) -> dict[str, Any]:
+def _scene(where: str, b: _Batch) -> libsonare.MixSceneDocument:
     if b.scene is None:
-        b.scene = project.read_scene(
-            where, b.project, "editing the stored mixer scene (start the batch with setMixerScene)"
-        )
+        scene = project.read_scene(b.project)
+        if scene is None:
+            raise ToolError(
+                f"{where}: the project has no mixer scene. Start this batch with setMixerScene."
+            )
+        b.scene = scene
     return b.scene
 
 
 def _store_scene(where: str, b: _Batch) -> None:
-    b.warnings += project.write_scene(where, b.project, cast(dict[str, Any], b.scene))
+    assert b.scene is not None
+    b.warnings += project.write_scene(where, b.project, b.scene)
 
 
-def _rows(scene: dict[str, Any], key: str) -> list[dict[str, Any]]:
+def _rows(scene: libsonare.MixSceneDocument, key: str) -> list[dict[str, Any]]:
     return cast(list[dict[str, Any]], scene.setdefault(key, []))
 
 
-def _row(where: str, scene: dict[str, Any], key: str, ident: str, what: str) -> dict[str, Any]:
+def _row(
+    where: str, scene: libsonare.MixSceneDocument, key: str, ident: str, what: str
+) -> dict[str, Any]:
     found = next((r for r in _rows(scene, key) if r.get("id") == ident), None)
     if found is None:
         ids = ", ".join(str(r.get("id")) for r in _rows(scene, key)) or "none"
@@ -1219,12 +1256,12 @@ def _row(where: str, scene: dict[str, Any], key: str, ident: str, what: str) -> 
     return found
 
 
-def _no_row(where: str, scene: dict[str, Any], key: str, ident: str, what: str) -> None:
+def _no_row(where: str, scene: libsonare.MixSceneDocument, key: str, ident: str, what: str) -> None:
     if any(r.get("id") == ident for r in _rows(scene, key)):
         raise ToolError(f"{where}: the mixer scene already has a {what} '{ident}'. Pick a new id.")
 
 
-def _connect(where: str, scene: dict[str, Any], source: str, bus: str) -> None:
+def _connect(where: str, scene: libsonare.MixSceneDocument, source: str, bus: str) -> None:
     _row(where, scene, "buses", bus, "bus")
     kept = [c for c in _rows(scene, "connections") if c.get("source") != source]
     scene["connections"] = [*kept, {"source": source, "destination": bus}]
@@ -1408,8 +1445,10 @@ def _annotate_chords(where: str, i: int, op: AnnotateChordsOp, b: _Batch) -> Non
 
 
 def _annotate_sections(where: str, i: int, op: AnnotateSectionsOp, b: _Batch) -> None:
-    annotate = project_entry(where, "annotate_sections", "annotateSections", b.project)
-    annotate([s.model_dump() for s in op.segments])
+    sections: list[libsonare.ProjectSection] = [
+        {"start_ppq": s.start_ppq, "end_ppq": s.end_ppq, "label": s.label} for s in op.segments
+    ]
+    b.project.annotate_sections(sections)
 
 
 def _set_marker(where: str, i: int, op: SetMarkerOp, b: _Batch) -> None:
@@ -1420,49 +1459,35 @@ def _points(points: Sequence[AutomationPoint]) -> list[libsonare.AutomationPoint
     return [libsonare.AutomationPoint(p.position_ppq, p.value, p.curve_to_next) for p in points]
 
 
-def _lane_records(where: str, what: str, b: _Batch, track_id: int) -> list[dict[str, Any]]:
-    reader = project_entry(where, "automation_lanes", what, b.project)
-    rows = [project.as_record(r) for r in reader()]
-    return [r for r in rows if r.get("track_id") == track_id]
+def _require_target(target: AutomationTarget) -> libsonare.ProjectAutomationTargetKind:
+    return _AUTOMATION_TARGET_KINDS[target]
 
 
-def _require_target(where: str, target: str) -> None:
-    if target not in get_args(libsonare.ProjectAutomationTargetKind):
-        raise not_supported(
-            where, f"automation target '{target}'", f"ProjectAutomationTargetKind '{target}'"
-        )
-
-
-def _new_lane(
-    where: str, i: int, b: _Batch, track_id: int, target: str, what: str
-) -> tuple[int, Callable[[Sequence[libsonare.AutomationPoint]], None]]:
-    """The next lane id of a track and the call that adds the lane with its points."""
-    lanes = _lane_records(where, what, b, track_id)
-    lane = 1 + max((int(r["target_param_id"]) for r in lanes), default=0)
-
-    def add(points: Sequence[libsonare.AutomationPoint]) -> None:
-        b.project.add_automation_lane(track_id, lane, points, target_kind=cast(Any, target))
-        b.lanes[i] = (track_id, target)
-        b.record(i, "lane", lane, track=track_id)
-
-    return lane, add
+def _store_lane(
+    i: int,
+    b: _Batch,
+    track_id: int,
+    target_kind: libsonare.ProjectAutomationTargetKind,
+    points: Sequence[libsonare.AutomationPoint],
+) -> None:
+    lane = b.project.add_automation_lane(track_id, points, target_kind=target_kind)
+    b.lanes[i] = track_id
+    b.record(i, "lane", lane, track=track_id)
 
 
 def _add_lane(where: str, i: int, op: AddAutomationLaneOp, b: _Batch) -> None:
-    _require_target(where, op.target)
+    target_kind = _require_target(op.target)
     track = _track(where, i, op.track, b)
-    _, add = _new_lane(where, i, b, track.id, op.target, "addAutomationLane")
-    add(_points(op.points))
+    _store_lane(i, b, track.id, target_kind, _points(op.points))
 
 
 def _lane_from_cc(where: str, i: int, op: AutomationFromMidiCcOp, b: _Batch) -> None:
-    _require_target(where, op.target)
+    target_kind = _require_target(op.target)
     track = _track(where, i, op.track, b)
     clip = _clip(where, i, op.clip, b)
     if clip.source_kind != "midi":
         raise ToolError(f"{where}: clip {clip.id} is an audio clip; pass a MIDI clip.")
-    read_events = project_entry(where, "midi_events", "automationFromMidiCc", b.project)
-    lane, add = _new_lane(where, i, b, track.id, op.target, "automationFromMidiCc")
+    read_events = b.project.midi_events
     binding = libsonare.MidiCcBinding(
         cc_number=op.cc_number,
         channel=op.channel,
@@ -1470,14 +1495,17 @@ def _lane_from_cc(where: str, i: int, op: AutomationFromMidiCcOp, b: _Batch) -> 
         cc_lsb_number=op.cc_lsb_number,
         selector_msb=op.selector_msb,
         selector_lsb=op.selector_lsb,
-        param_id=lane,
+        # The converter uses this only to match the single temporary binding below.
+        param_id=1,
         min_value=op.min_value,
         max_value=op.max_value,
     )
     origin = clip.start_ppq - clip.source_offset_ppq
     points = []
     for event in sorted(read_events(clip.id), key=lambda e: e.ppq):
-        point = libsonare.Project.midi_cc_to_breakpoint([binding], event)
+        if event.sysex is not None:
+            continue
+        point = libsonare.midi_cc_to_breakpoint([binding], event)
         if point is not None:
             points.append(dataclasses.replace(point, ppq=origin + point.ppq))
     if not points:
@@ -1486,37 +1514,40 @@ def _lane_from_cc(where: str, i: int, op: AutomationFromMidiCcOp, b: _Batch) -> 
             f"{'' if op.channel is None else f' on channel {op.channel}'}. Check cc_number, "
             "kind and channel against midi_read."
         )
-    add(points)
+    _store_lane(i, b, track.id, target_kind, points)
 
 
 def _lane(
-    where: str, i: int, ref: int | OpRef, track_id: int, b: _Batch, what: str
-) -> tuple[int, str | None]:
+    where: str,
+    i: int,
+    ref: int | OpRef,
+    track_id: int,
+    b: _Batch,
+) -> int:
     if isinstance(ref, OpRef):
         lane = _earlier(where, i, ref, "lane", b)
-        owner, target = b.lanes[ref.op]
+        owner = b.lanes[ref.op]
         if owner != track_id:
             raise ToolError(
                 f"{where}: lane {{'op': {ref.op}}} is on track {owner}. Pass that track."
             )
-        return lane, target
-    found = [r for r in _lane_records(where, what, b, track_id) if r["target_param_id"] == ref]
-    if not found:
+        return lane
+    if not any(
+        lane.track_id == track_id and lane.lane_id == ref for lane in b.project.automation_lanes()
+    ):
         raise ToolError(f"{where}: track {track_id} has no lane {ref}. Pass a lane id it has.")
-    return ref, found[0].get("target_kind")
+    return ref
 
 
 def _edit_lane(where: str, i: int, op: EditAutomationLaneOp, b: _Batch) -> None:
     track = _track(where, i, op.track, b)
-    lane, target = _lane(where, i, op.lane, track.id, b, "editAutomationLane")
-    b.project.edit_automation_lane(
-        track.id, lane, _points(op.points), target_kind=cast(Any, target)
-    )
+    lane = _lane(where, i, op.lane, track.id, b)
+    b.project.edit_automation_lane(track.id, lane, _points(op.points))
 
 
 def _remove_lane(where: str, i: int, op: RemoveAutomationLaneOp, b: _Batch) -> None:
     track = _track(where, i, op.track, b)
-    lane = op.lane if isinstance(op.lane, int) else _lane(where, i, op.lane, track.id, b, "")[0]
+    lane = _lane(where, i, op.lane, track.id, b)
     b.project.remove_automation_lane(track.id, lane)
 
 
@@ -1592,6 +1623,7 @@ async def _edit(args: EditArgs, ctx: ToolContext) -> ToolResult:
     warnings = [*loaded.warnings, *batch.warnings, *summary.pop("warnings")]
     files: list[dict[str, Any]] = []
     if args.dry_run:
+        project.save_target(EDIT, loaded, args.output, args.overwrite)
         text = f"Would apply {len(args.ops)} op(s) to {loaded.path.name}; nothing was written."
     else:
         written = project.save(EDIT, loaded, output=args.output, overwrite=args.overwrite)

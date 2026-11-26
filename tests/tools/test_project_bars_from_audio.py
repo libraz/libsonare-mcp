@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from libsonare_mcp.core import project
+from libsonare_mcp.core import project, project_midi
 
 pytestmark = pytest.mark.anyio
 
@@ -53,7 +53,7 @@ def _project_bars(p) -> list[tuple[int, float]]:
     signatures = project.read_time_signatures(p)
     assert len(signatures) == 1, signatures
     first = signatures[0]
-    length = project.bar_length_ppq(first)
+    length = project_midi.bar_length_ppq(first)
     start = float(first["start_ppq"])
     to_sec = project.ppq_to_seconds_fn(p)
     starts = [k * length for k in range(math.ceil(start / length - 1e-9)) if k * length < start]
@@ -63,7 +63,6 @@ def _project_bars(p) -> list[tuple[int, float]]:
     return [(bar, sec) for bar, sec in rows if sec < COMPARE_UNTIL_SEC]
 
 
-@pytest.mark.needs_core
 async def test_project_from_audio_and_audio_split_share_bars(tmp_path, call_tool) -> None:
     path = _clicks(tmp_path / "clicks.wav")
     created, result = await call_tool(

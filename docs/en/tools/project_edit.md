@@ -194,7 +194,7 @@ Bind the instrument a MIDI track plays through.
 | --- | --- | --- | --- |
 | `op` | `"setInstrument"` | required | Operation name: 'setInstrument'. |
 | `track` | integer (≥ 1, ≤ 4294967295) or string or [OpRef](#opref) | required | The track: its id (integer >= 1), its name (a string, unique in the project; '3' is a name), or {"op": n} for the track op n of this batch created. Tracks imported from a .mid file may share names or have none; address them by id. |
-| `instrument` | [GmDefaultInstrument](#gmdefaultinstrument) or [SynthInstrument](#synthinstrument) or [BuiltinInstrument](#builtininstrument) or [Sf2Instrument](#sf2instrument) or [SamplerInstrument](#samplerinstrument) | required | What the track's destination plays. |
+| `instrument` | [GmDefaultInstrument](#gmdefaultinstrument) or [PersistedSynthInstrument](#persistedsynthinstrument) or [BuiltinInstrument](#builtininstrument) or [Sf2Instrument](#sf2instrument) | required | What the track's destination plays. |
 
 ### SetProgramOp
 
@@ -411,7 +411,7 @@ Add an automation lane to a track.
 | --- | --- | --- | --- |
 | `op` | `"addAutomationLane"` | required | Operation name: 'addAutomationLane'. |
 | `track` | integer (≥ 1, ≤ 4294967295) or string or [OpRef](#opref) | required | The track: its id (integer >= 1), its name (a string, unique in the project; '3' is a name), or {"op": n} for the track op n of this batch created. Tracks imported from a .mid file may share names or have none; address them by id. |
-| `target` | one of `"trackFaderDb"`, `"trackPan"`, `"sendDb"`, `"width"`, `"insertParam"` | required | 'trackFaderDb', 'trackPan', 'sendDb', 'width' or 'insertParam'. |
+| `target` | one of `"trackFaderDb"`, `"trackPan"`, `"width"` | required | 'trackFaderDb', 'trackPan' or 'width'. |
 | `points` | array of [AutomationPoint](#automationpoint) (≥ 1 items) | required | Breakpoints, 1 or more. |
 
 ### EditAutomationLaneOp
@@ -422,7 +422,7 @@ Replace the breakpoints of an automation lane.
 | --- | --- | --- | --- |
 | `op` | `"editAutomationLane"` | required | Operation name: 'editAutomationLane'. |
 | `track` | integer (≥ 1, ≤ 4294967295) or string or [OpRef](#opref) | required | The track: its id (integer >= 1), its name (a string, unique in the project; '3' is a name), or {"op": n} for the track op n of this batch created. Tracks imported from a .mid file may share names or have none; address them by id. |
-| `lane` | integer (≥ 1, ≤ 4294967295) or [OpRef](#opref) | required | The lane: its id on the track, or {"op": n} for the lane op n of this batch created. |
+| `lane` | integer (≥ 1, ≤ 4294967295) or [OpRef](#opref) | required | The project lane id, or {"op": n} for the lane op n of this batch created. |
 | `points` | array of [AutomationPoint](#automationpoint) (≥ 1 items) | required | Breakpoints, 1 or more. |
 
 ### RemoveAutomationLaneOp
@@ -433,7 +433,7 @@ Remove an automation lane.
 | --- | --- | --- | --- |
 | `op` | `"removeAutomationLane"` | required | Operation name: 'removeAutomationLane'. |
 | `track` | integer (≥ 1, ≤ 4294967295) or string or [OpRef](#opref) | required | The track: its id (integer >= 1), its name (a string, unique in the project; '3' is a name), or {"op": n} for the track op n of this batch created. Tracks imported from a .mid file may share names or have none; address them by id. |
-| `lane` | integer (≥ 1, ≤ 4294967295) or [OpRef](#opref) | required | The lane: its id on the track, or {"op": n} for the lane op n of this batch created. |
+| `lane` | integer (≥ 1, ≤ 4294967295) or [OpRef](#opref) | required | The project lane id, or {"op": n} for the lane op n of this batch created. |
 
 ### AutomationFromMidiCcOp
 
@@ -443,7 +443,7 @@ Turn a MIDI clip's controller moves into an automation lane of a track.
 | --- | --- | --- | --- |
 | `op` | `"automationFromMidiCc"` | required | Operation name: 'automationFromMidiCc'. |
 | `track` | integer (≥ 1, ≤ 4294967295) or string or [OpRef](#opref) | required | The track: its id (integer >= 1), its name (a string, unique in the project; '3' is a name), or {"op": n} for the track op n of this batch created. Tracks imported from a .mid file may share names or have none; address them by id. |
-| `target` | one of `"trackFaderDb"`, `"trackPan"`, `"sendDb"`, `"width"`, `"insertParam"` | required | 'trackFaderDb', 'trackPan', 'sendDb', 'width' or 'insertParam'. |
+| `target` | one of `"trackFaderDb"`, `"trackPan"`, `"width"` | required | 'trackFaderDb', 'trackPan' or 'width'. |
 | `clip` | integer (≥ 1, ≤ 4294967295) or [OpRef](#opref) | required | The MIDI clip whose controller events are read. The clip: its id (integer >= 1) or {"op": n} for the clip op n of this batch created. |
 | `kind` | one of `"controlChange7"`, `"controlChange14"`, `"rpn"`, `"nrpn"` | `"controlChange7"` | 'controlChange7', 'controlChange14' (MSB + LSB pair), 'rpn' or 'nrpn'. |
 | `cc_number` | integer (≥ 0, ≤ 127) | required | Controller number (the MSB for 14-bit). |
@@ -470,17 +470,15 @@ The SoundFont-less General MIDI bank, voiced by the clips' programs.
 | --- | --- | --- | --- |
 | `kind` | `"gmDefault"` | required | 'gmDefault'. |
 
-### SynthInstrument
+### PersistedSynthInstrument
 
-A libsonare synth: a preset, a patch, or a preset with patch overrides.
+A synth configuration stored on a project destination.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `kind` | `"synth"` | required | 'synth'. |
 | `preset` | string | optional | Synth preset name (music_catalog kind 'synthPresets'). Default: the plain patch. |
 | `patch` | object | optional | SynthPatch fields by their snake_case name (music_catalog kind 'synthPresets' shows a preset's full patch), e.g. {"waveform": "saw", "cutoff_hz": 2000, "amp_release_ms": 300}; given fields override the preset. |
-| `controller_profile` | string | optional | How performance controllers drive the synth: 'gm', 'breath', 'breathAftertouch' or 'mpe'. |
-| `articulation` | one of `"poly"`, `"monoRetrigger"`, `"monoLegato"` | optional | Voice allocation: 'poly', 'monoRetrigger' or 'monoLegato'. |
 
 ### BuiltinInstrument
 
@@ -509,16 +507,6 @@ A program of a SoundFont file.
 | `bank_lsb` | integer (≥ 0, ≤ 127) | optional | Bank select LSB. |
 | `program` | integer (≥ 0, ≤ 127) | optional | Program number, 0-127. Default: the programs the clips already carry. |
 | `gs_efx_realization` | one of `"modern"`, `"classic"` | `"modern"` | How GS insertion effects are realized: 'modern' or 'classic'. |
-
-### SamplerInstrument
-
-A synth whose oscillator plays audio files mapped onto keys.
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `kind` | `"sampler"` | required | 'sampler'. |
-| `zones` | array of [SampleZone](#samplezone) (1 to 128 items) | required | 1-128 sample zones. |
-| `patch` | object | optional | Envelope and filter overrides. SynthPatch fields by their snake_case name (music_catalog kind 'synthPresets' shows a preset's full patch), e.g. {"waveform": "saw", "cutoff_hz": 2000, "amp_release_ms": 300}; given fields override the preset. |
 
 ### RigInsert
 
@@ -555,8 +543,8 @@ One tempo segment.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `start_ppq` | number (≥ 0, ≤ 1000000000000.0) | required | Segment start, in quarter notes (PPQ) from the project start. |
-| `tempo_bpm` | number (> 0, ≤ 1000.0) | required | Tempo in quarter notes/minute. |
-| `end_tempo_bpm` | number (> 0, ≤ 1000.0) | optional | Tempo at the segment end for a ramp. Default: constant. |
+| `tempo_bpm` | number (≥ 1e-06, ≤ 1000.0) | required | Tempo in quarter notes/minute. |
+| `end_tempo_bpm` | number (≥ 1e-06, ≤ 1000.0) | optional | Tempo at the segment end for a ramp. Default: constant. |
 
 ### MeterSegment
 
@@ -606,23 +594,5 @@ One breakpoint of an automation lane.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `position_ppq` | number (≥ 0, ≤ 1000000000000.0) | required | Breakpoint position, in quarter notes (PPQ) from the project start. |
-| `value` | number (≥ -120.0, ≤ 24.0) | required | dB for a trackFaderDb or sendDb lane, -1 to 1 for a trackPan lane, 0-2 for a width lane, the parameter's own unit for insertParam. |
+| `value` | number (≥ -120.0, ≤ 24.0) | required | dB for a trackFaderDb lane, -1 to 1 for trackPan, or 0-2 for width. |
 | `curve_to_next` | one of `"linear"`, `"exponential"`, `"hold"`, `"sCurve"` | `"linear"` | Curve to the next point: linear, exponential, hold, sCurve. |
-
-### SampleZone
-
-One audio file mapped onto a key and velocity range.
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `path` | string | required | Audio file of the sample; its mono downmix is played. |
-| `root_key` | integer (≥ 0, ≤ 127) | `60` | MIDI note that plays the file unshifted. |
-| `key_lo` | integer (≥ 0, ≤ 127) | `0` | Lowest MIDI note of the zone. |
-| `key_hi` | integer (≥ 0, ≤ 127) | `127` | Highest MIDI note of the zone. |
-| `vel_lo` | integer (≥ 1, ≤ 127) | `1` | Lowest velocity of the zone. |
-| `vel_hi` | integer (≥ 1, ≤ 127) | `127` | Highest velocity of the zone. |
-| `tune_cents` | number (≥ -1200, ≤ 1200) | `0.0` | Fine tune in cents. |
-| `gain_db` | number (≥ -120.0, ≤ 24.0) | `0.0` | Zone gain (default 0) in dB, -120 to +24. |
-| `loop_mode` | one of `"none"`, `"continuous"`, `"keyDown"` | `"none"` | 'none' plays once, 'continuous' loops, 'keyDown' loops while held. |
-| `loop_start` | integer (≥ 0) | `0` | Loop start, in samples of the file. |
-| `loop_end` | integer (≥ 0) | `0` | Loop end, in samples of the file; used when looping. |

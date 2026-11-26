@@ -6,7 +6,6 @@ import inspect
 from typing import Any
 
 import libcantus
-import libsonare
 import pytest
 from pydantic import ValidationError
 
@@ -23,7 +22,6 @@ MODULES = (
     "libsonare_mcp.tools.theory_lookup",
 )
 C_G_AM_F = ["C", "G", "Am", "F"]
-HAS_MIDI_EVENTS = hasattr(libsonare.Project, "midi_events")
 
 
 def _labels(symbols: list[str]) -> list[dict[str, Any]]:
@@ -270,15 +268,6 @@ async def test_analyze_audio_chords(call_tool, fx) -> None:
     assert data["derived_from"][0]["confidence"]["chords"] > 0
 
 
-@pytest.mark.skipif(HAS_MIDI_EVENTS, reason="this libsonare reads MIDI clip events")
-@pytest.mark.parametrize("name", ["smf_two_tracks", "project_song"])
-async def test_analyze_references_need_midi_events(call_tool, fx, name) -> None:
-    data, result = await call_tool("theory_analyze", {"source": str(getattr(fx, name))})
-    assert result.is_error is True
-    assert data.startswith("theory_analyze: reading notes needs libsonare Project.midi_events")
-
-
-@pytest.mark.needs_core
 async def test_analyze_smf(call_tool, fx) -> None:
     data, result = await call_tool(
         "theory_analyze", {"source": str(fx.smf_two_tracks), "aspects": ["key", "rhythm"]}
@@ -289,14 +278,17 @@ async def test_analyze_smf(call_tool, fx) -> None:
     assert any("changes meter" in w for w in data["warnings"])
 
 
-@pytest.mark.needs_core
 async def test_analyze_project(call_tool, fx) -> None:
     data, result = await call_tool(
-        "theory_analyze", {"source": str(fx.project_song), "aspects": ["key", "chords"]}
+        "theory_analyze",
+        {"source": str(fx.project_song), "aspects": ["key", "chords", "rhythm"]},
     )
     assert result.is_error is False, data
     assert data["derived_from"][0]["kind"] == "project"
-    assert data["chords"]
+    assert data["rhythm"]["onset_count"] == 16 * 4  # one bass note per beat
+    assert "chords" not in data
+    assert "chords" in data["undetermined"]
+    assert "chords: undetermined (no chord could be read)" in data["warnings"]
 
 
 async def test_analyze_input_rules(call_tool) -> None:
@@ -399,17 +391,6 @@ async def test_check_playability_refusals(call_tool, fx) -> None:
     assert result.is_error is True and "unknown instrument 'bass44'" in data
 
 
-@pytest.mark.skipif(HAS_MIDI_EVENTS, reason="this libsonare reads MIDI clip events")
-async def test_check_playability_smf_needs_midi_events(call_tool, fx) -> None:
-    data, result = await call_tool(
-        "theory_check",
-        {"check": {"kind": "playability", "source": str(fx.smf_two_tracks), "instrument": "bass4"}},
-    )
-    assert result.is_error is True
-    assert "needs libsonare Project.midi_events" in data
-
-
-@pytest.mark.needs_core
 async def test_check_playability_smf(call_tool, fx) -> None:
     data, result = await call_tool(
         "theory_check",

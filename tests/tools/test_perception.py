@@ -193,6 +193,18 @@ async def test_phase_scope_reports_the_stereo_correlation(fx, call_tool) -> None
     assert "density" in data["summary"]
 
 
+async def test_phase_scope_omits_unmeasured_values_for_silence(tmp_path, call_tool) -> None:
+    path = tmp_path / "silence.wav"
+    sf.write(path, np.zeros((48000, 2), dtype=np.float32), 48000)
+    data, result = await call_tool(
+        "audio_visualize", {"path": str(path), "kind": "phaseScope", "detail": "full"}
+    )
+    assert not result.is_error, data
+    assert "stereo_correlation" not in data["view"]["analysis"]
+    assert "average_abs_angle_rad" not in data["view"]["analysis"]
+    assert "correlation not measured, mean absolute angle not measured" in data["summary"]
+
+
 @pytest.mark.parametrize("kind", ["vectorscope", "phaseScope"])
 async def test_scopes_refuse_a_mono_file(kind, fx, call_tool) -> None:
     data, result = await call_tool("audio_visualize", {"path": str(fx.sine_440), "kind": kind})
@@ -417,10 +429,6 @@ async def test_window_past_the_end_is_clipped_with_a_warning(fx, call_tool) -> N
 # --- midi_visualize ----------------------------------------------------------------------
 
 
-def _lacks(entry: str) -> bool:
-    return not hasattr(libsonare.Project, entry)
-
-
 async def test_inline_tracks_return_png_and_meta(call_tool) -> None:
     data, result = await call_tool("midi_visualize", {"source": _tracks(), "detail": "full"})
     assert not result.is_error, data
@@ -520,15 +528,6 @@ async def test_midi_rejections(fx, call_tool, tmp_path: Path) -> None:
     assert result.is_error
 
 
-@pytest.mark.skipif(not _lacks("midi_events"), reason="libsonare provides Project.midi_events")
-async def test_a_file_source_names_the_missing_entry(fx, call_tool) -> None:
-    for source in (fx.smf_two_tracks, fx.project_song):
-        data, result = await call_tool("midi_visualize", {"source": str(source)})
-        assert result.is_error
-        assert "needs libsonare Project.midi_events" in data
-
-
-@pytest.mark.needs_core
 async def test_midi_file_returns_png_and_meta(fx, call_tool) -> None:
     data, result = await call_tool("midi_visualize", {"source": str(fx.smf_two_tracks)})
     assert not result.is_error, data
@@ -539,7 +538,6 @@ async def test_midi_file_returns_png_and_meta(fx, call_tool) -> None:
     assert [t["name"] for t in data["tracks"]] == ["bass", "drums"]
 
 
-@pytest.mark.needs_core
 async def test_project_track_is_drawn(fx, call_tool) -> None:
     data, result = await call_tool(
         "midi_visualize", {"source": str(fx.project_song), "track": "bass"}
@@ -556,6 +554,10 @@ def test_bar_lines_follow_the_time_signatures() -> None:
     assert perception.bar_lines(meter, 14.5) == [0.0, 3.0, 6.0, 10.0, 14.0]
     eighths = [{"start_ppq": 0.0, "numerator": 6, "denominator": 8}]
     assert perception.bar_lines(eighths, 6.5) == [0.0, 3.0, 6.0]
+    pickup = [{"start_ppq": 0.5, "numerator": 4, "denominator": 4}]
+    assert perception.bar_lines(pickup, 9.0) == [0.0, 0.5, 4.5, 8.5]
+    late = [{"start_ppq": 20.0, "numerator": 3, "denominator": 4}]
+    assert perception.bar_lines(late, 20.0) == [0.0, 2.0, 5.0, 8.0, 11.0, 14.0, 17.0, 20.0]
 
 
 # --- budget probes -----------------------------------------------------------------------

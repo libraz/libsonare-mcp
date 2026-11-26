@@ -24,7 +24,7 @@ from pydantic import Field, model_validator
 from ..core import audio_io, cantus_ops, jobs, theory_notes
 from ..core.cantus_ops import MAX_BARS
 from ..core.catalog import DRUM_STYLES, cantus, list_entries, require_name
-from ..core.errors import ToolError, not_supported
+from ..core.errors import ToolError
 from ..core.leadsheet import Component, Leadsheet, derive_leadsheet
 from ..core.piece import (
     OutputArgs,
@@ -38,6 +38,7 @@ from ..core.pitch import PITCH_CLASS_NAMES
 from ..core.project import (
     DEFAULT_TEMPO_BPM,
     MAX_TEMPO_BPM,
+    MIN_PROJECT_TEMPO_BPM,
     default_tempo,
     load,
     project_stem,
@@ -192,7 +193,7 @@ class MidiComposeInput(OutputArgs):
     )
     tempo_bpm: float | None = Field(
         default=None,
-        gt=0,
+        ge=MIN_PROJECT_TEMPO_BPM,
         le=MAX_TEMPO_BPM,
         description="Constant tempo in quarter notes per minute, written into the file. "
         "Default: the context's tempo map, else 120.",
@@ -508,8 +509,6 @@ def _chords_from_context(context: _Context) -> list[dict[str, Any]]:
         raise ToolError(
             f"{TOOL}: {where} carries no chords. Pass 'chords', or use an audio or project context."
         )
-    if sheet.kind == "project" and not hasattr(libsonare.Project, "chord_annotations"):
-        raise not_supported(TOOL, "chords from a project context", "Project.chord_annotations")
     rows = [dict(c) for c in sheet.chord_segments]
     if not rows:
         raise ToolError(

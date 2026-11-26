@@ -13,10 +13,10 @@ import libsonare
 import numpy as np
 from pydantic import Field, model_validator
 
-from ..core import audio_io, audio_write, jobs
+from ..core import audio_io, audio_write, jobs, metering
 from ..core.audio_io import RANGE_HELP_CUT, AudioBuffer
 from ..core.audio_write import MultiAudioWriteArgs
-from ..core.response import Reported, num
+from ..core.response import num
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -38,11 +38,6 @@ NAMING_ALLOW: dict[str, str] = {
 
 
 # --- audio_separate -------------------------------------------------------------------------
-
-
-def _rms_db(data: np.ndarray) -> Reported:
-    power = float(np.mean(np.square(data, dtype=np.float64))) if data.size else 0.0
-    return num(10 * np.log10(power), 2) if power > 0 else None
 
 
 class SeparateArgs(MultiAudioWriteArgs, DetailArgs):
@@ -228,7 +223,7 @@ async def _separate(args: SeparateArgs, ctx: ToolContext) -> ToolResult:
     table = [
         {
             "part": label,
-            "rms_db": _rms_db(data),
+            "rms_db": num(metering.rms_db(np.atleast_2d(data), buffer.sample_rate), 2),
             "energy_ratio": num(float(np.sum(np.square(data, dtype=np.float64))) / total_power, 4),
             "path": f["path"],
         }

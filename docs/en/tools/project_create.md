@@ -19,7 +19,7 @@ Creates a project file (.sonare.json): the workspace that carries one song betwe
 | `analyze` | array of one of `"tempo"`, `"meter"`, `"key"`, `"chords"`, `"sections"` | optional | What to derive from an audio input: tempo, meter, key, chords, sections. |
 | `analyze_input` | integer (≥ 0) | optional | 0-based index of the audio input to analyze. Default: the first audio input. |
 | `tempo_candidate` | integer (≥ 0, ≤ 2) | optional | With 'tempo' in analyze: 0 primary, 1 half, 2 double tempo (default 0). |
-| `tempo_bpm` | number (> 0, ≤ 1000.0) | optional | A constant tempo for the project; excludes 'tempo' in analyze. |
+| `tempo_bpm` | number (≥ 1e-06, ≤ 1000.0) | optional | A constant tempo for the project; excludes 'tempo' in analyze. |
 | `sample_rate` | integer (≥ 8000, ≤ 384000) | optional | Project sample rate in Hz. Default: the first audio input's, else 48000. |
 | `output` | string | optional | Project file to write, ending in .sonare.json. Default: '&lt;first input stem>.project.sonare.json' in the output directory. |
 | `overwrite` | boolean | `false` | Replace an existing 'output' file. |

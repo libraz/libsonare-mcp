@@ -5,6 +5,7 @@ The tool is read-only. It reads an impulse response or estimates a room from a r
 
 from __future__ import annotations
 
+import math
 from typing import Any, Literal, cast
 
 import libsonare
@@ -12,7 +13,7 @@ import numpy as np
 from pydantic import Field
 
 from ..core import acoustics, audio_io, jobs
-from ..core.response import Reported, num, stated
+from ..core.response import ABSENT, Reported, num, stated
 from ..core.schema import (
     DetailArgs,
     Fixtures,
@@ -48,7 +49,8 @@ class AcousticsArgs(DetailArgs):
             "EDT, C50, C80, D50 overall and per octave band. 'estimate': the file is any "
             "recording (speech, music) or an impulse response; estimates the equivalent room "
             "(volume, dimensions, absorption, direct-to-reverberant ratio) blindly, which is "
-            "slow on long files."
+            "slow on long files. Unmeasured RT60 and absorption values are omitted and named "
+            "in warnings."
         ),
     )
     n_octave_bands: int = Field(
@@ -75,7 +77,7 @@ def _band_rows(
             {
                 "band_index": i,
                 "center_hz": OCTAVE_BAND_FIRST_HZ * 2**i,
-                "rt60_sec": num(value),
+                "rt60_sec": _rt60_num(value),
                 "edt_sec": num(edt[i]) if edt is not None and i < len(edt) else None,
                 "c50_db": num(c50[i], 2) if c50 is not None and i < len(c50) else None,
                 "c80_db": num(c80[i], 2) if c80 is not None and i < len(c80) else None,
@@ -84,22 +86,48 @@ def _band_rows(
     return rows
 
 
+def _rt60_num(value: Any) -> Reported:
+    """A finite RT60 value, or an absent result when the decay was not measured."""
+    if value is None or not math.isfinite(float(value)) or float(value) <= 0.0:
+        return ABSENT
+    return num(value)
+
+
+def _unmeasured_band_warning(
+    values: np.ndarray, measure: str, *, positive_only: bool = False
+) -> str | None:
+    """Name the octave bands whose requested measure has no finite result."""
+    missing = [
+        f"{OCTAVE_BAND_FIRST_HZ * 2**index:g} Hz"
+        for index, value in enumerate(values)
+        if not math.isfinite(float(value)) or (positive_only and float(value) <= 0.0)
+    ]
+    if not missing:
+        return None
+    return f"{measure} was not measured in the {', '.join(missing)} octave bands."
+
+
 def _ir_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]:
     warnings: list[str] = []
     mono = cast(Any, buffer.mono())
     crest = libsonare.metering_crest_factor_db(mono, buffer.sample_rate)
-    if crest < IR_MIN_CREST_DB:
+    if crest is None:
+        warnings.append("The input crest factor is unmeasured because it has no signal.")
+    elif crest < IR_MIN_CREST_DB:
         warnings.append(
             f"The input has a crest factor of {crest:.1f} dB, which is unlike an impulse "
             "response; the values may be meaningless. Use mode 'estimate' for recordings."
         )
     result = libsonare.analyze_impulse_response(mono, buffer.sample_rate, bands)
+    unmeasured_rt60 = _unmeasured_band_warning(result.rt60_bands, "RT60", positive_only=True)
+    if unmeasured_rt60 is not None:
+        warnings.append(unmeasured_rt60)
     if not result.is_blind and result.confidence < 0.5:
         warnings.append(
             f"Low confidence ({result.confidence:.2f}): the decay could not be fitted well."
         )
     return {
-        "rt60_sec": num(result.rt60),
+        "rt60_sec": _rt60_num(result.rt60),
         "edt_sec": num(result.edt),
         "c50_db": num(result.c50, 2),
         "c80_db": num(result.c80, 2),
@@ -119,8 +147,22 @@ def _estimate_result(buffer: audio_io.AudioBuffer, bands: int) -> dict[str, Any]
         cast(Any, buffer.mono()), buffer.sample_rate, n_octave_bands=bands
     )
     rows = _band_rows(result.rt60_bands, None, None, None)
-    for row, absorption in zip(rows, result.band_absorption, strict=False):
-        row["absorption_ratio"] = num(absorption)
+    measured_rt60 = np.isfinite(result.rt60_bands) & (result.rt60_bands > 0.0)
+    measured_absorption = np.isfinite(result.band_absorption) & measured_rt60
+    unmeasured_rt60 = _unmeasured_band_warning(result.rt60_bands, "RT60", positive_only=True)
+    if unmeasured_rt60 is not None:
+        warnings.append(unmeasured_rt60)
+    unmeasured_absorption = _unmeasured_band_warning(
+        np.where(measured_absorption, result.band_absorption, np.nan), "Absorption ratio"
+    )
+    if unmeasured_absorption is not None:
+        warnings.append(unmeasured_absorption)
+    for row, measured, absorption in zip(
+        rows, measured_absorption, result.band_absorption, strict=True
+    ):
+        # The fallback absorption prior is not a measurement when that band's decay did not fit.
+        if measured:
+            row["absorption_ratio"] = num(absorption)
     unmeasured = acoustics.room_warning(result)
     if unmeasured is not None:
         warnings.append(unmeasured)
@@ -211,9 +253,10 @@ def tools() -> list[ToolDef]:
             description=(
                 "Measures room acoustics: from an impulse response it reports reverberation "
                 "time (RT60), early decay time, clarity (C50, C80) and definition (D50) per "
-                "octave band; from any recording it estimates the equivalent room (volume, "
-                "dimensions, absorption, direct-to-reverberant ratio) blindly, which can take "
-                "tens of seconds on a long file. Use it to judge a room, a reverb or a "
+                "octave band. Unmeasured RT60 and absorption values are omitted and named in "
+                "warnings. From any recording it estimates the equivalent room (volume, "
+                "dimensions, per-band absorption, direct-to-reverberant ratio) blindly, which "
+                "can take tens of seconds on a long file. Use it to judge a room, a reverb or a "
                 "convolution impulse. Do not use it to add or remove reverb (audio_process, "
                 "audio_repair) or to make an impulse response (audio_generate kind roomIr). "
                 'Example: {"path": "hall_ir.wav", "mode": "ir", "n_octave_bands": 6}.'

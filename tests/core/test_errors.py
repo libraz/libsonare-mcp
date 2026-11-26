@@ -58,10 +58,12 @@ def test_invalid_format_text_follows_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_value_error_is_an_argument_error() -> None:
-    exc = libsonare.SonareValueError("resample: target_sr must be within [8000, 384000]")
+    exc = libsonare.SonareValueError(
+        "resample: target_sample_rate must be an integer in [8000, 384000]"
+    )
     text = library_message("audio_edit", exc, ARGS)
     assert text == (
-        "audio_edit: libsonare refused a value: resample: target_sr must be within "
+        "audio_edit: libsonare refused a value: resample: target_sample_rate must be an integer in "
         "[8000, 384000]. Change the argument it names; if it names none of this tool's "
         'arguments, it was computed from: {"tempo_bpm":120,"n":2}.'
     )
@@ -74,6 +76,14 @@ def test_invalid_parameter_code_reads_like_a_value_error() -> None:
         "libsonare refused a value: [4] x." in text
         and json.dumps(ARGS, separators=(",", ":")) in text
     )
+
+
+def test_native_invalid_parameter_uses_the_value_error_subclass() -> None:
+    with pytest.raises(libsonare.SonareValueError, match=r"resample: target_sample_rate") as caught:
+        libsonare.resample([0.0], 48000, 0)
+    assert isinstance(caught.value, libsonare.SonareError)
+    assert isinstance(caught.value, ValueError)
+    assert caught.value.code is SonareCode.INVALID_PARAMETER
 
 
 def test_fix_replaces_the_code_advice() -> None:
@@ -134,7 +144,7 @@ def test_type_error_from_elsewhere_is_not_a_library_error() -> None:
 
 
 def test_plain_value_error_is_not_a_library_error() -> None:
-    assert not is_library_error(ValueError("resample: target_sr must be within [8000, 384000]"))
+    assert not is_library_error(ValueError("resample: target_sample_rate is out of range"))
     assert not is_library_error(RuntimeError("[4] looks like a libsonare message"))
 
 
