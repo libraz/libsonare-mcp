@@ -641,6 +641,56 @@ def test_master_cutoff_list_replaces_and_resizes_the_stage(preset, monkeypatch) 
 
 
 @pytest.mark.parametrize("preset", ["pop", None], ids=["preset", "assistant"])
+def test_master_cutoff_list_past_the_end_grows_the_bands(preset, monkeypatch) -> None:
+    stage = "dynamics.multibandComp"
+    cutoffs = [150, 800, 3000, 9000]
+    document = {"params": {f"{stage}.crossover.cutoffsHz.{i}": hz for i, hz in enumerate(cutoffs)}}
+    base_stage = {
+        "enabled": True,
+        "crossover": {"cutoffsHz": [120, 2000], "slope": "lr4"},
+        "bands": [{"ratio": 2}, {"ratio": 3}, {"ratio": 4}],
+    }
+    suggestion = SimpleNamespace(chain_config={stage: base_stage})
+    monkeypatch.setattr(master_tools, "_assistant", lambda *_: suggestion)
+    monkeypatch.setattr(
+        master_tools.libsonare,
+        "mastering_preset_params",
+        lambda _: {stage: base_stage},
+    )
+    _, normalized = master_tools._document_overrides(document)
+    default_bands = normalized[stage]["bands"]
+
+    args = master_tools.MasterArgs(path="track.wav", preset=preset, overrides=document)
+    _, overrides, effective, _ = master_tools._resolve_master(args, [], 48000, [])
+    resolved = effective[stage]
+
+    assert resolved["crossover"]["cutoffsHz"] == cutoffs
+    assert len(resolved["bands"]) == len(cutoffs) + 1
+    assert resolved["bands"][:3] == base_stage["bands"]
+    assert resolved["bands"][3:] == default_bands[3:5]
+    assert overrides[stage] == resolved
+
+
+async def test_master_cutoff_list_past_the_band_limit_is_refused(fx, call_tool) -> None:
+    stage = "dynamics.multibandComp"
+    # libsonare accepts 2 to 64 bands, so 64 cutoffs (65 bands) is one past the limit.
+    cutoffs = np.geomspace(40, 18000, 64).round(1).tolist()
+    data, result = await call_tool(
+        "audio_master",
+        {
+            "path": str(fx.song_am),
+            "preset": "pop",
+            "overrides": {
+                "params": {f"{stage}.crossover.cutoffsHz.{i}": hz for i, hz in enumerate(cutoffs)}
+            },
+            "dry_run": True,
+        },
+    )
+    assert result.is_error
+    assert "between 2 and 64" in str(data)
+
+
+@pytest.mark.parametrize("preset", ["pop", None], ids=["preset", "assistant"])
 async def test_master_dry_run_shows_enabled_multiband_overrides(fx, call_tool, preset) -> None:
     stage = "dynamics.multibandComp"
     data, result = await call_tool(
@@ -677,6 +727,29 @@ async def test_master_dry_run_shows_replaced_cutoff_list(fx, call_tool, preset) 
     assert {"crossover.cutoffsHz.0", "bands.0.ratio", "bands.1.ratio"} <= names
     assert "crossover.cutoffsHz.1" not in names
     assert "bands.2.ratio" not in names
+
+
+@pytest.mark.parametrize("preset", ["pop", None], ids=["preset", "assistant"])
+async def test_master_dry_run_shows_grown_cutoff_list(fx, call_tool, preset) -> None:
+    stage = "dynamics.multibandComp"
+    cutoffs = [150, 800, 3000, 9000]
+    data, result = await call_tool(
+        "audio_master",
+        {
+            "path": str(fx.song_am),
+            "preset": preset,
+            "overrides": {
+                "params": {f"{stage}.crossover.cutoffsHz.{i}": hz for i, hz in enumerate(cutoffs)}
+            },
+            "dry_run": True,
+            "detail": "full",
+        },
+    )
+    assert not result.is_error, data
+    settings = next(row["params"] for row in data["chain"] if row["stage"] == stage)
+    names = {row["name"] for row in settings}
+    assert {"crossover.cutoffsHz.3", "bands.4.ratio"} <= names
+    assert "bands.5.ratio" not in names
 
 
 async def test_master_overrides_change_only_the_named_settings(fx, call_tool) -> None:
