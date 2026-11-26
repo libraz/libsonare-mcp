@@ -5,11 +5,11 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey)](https://github.com/libraz/libsonare-mcp)
 
-**libsonare-mcp は、AI アシスタントが [libsonare](https://github.com/libraz/libsonare) を通じて音声と MIDI を解析、編集、マスタリング、ミックス、作曲できるようにする [MCP](https://modelcontextprotocol.io/) サーバです。** テンポとキー、ラウドネスとマスタリング、形式変換と編集、MIDI、プロジェクト、音楽理論と生成を、作業単位に分けた 34 本のツールで扱い、音楽理論には [libcantus](https://github.com/libraz/libcantus) を使います。エージェントは音を聴けないので、結果はすべて数値、テキスト、画像で返し、書き出したファイルは人が聴きます。処理はすべてローカルのファイル上で行い、モデルの重みは無く、何もアップロードしません。
+**libsonare-mcp は、AI アシスタントから音声や MIDI の解析、編集、マスタリング、ミックス、作曲を行うための MCP サーバです。** 34 本のツールが libsonare で手元のファイルを処理し、音楽理論には libcantus を使います。測定値、テキスト、画像をクライアントに返し、再生や編集に使う音声や MIDI はファイルに書き出します。
 
 📖 **[ドキュメント](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/introduction.md)** &nbsp;·&nbsp; **[はじめに](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/getting-started.md)** &nbsp;·&nbsp; **[ツールの選び方](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/tools.md)**
 
-> まだ PyPI にはありません。ソースのチェックアウトからインストールし、libsonare 2.x と libcantus は PyPI から入ります。0.x 系のアルファ版で、ツール名、引数、プロジェクトファイルの形式は 0.x のリリースの間で変わることがあります。
+> アルファ版はソースからインストールします。libsonare 2.x と libcantus は PyPI から入ります。ツール名、引数、プロジェクトファイルの形式はリリース間で変わることがあります。
 
 ## できること
 
@@ -24,7 +24,7 @@
 
 ## インストール
 
-macOS か Linux と、Python 3.11 以降が必要です。パッケージはまだ PyPI に無いので、チェックアウトからインストールします。libsonare 2.x と [libcantus](https://github.com/libraz/libcantus) は pip が PyPI から入れます。
+macOS 26 以降（Apple シリコン）または Linux（glibc 2.27 以降を使う x86-64 または arm64）と、Python 3.11 以降が必要です。サーバはソースからインストールします。pip は libsonare 2.x と libcantus を PyPI からインストールします。
 
 ```sh
 git clone https://github.com/libraz/libsonare-mcp && cd libsonare-mcp
@@ -65,7 +65,7 @@ make ci             # format-check、lint、test、docs-check をまとめて実
 
 ## ドキュメント
 
-ドキュメントは [`docs/`](https://github.com/libraz/libsonare-mcp/tree/main/docs) の Markdown で、英語と日本語があります。ツールリファレンスはツール定義から生成する英語版だけです。
+ガイドは英語と日本語で読めます。ツールリファレンスはツール定義から英語で生成します。
 
 - **学ぶ** — [概要](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/introduction.md) · [はじめに](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/getting-started.md) · [ツールの選び方](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/tools.md)
 - **ガイド** — [時間の単位](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/time-units.md) · [ファイルと出力先](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/files-and-output.md) · [音声形式](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/audio-formats.md) · [プロジェクトファイル](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/project-files.md) · [上限と応答サイズ](https://github.com/libraz/libsonare-mcp/blob/main/docs/ja/limits-and-budget.md)

@@ -4,7 +4,7 @@ The server is a Python package. It is not on PyPI yet, so it installs from a che
 
 ## Requirements
 
-- macOS or Linux.
+- macOS 26 or later on Apple silicon or Linux on x86-64 or arm64 with glibc 2.27 or later.
 - Python 3.11 or later (see `requires-python` in `pyproject.toml`).
 - Optional: `ffmpeg` on `PATH`, to read formats beyond WAV, MP3, FLAC, Ogg, Opus and AIFF and to write M4A ([Audio formats](audio-formats.md)).
 
@@ -104,12 +104,12 @@ A call and its result, as the model sees them:
 
 ```json
 {
-  "summary": "Applied trim, fadeOut; wrote /home/me/sonare-out/click.edit.trim-fade.mp3 (4.000 s, 1 ch, 48000 Hz).",
+  "summary": "Applied trim, fadeOut; wrote /path/to/sonare-out/click.edit.trim-fade.mp3 (4.000 s, 1 ch, 48000 Hz).",
   "applied": [
     {"op": "trim", "start_sec": 0.0, "end_sec": 4.0},
     {"op": "fadeOut", "duration_sec": 1.0, "curve": "equalPower"}
   ],
-  "files": [{"path": "/home/me/sonare-out/click.edit.trim-fade.mp3", "kind": "audio", "format": "mp3", "duration": 4.0, "sample_rate": 48000, "channels": 1}],
+  "files": [{"path": "/path/to/sonare-out/click.edit.trim-fade.mp3", "kind": "audio", "format": "mp3", "duration": 4.0, "sample_rate": 48000, "channels": 1}],
   "warnings": []
 }
 ```

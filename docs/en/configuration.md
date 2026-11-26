@@ -26,7 +26,7 @@ An entry with variables, for Claude Code:
       "type": "stdio",
       "command": "/path/to/libsonare-mcp/.venv/bin/python",
       "args": ["-m", "libsonare_mcp"],
-      "env": {"SONARE_MCP_OUTPUT_DIR": "/Users/me/Music/agent-out"}
+      "env": {"SONARE_MCP_OUTPUT_DIR": "/path/to/Music/agent-out"}
     }
   }
 }

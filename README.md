@@ -5,11 +5,11 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey)](https://github.com/libraz/libsonare-mcp)
 
-**libsonare-mcp is an [MCP](https://modelcontextprotocol.io/) server that lets an AI assistant analyze, edit, master, mix and compose audio and MIDI through [libsonare](https://github.com/libraz/libsonare).** Tempo and key, loudness and mastering, format conversion and edits, MIDI, projects, theory and generation come as 34 tools cut by task, with [libcantus](https://github.com/libraz/libcantus) for the music theory. The agent cannot hear, so every result comes back as numbers, text or an image, and the person listens to the files it writes. Everything runs locally on files; there are no model weights and nothing is uploaded.
+**libsonare-mcp is an MCP server for analyzing, editing, mastering, mixing and composing audio and MIDI with an AI assistant.** Its 34 tools process files locally with libsonare and use libcantus for music theory. It returns measurements, text and images in the client and writes audio or MIDI files for playback and editing.
 
 📖 **[Documentation](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/introduction.md)** &nbsp;·&nbsp; **[Getting started](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/getting-started.md)** &nbsp;·&nbsp; **[Tool reference](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/tools/index.md)**
 
-> Not on PyPI yet: install it from a source checkout, which pulls libsonare 2.x and libcantus from PyPI. It is alpha software on the 0.x line: tool names, arguments and the project file format may change between 0.x releases.
+> Install the alpha from a source checkout with libsonare 2.x and libcantus from PyPI. Tool names, arguments and the project file format may change between releases.
 
 ## What it does
 
@@ -24,7 +24,7 @@
 
 ## Installation
 
-macOS or Linux and Python 3.11 or later. The package is not on PyPI yet, so it installs from a checkout; pip takes libsonare 2.x and [libcantus](https://github.com/libraz/libcantus) from PyPI.
+Use Python 3.11 or later on macOS 26 or later (Apple silicon) or Linux (x86-64 or arm64 with glibc 2.27 or later). Install the server from a checkout. pip installs libsonare 2.x and libcantus from PyPI.
 
 ```sh
 git clone https://github.com/libraz/libsonare-mcp && cd libsonare-mcp
@@ -65,7 +65,7 @@ The environment variables that change limits and the output directory are listed
 
 ## Documentation
 
-The documentation is Markdown under [`docs/`](https://github.com/libraz/libsonare-mcp/tree/main/docs), in English and Japanese.
+The guides are available in English and Japanese, with a generated tool reference in English.
 
 - **Learn** — [Introduction](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/introduction.md) · [Getting started](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/getting-started.md) · [Tools and how to choose](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/tools.md)
 - **Guides** — [Time units](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/time-units.md) · [Files and the output directory](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/files-and-output.md) · [Audio formats](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/audio-formats.md) · [Project files](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/project-files.md) · [Limits and response size](https://github.com/libraz/libsonare-mcp/blob/main/docs/en/limits-and-budget.md)

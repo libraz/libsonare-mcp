@@ -4,7 +4,7 @@
 
 ## 必要なもの
 
-- macOS または Linux
+- macOS 26 以降（Apple シリコン）または Linux（glibc 2.27 以降を使う x86-64 または arm64）
 - Python 3.11 以降（`pyproject.toml` の `requires-python`）
 - 任意: `PATH` 上の `ffmpeg`。WAV、MP3、FLAC、Ogg、Opus、AIFF 以外の形式の読み込みと M4A の書き出しに使います（[音声形式](audio-formats.md)）。
 
@@ -104,12 +104,12 @@ args = ["-m", "libsonare_mcp"]
 
 ```json
 {
-  "summary": "Applied trim, fadeOut; wrote /home/me/sonare-out/click.edit.trim-fade.mp3 (4.000 s, 1 ch, 48000 Hz).",
+  "summary": "Applied trim, fadeOut; wrote /path/to/sonare-out/click.edit.trim-fade.mp3 (4.000 s, 1 ch, 48000 Hz).",
   "applied": [
     {"op": "trim", "start_sec": 0.0, "end_sec": 4.0},
     {"op": "fadeOut", "duration_sec": 1.0, "curve": "equalPower"}
   ],
-  "files": [{"path": "/home/me/sonare-out/click.edit.trim-fade.mp3", "kind": "audio", "format": "mp3", "duration": 4.0, "sample_rate": 48000, "channels": 1}],
+  "files": [{"path": "/path/to/sonare-out/click.edit.trim-fade.mp3", "kind": "audio", "format": "mp3", "duration": 4.0, "sample_rate": 48000, "channels": 1}],
   "warnings": []
 }
 ```
